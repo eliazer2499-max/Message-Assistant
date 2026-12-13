@@ -463,7 +463,7 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
 .setbar .setjump select { flex:1; min-width:0; margin:0; min-height:46px; font-weight:650; background-color:var(--soft); border-color:transparent; }
 .setbar .saveSettingsBtn { flex:none; min-height:46px; padding:10px 20px; border-radius:12px; }
 @media (min-width:900px) { .setbar { top:70px; } }
-@media (max-width:480px) { .setbar .setjump > span { display:none; } .setbar .saveSettingsBtn { padding:10px 14px; } }
+@media (max-width:480px) { .setbar .setjump > span:not(.dd) { display:none; } .setbar .saveSettingsBtn { padding:10px 14px; } }
 #v-settings .card { scroll-margin-top:148px; padding:24px; margin-bottom:18px; }
 #v-settings .card > h2 { font-size:20px; letter-spacing:-.01em; margin:0 0 5px; }
 #v-settings .card > h2 + p.muted { margin:0 0 6px; max-width:68ch; line-height:1.55; }
@@ -540,3 +540,50 @@ body.modal-open { overflow:hidden; }
   .tile .tiledesc { font-size:12px; }
   .tile .tilecount { grid-column:1 / -1; }
 }
+
+/* ---------- 1.1.30: designed drop-downs (custom component, native select hidden) ---------- */
+.dd { position:relative; display:block; width:100%; margin-top:6px; }
+label .dd, .setbar .dd, .modalbody .dd, .sheetbody .dd { margin-top:6px; }
+.setbar .setjump .dd { margin:0; flex:1; min-width:0; }
+.dd-native { position:absolute !important; inset:0; width:100% !important; height:100%; margin:0 !important; opacity:0; pointer-events:none; }
+.dd-btn { display:flex; align-items:center; gap:10px; width:100%; min-height:48px; padding:12px 14px; text-align:left;
+  font:inherit; font-size:16px; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:12px;
+  box-shadow:0 1px 2px rgba(15,23,42,.04); cursor:pointer; transition:border-color .15s, box-shadow .15s, background .15s; }
+.dd-btn:hover { background:var(--soft); }
+.dd-btn:focus-visible, .dd-btn[aria-expanded="true"] { outline:none; border-color:var(--pri); box-shadow:0 0 0 3px color-mix(in srgb, var(--pri) 22%, transparent); }
+.dd-value { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dd-chev { flex:none; width:22px; height:22px; border-radius:7px; background:var(--pri-soft); position:relative; transition:transform .18s; }
+.dd-chev::after { content:""; position:absolute; left:50%; top:50%; width:7px; height:7px; border-right:2px solid var(--pri); border-bottom:2px solid var(--pri);
+  transform:translate(-50%,-65%) rotate(45deg); }
+.dd-btn[aria-expanded="true"] .dd-chev { transform:rotate(180deg); }
+.setbar .dd-btn { min-height:46px; font-weight:650; background:var(--soft); border-color:transparent; }
+.dd-list { position:fixed; z-index:200; max-height:320px; overflow-y:auto; padding:6px; background:var(--card); color:var(--ink);
+  border:1px solid var(--line); border-radius:16px; box-shadow:0 18px 50px rgba(8,15,30,.28), 0 4px 14px rgba(8,15,30,.14);
+  animation:ddin .14s ease-out; }
+@keyframes ddin { from { transform:translateY(-4px) scale(.99); } to { transform:none; } }
+.dd-item { display:flex; align-items:center; gap:10px; width:100%; min-height:48px; padding:11px 12px; text-align:left;
+  border:0; border-radius:11px; background:none; color:var(--ink); font:inherit; font-size:15px; cursor:pointer; }
+.dd-item:hover, .dd-item:focus-visible { background:var(--soft); outline:none; }
+.dd-item.on { background:var(--pri-soft); font-weight:650; }
+.dd-item-text { flex:1; min-width:0; line-height:1.35; }
+.dd-check { flex:none; width:22px; text-align:center; color:var(--pri); font-weight:800; visibility:hidden; }
+.dd-item.on .dd-check { visibility:visible; }
+
+/* ---------- 1.1.30: incorrect-credentials popup, designed (not alarming) ---------- */
+.loginalert { background:rgba(8,15,30,.58); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); z-index:120; }
+.loginalertbody { border:1px solid var(--line); border-radius:22px; padding:26px 24px 22px; max-width:360px;
+  box-shadow:0 24px 60px rgba(8,15,30,.35); animation:ddin .16s ease-out; }
+.loginalerticon { width:54px; height:54px; margin:0 auto 14px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  background:color-mix(in srgb, var(--warn) 16%, transparent); color:var(--warn); font-size:27px; font-weight:800; }
+.loginalertbody h2 { display:block; text-align:center; font-size:19px; margin:0 0 6px; }
+.loginalertbody p { margin:0 0 18px; font-size:15px; font-weight:400; color:var(--muted); line-height:1.5; }
+.loginalertbody button { width:100%; min-height:48px; border-radius:13px; font-weight:650; }
+
+/* ---------- 1.1.30: /admin choice first — Admin OR User, one form at a time ---------- */
+.adminchoice { display:grid; gap:12px; margin:6px 0 4px; }
+.adminchoice button { display:flex; align-items:center; gap:14px; text-align:left; padding:16px; min-height:72px; border-radius:16px; }
+.adminchoice button:hover { border-color:var(--pri); }
+.adminchoice .choiceicon { flex:none; width:44px; height:44px; border-radius:13px; background:var(--pri-soft);
+  display:flex; align-items:center; justify-content:center; font-size:21px; }
+.adminchoice b { display:block; font-size:16px; }
+.adminchoice span.desc { display:block; color:var(--muted); font-size:13px; font-weight:400; line-height:1.4; margin-top:2px; }

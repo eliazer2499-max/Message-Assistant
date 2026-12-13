@@ -65,6 +65,7 @@ test('phone (360 / 430 px) and desktop (1440 px): no sideways scrolling, big tap
       if (phone) assert.ok(side.y < card.y, 'phone: brand panel above the sign-in card');
       else assert.ok(side.x < card.x && Math.abs(side.y - 0) < 2, 'desktop: brand panel on the left, card on the right');
       await p.click('#adminWord');   // 1.1.26: small Admin word at the bottom
+      await p.click('#chooseAdmin');   // 1.1.30: choice first
       await p.fill('#lUser', 'admin'); await p.fill('#lPass', 'correct horse battery');
       await p.click('#fPass button[type=submit]'); await p.waitForSelector('#app:not(.hidden)');
       for (const v of ['home', 'people', 'connect', 'sites', 'keys', 'settings']) {

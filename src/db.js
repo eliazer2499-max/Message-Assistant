@@ -83,6 +83,9 @@ export function openDb(file) {
   add('users', 'account', 'INTEGER DEFAULT 0');
   add('users', 'whatsapp_status', 'TEXT'); add('users', 'whatsapp_offset', 'TEXT');
   add('users', 'whatsapp_connected_at', 'INTEGER'); add('users', 'whatsapp_error', 'TEXT');
+  // 1.1.30: WhatsApp live state people can see (recipient id from Meta, last poll/message/send)
+  add('users', 'whatsapp_recipient', 'TEXT'); add('users', 'whatsapp_last_poll_at', 'INTEGER');
+  add('users', 'whatsapp_last_message_at', 'INTEGER'); add('users', 'whatsapp_last_sent_at', 'INTEGER');
   add('jobs', 'channel', "TEXT DEFAULT 'text'");       // where the answer goes: text | whatsapp | web
   add('outbox', 'channel', "TEXT DEFAULT 'text'");     // whatsapp rows are sent by whatsapp.js, never gmweb
   // 1.1.25: brain key policy per person (NULL/'default' = follow the admin default), Google sign-in
@@ -189,7 +192,8 @@ export const DEFAULTS = {
   login_password_enabled: '1',                  // 1.1.25: people may create their own password and sign in with phone + password
   login_google_enabled: '0',                    // 1.1.25: "Sign in with Google" (needs the one-time Google key below before it can work)
   vault_enabled: '1',                           // 1.1.26: people may keep logins/tokens in the secure vault — admin switch; off = the card and the tools leave
-  create_account_enabled: '1',                  // 1.1.26: the sign-in page offers Create new account — admin switch; off = only existing people sign in
+  create_account_enabled: '1',
+  admin_code_enabled: '1',                      // 1.1.30: admin may sign in with a 6-digit PIN texted to the admin number (default on = as before)                  // 1.1.26: the sign-in page offers Create new account — admin switch; off = only existing people sign in
   terms_version: '1',                           // 1.1.26: published Terms/Privacy version; admin edits + republishes in Settings
   terms_reagree_required: '1',                  // 1.1.26: 1 = everyone must agree to the current version; 0 = only new accounts
   terms_text: '',                               // blank = the built-in draft in terms.js (admin-editable)

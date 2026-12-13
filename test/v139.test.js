@@ -52,8 +52,8 @@ test('home page: small Admin word, no Admin tab; main sign-in has no temp PIN; /
   assert.match(adminPart, /Sign in as user/);
   assert.match(adminPart, /id="fUserTemp"/, 'temp PIN under Sign in as user');
   assert.match(adminPart, /Sign in as admin/);
-  assert.match(adminPart, /Option 1 — Username and password/);
-  assert.match(adminPart, /Option 2 — Admin code by text/);
+  assert.match(adminPart, /Sign in as Admin/);
+  assert.match(adminPart, /Get text message/);
   const me = await (await fetch(base + '/me')).text();
   assert.match(me, /class="adminword"><a class="link small" href="\/admin">Admin<\/a>/);   // 1.1.28
   assert.match(me, /Add a login/, 'account page offers adding a login in the vault');

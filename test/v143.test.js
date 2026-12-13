@@ -57,6 +57,7 @@ test('browser: dashboard order, broadcast popup send, temp + terms popups, stick
         p.on('dialog', d => d.accept());
         await p.goto(base + '/admin');
         await p.waitForSelector('#adminLogin:not(.hidden)');
+        await p.click('#chooseAdmin');   // 1.1.30: choice first
         await p.fill('#lUser', 'admin'); await p.fill('#lPass', 'admin-pass-143');
         await p.click('#fPass button[type=submit]');
         await p.waitForSelector('#v-home:not(.hidden)');
@@ -119,7 +120,7 @@ test('browser: dashboard order, broadcast popup send, temp + terms popups, stick
         assert.ok(bar.height < 84, `${w}: bar is slim ` + JSON.stringify(bar));
         assert.ok(bar.overflow <= 0, `${w}: settings no sideways scrolling`);
         // terms editor popup from the card; toggle inside works
-        await p.selectOption('#setJump', 'termsCard');
+        await p.evaluate(() => { const s = document.querySelector('#setJump'); s.value = 'termsCard'; s.dispatchEvent(new Event('change', { bubbles: true })); });
         await p.waitForFunction(() => {
           const r = document.querySelector('#termsCard').getBoundingClientRect();
           return r.top >= 110 && r.top < innerHeight;

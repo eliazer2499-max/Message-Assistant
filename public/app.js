@@ -37,7 +37,7 @@ const GET = (p) => api('GET', p), POST = (p, b = {}) => api('POST', p, b);
 function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); stopTimers(); }
 function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); go(location.hash === '#settings' ? 'settings' : VIEW); overviewTimer = setInterval(refreshOverview, 10000); }
 function stopTimers() { clearInterval(overviewTimer); clearInterval(screenTimer); overviewTimer = screenTimer = null; }
-let LOGIN = { otp: true, password: true, google: false, create_account: true };
+let LOGIN = { otp: true, password: true, google: false, create_account: true, admin_code: true };
 // 1.1.26: no Admin tab. The home page is the people's sign-in; a small "Admin" word at the
 // bottom opens the admin login. 1.1.28 (FLS's final word): /admin shows "Sign in as user"
 // (phone + temporary PIN — a people's session only, never admin) or "Sign in as admin"
@@ -52,9 +52,23 @@ function showAdminLogin(on) {
   $('#adminWord').classList.toggle('hidden', on);
   $('#loginTitle').textContent = on ? 'Admin sign in' : 'Sign in';
   if (on) { for (const f of LOGIN_FORMS) $(f).classList.add('hidden'); $('#loginAlt').classList.add('hidden');
-    $('#fAdminCode').classList.add('hidden'); $('#fAdminCodeReq').classList.remove('hidden'); msg($('#loginMsg'), ''); $('#lPass').focus(); }
+    adminChoice(null); msg($('#loginMsg'), ''); }
   else loginForm(mainLoginForm());
 }
+
+// 1.1.30 (FLS): /admin asks first — Admin OR User — then shows only that one form.
+function adminChoice(which) {
+  $('#adminChoice').classList.toggle('hidden', !!which);
+  $('#adminAsAdmin').classList.toggle('hidden', which !== 'admin');
+  $('#adminAsUser').classList.toggle('hidden', which !== 'user');
+  $('#loginTitle').textContent = which === 'admin' ? 'Sign in as Admin' : which === 'user' ? 'Sign in as User' : 'Admin sign in';
+  if (which === 'admin') { $('#fAdminCode').classList.add('hidden'); $('#fAdminCodeReq').classList.remove('hidden'); $('#lPass').focus(); }
+  if (which === 'user') $('#tPhone').focus();
+  msg($('#loginMsg'), '');
+}
+$('#chooseAdmin').onclick = () => adminChoice('admin');
+$('#chooseUser').onclick = () => adminChoice('user');
+for (const b of $$('[data-admin-choice-back]')) b.onclick = () => adminChoice(null);
 
 // 1.1.28: incorrect credentials must POP UP. Before, the error was small red text at the
 // bottom of the card — on /admin it sat below the fold, so people saw nothing at all.
@@ -62,6 +76,13 @@ function loginError(er, clearSel) {
   const text = (er && er.message) || 'Something went wrong. Try again.';
   msg($('#loginMsg'), text);
   if (clearSel) { const n = $(clearSel); if (n) n.value = ''; }
+  // 1.1.30: designed error popup — plain heading for what was wrong, one calm line under it
+  const title = /temporary pin/i.test(text) ? 'Incorrect temporary PIN'
+    : /\bpin\b|\bcode\b/i.test(text) ? 'Incorrect PIN'
+    : /password/i.test(text) ? 'Incorrect password'
+    : /too many/i.test(text) ? 'Too many tries'
+    : 'Could not sign in';
+  const t = $('#loginAlertTitle'); if (t) t.textContent = title;
   $('#loginAlertText').textContent = text;
   $('#loginAlert').classList.remove('hidden');
   $('#loginAlertOk').focus();
@@ -89,6 +110,7 @@ function applyLoginMethods(m, enabled = true) {
   $('#showUserPassword').classList.toggle('hidden', !LOGIN.password);
   $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
   $('#showCreate').classList.toggle('hidden', LOGIN.create_account === false);
+  const acl = $('#adminCodeLine'); if (acl) acl.classList.toggle('hidden', LOGIN.admin_code === false);   // 1.1.30: admin PIN toggle
   if (enabled === false) {   // web chat off: people's sign-in leaves entirely; Admin stays
     for (const f of LOGIN_FORMS) $(f).classList.add('hidden');
     $('#loginAlt').classList.add('hidden'); $('#loginHelp').classList.add('hidden');
@@ -140,19 +162,28 @@ $('#fUserTemp').onsubmit = async (e) => {
   try { await POST('/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = ''; location.href = '/me'; }
   catch (er) { loginError(er, '#tPass'); }
 };
-// 1.1.28: admin Option 2 — the 6-digit admin code, texted to the admin number.
+// 1.1.30: admin PIN by text — "Get text message" line (only when the admin toggle is on)
+// opens a popup: text the 6-digit PIN to the admin number, type it in the popup.
+$('#adminCodeLink').onclick = () => {
+  $('#adminPinModal').classList.remove('hidden');
+  $('#fAdminCode').classList.add('hidden'); $('#fAdminCodeReq').classList.remove('hidden');
+  msg($('#adminPinMsg'), ''); $('#acPhone').focus();
+};
+$('#adminPinClose').onclick = () => $('#adminPinModal').classList.add('hidden');
+$('#adminPinModal').addEventListener('pointerdown', (e) => { if (e.target.id === 'adminPinModal') $('#adminPinModal').classList.add('hidden'); });
 $('#fAdminCodeReq').onsubmit = async (e) => {
   e.preventDefault();
   try {
     const r = await POST('/api/login/code', { phone: $('#acPhone').value });
-    msg($('#loginMsg'), r.hint || r.message, !r.hint);
+    msg($('#adminPinMsg'), r.hint || r.message, !r.hint);
     $('#fAdminCodeReq').classList.add('hidden'); $('#fAdminCode').classList.remove('hidden'); $('#acCode').focus();
   } catch (er) { loginError(er); }
 };
-$('#adminCodeBack').onclick = () => { $('#fAdminCode').classList.add('hidden'); $('#fAdminCodeReq').classList.remove('hidden'); msg($('#loginMsg'), ''); };
+$('#adminCodeBack').onclick = () => { $('#fAdminCode').classList.add('hidden'); $('#fAdminCodeReq').classList.remove('hidden'); msg($('#adminPinMsg'), ''); };
 $('#fAdminCode').onsubmit = async (e) => {
   e.preventDefault();
-  try { await POST('/api/login/verify', { phone: $('#acPhone').value, code: $('#acCode').value }); $('#acCode').value = ''; showApp(); }
+  try { await POST('/api/login/verify', { phone: $('#acPhone').value, code: $('#acCode').value });
+    $('#acCode').value = ''; $('#adminPinModal').classList.add('hidden'); showApp(); }
   catch (er) { loginError(er, '#acCode'); }
 };
 $('#codeBack').onclick = () => loginForm(mainLoginForm());

@@ -29,6 +29,7 @@ test('Settings → Updates in a phone-size browser: a hanging source ends in a c
     const errors = []; p.on('pageerror', e => errors.push(e.message));
     await p.goto(`http://127.0.0.1:${s.port}/`);
     await p.click('#adminWord');   // 1.1.26: small Admin word at the bottom
+    await p.click('#chooseAdmin');   // 1.1.30: choice first
     await p.fill('#lUser', 'admin'); await p.fill('#lPass', 'correct horse battery');
     await p.click('#fPass button[type=submit]'); await p.waitForSelector('#app:not(.hidden)');
     await p.click('#nav button[data-v="settings"]');
@@ -36,7 +37,7 @@ test('Settings → Updates in a phone-size browser: a hanging source ends in a c
     await p.waitForFunction(() => !/Checking/.test(document.querySelector('#updVer').textContent), null, { timeout: 15000 });
     assert.equal(await p.textContent('#updVer'), 'Couldn\'t reach the update source');
     // 2) a source that hangs: Check now ends within 15 s, with the reason
-    await p.selectOption('#usrc', 'custom'); assert.equal(await p.isVisible('#usrcLink'), true);
+    await p.evaluate(() => { const s = document.querySelector('#usrc'); s.value = 'custom'; s.dispatchEvent(new Event('change', { bubbles: true })); }); assert.equal(await p.isVisible('#usrcLink'), true);
     await p.fill('#usrcLink', 'http://example.com/docs'); await p.click('#usrcSave');
     await p.waitForFunction(() => /https/.test(document.querySelector('#usrcMsg').textContent));
     assert.match(await p.textContent('#usrcMsg'), /must start with https/);

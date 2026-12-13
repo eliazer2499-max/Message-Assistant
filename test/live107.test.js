@@ -77,6 +77,7 @@ test('Connect on a phone and a computer: tap/click lands on the exact spot, a te
       const errors = []; p.on('pageerror', e => errors.push(e.message)); p.on('dialog', d => { errors.push('alert: ' + d.message()); d.dismiss(); });
       await p.goto(`http://127.0.0.1:${s.port}/`);
       await p.click('#adminWord');   // 1.1.26: small Admin word at the bottom
+      await p.click('#chooseAdmin');   // 1.1.30: choice first
       await p.fill('#lUser', 'admin'); await p.fill('#lPass', 'correct horse battery');
       await p.click('#fPass button[type=submit]'); await p.waitForSelector('#app:not(.hidden)');
       await p.click('#nav button[data-v="connect"]');

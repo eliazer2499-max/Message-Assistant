@@ -36,7 +36,7 @@ export const vaultAllowed = () => setting('vault_enabled') !== '0';
 export function loginMethods() {
   return { otp: otpAllowed(), password: passwordAllowed(),
     google: INTEG.googleLoginReady(), google_enabled: INTEG.googleLoginEnabled(), google_key_ready: INTEG.googleSetup().ready,
-    create_account: createAccountAllowed(), vault: vaultAllowed(),
+    create_account: createAccountAllowed(), vault: vaultAllowed(), admin_code: setting('admin_code_enabled') !== '0',
     temp: true };
 }
 const otpOff = () => new AuthError(403, 'PIN sign-in is turned off by the admin. Use another way to sign in below.');

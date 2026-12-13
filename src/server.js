@@ -37,7 +37,7 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
-  'vault_enabled', 'create_account_enabled'];   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
+  'vault_enabled', 'create_account_enabled', 'admin_code_enabled'];   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -74,8 +74,14 @@ const on = (method, re, fn, { open = false, user = false } = {}) => routes.push(
 on('GET', /^\/healthz$/, async () => ({ ok: true, version: VERSION }), { open: true });
 on('GET', /^\/api\/me$/, async (req, { session }) => ({ signed_in: !!session, csrf: session ? session.csrf : null, version: VERSION, product: setting('assistant_name') || PRODUCT,
   password_login: auth.hasPassword(), phone_login: users.adminPhones().length > 0 }), { open: true });
-on('POST', /^\/api\/login\/code$/, async (req, { b }) => auth.requestCode(b.phone, clientIp(req), CH ? CH.status().state : 'stopped'), { open: true });
-on('POST', /^\/api\/login\/verify$/, async (req, { b }) => { const s = auth.verifyCode(b.phone, b.code, clientIp(req), req.headers['user-agent']); return { __headers: setSession(null, s), ok: true, csrf: s.csrf }; }, { open: true });
+on('POST', /^\/api\/login\/code$/, async (req, { b }) => {
+  if (setting('admin_code_enabled') === '0') throw Object.assign(new Error('Admin sign-in by texted PIN is turned off. Use username + password.'), { status: 403 });
+  return auth.requestCode(b.phone, clientIp(req), CH ? CH.status().state : 'stopped');
+}, { open: true });
+on('POST', /^\/api\/login\/verify$/, async (req, { b }) => {
+  if (setting('admin_code_enabled') === '0') throw Object.assign(new Error('Admin sign-in by texted PIN is turned off. Use username + password.'), { status: 403 });
+  const s = auth.verifyCode(b.phone, b.code, clientIp(req), req.headers['user-agent']); return { __headers: setSession(null, s), ok: true, csrf: s.csrf };
+}, { open: true });
 on('POST', /^\/api\/login\/password$/, async (req, { b }) => { const s = auth.passwordLogin(b.username, b.password, clientIp(req), req.headers['user-agent']); return { __headers: setSession(null, s), ok: true, csrf: s.csrf }; }, { open: true });
 on('POST', /^\/api\/logout$/, async (req, { sid }) => { auth.endSession(sid); return { __headers: { 'Set-Cookie': `msa_sid=; Max-Age=0; ${cookieFlags()}` }, ok: true }; }, { open: true });
 
@@ -220,8 +226,9 @@ U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
 }, { open: true });
 // 1.1.24: connect WhatsApp with the person's own agent token (sealed, never shown back)
 U('GET', /^\/api\/u\/whatsapp$/, async (req, { usession }) => ({ whatsapp: WA.status(usession.user_id) }));
-U('POST', /^\/api\/u\/whatsapp$/, async (req, { usession, b }) => ({ whatsapp: WA.connect(usession.user_id, b.token) }));
-U('POST', /^\/api\/u\/whatsapp\/resume$/, async (req, { usession }) => ({ whatsapp: WA.resume(usession.user_id) }));
+U('POST', /^\/api\/u\/whatsapp$/, async (req, { usession, b }) => ({ whatsapp: await WA.connect(usession.user_id, b.token) }));
+U('POST', /^\/api\/u\/whatsapp\/resume$/, async (req, { usession }) => ({ whatsapp: await WA.resume(usession.user_id) }));
+U('POST', /^\/api\/u\/whatsapp\/test$/, async (req, { usession }) => ({ whatsapp: { ...WA.status(usession.user_id), test: await WA.testConnection(usession.user_id) } }));
 U('POST', /^\/api\/u\/whatsapp\/disconnect$/, async (req, { usession }) => ({ whatsapp: WA.disconnect(usession.user_id) }));
 U('POST', /^\/api\/u\/login\/verify$/, async (req, { b }) => {
   const s = portal.verifyCode(b.phone, b.code, clientIp(req), req.headers['user-agent']);

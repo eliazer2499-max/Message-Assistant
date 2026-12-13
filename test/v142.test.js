@@ -51,10 +51,10 @@ test('no temp PIN on main sign-in; /admin shows sign in as user or admin; /admin
   assert.match(adminPart, /Sign in as user/);
   assert.match(adminPart, /id="fUserTemp"/, 'temporary PIN under Sign in as user');
   assert.match(adminPart, /Sign in as admin/);
-  assert.match(adminPart, /Option 1 — Username and password/);
-  assert.match(adminPart, /Option 2 — Admin code by text/);
+  assert.match(adminPart, /Sign in as Admin/);
+  assert.match(adminPart, /Get text message/);
   assert.match(adminPart, /id="fPass"/);
-  assert.match(adminPart, /id="fAdminCodeReq"/); assert.match(adminPart, /id="fAdminCode"/);
+  assert.match(html, /id="fAdminCodeReq"/); assert.match(html, /id="fAdminCode"/);   // 1.1.30: in the admin PIN popup
   const redir = await fetch(base + '/admin/', { redirect: 'manual' });
   assert.equal(redir.status, 302);
   assert.equal(redir.headers.get('location'), '/admin');
@@ -153,8 +153,9 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p.waitForURL('**/admin');
       await p.waitForSelector('#adminLogin:not(.hidden)');
       const choiceText = await p.evaluate(() => document.querySelector('#adminLogin').innerText);
-      assert.match(choiceText, /Sign in as user/);
-      assert.match(choiceText, /Sign in as admin/);
+      assert.match(choiceText, /Sign in as User/);
+      assert.match(choiceText, /Sign in as Admin/);
+      await p.click('#chooseUser');   // 1.1.30: choice first, one form at a time
       // sign in as user with the temporary PIN — even the admin's own number: user session only
       await p.fill('#tPhone', ADMIN);
       await p.fill('#tPass', 'temp-code-142');
@@ -167,10 +168,11 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p.waitForURL('**/admin');
       await p.waitForSelector('#adminLogin:not(.hidden)', { timeout: 15000 });
       const adminText = await p.evaluate(() => document.querySelector('#adminLogin').innerText);
-      assert.match(adminText, /Sign in as user/);
-      assert.match(adminText, /Sign in as admin/);
-      assert.match(adminText, /Option 1 — Username and password/);
-      assert.match(adminText, /Option 2 — Admin code by text/);
+      assert.match(adminText, /Sign in as User/);
+      assert.match(adminText, /Sign in as Admin/);
+      await p.click('#chooseAdmin');
+      const adminFormText = await p.evaluate(() => document.querySelector('#adminLogin').innerText);
+      assert.match(adminFormText, /Get text message/);
       // old /#admin entry lands on /admin (fresh context)
       const pOld = await (await b.newContext()).newPage();
       pOld.on('pageerror', e => errors.push(e.message));
@@ -183,6 +185,8 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       const db = await import('../src/db.js');
       db.run('DELETE FROM admin_codes'); db.run("DELETE FROM attempts WHERE kind LIKE 'code%' OR kind LIKE 'login%'");
       const before = ch.sent.length;
+      await p.click('#adminCodeLink');   // 1.1.30: popup flow
+      await p.waitForSelector('#adminPinModal:not(.hidden)');
       await p.fill('#acPhone', ADMIN);
       await p.click('#fAdminCodeReq button[type=submit]');
       await p.waitForSelector('#fAdminCode:not(.hidden)');
@@ -196,6 +200,7 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       p2.on('pageerror', e => errors.push(e.message));
       await p2.goto(base + '/admin');
       await p2.waitForSelector('#adminLogin:not(.hidden)');
+      await p2.click('#chooseAdmin');
       await p2.fill('#lUser', 'admin');
       await p2.fill('#lPass', 'admin-pass-142');
       await p2.click('#fPass button[type=submit]');
@@ -229,7 +234,7 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       });
       assert.equal(bar.position, 'sticky');
       assert.ok(bar.top >= 50 && bar.top < 110, 'drop-down bar stays at the top under the header: ' + JSON.stringify(bar));
-      await p2.selectOption('#setJump', 'termsCard');
+      await p2.evaluate(() => { const s = document.querySelector('#setJump'); s.value = 'termsCard'; s.dispatchEvent(new Event('change', { bubbles: true })); });
       await p2.waitForFunction(() => {
         const r = document.querySelector('#termsCard').getBoundingClientRect();
         return r.top >= 120 && r.top < window.innerHeight;
@@ -272,6 +277,7 @@ test('browser: incorrect credentials POP UP on every login form; correct after s
       p.on('pageerror', e => errors.push(e.message));
       await p.goto(base + '/admin');
       await p.waitForSelector('#adminLogin:not(.hidden)');
+      await p.click('#chooseAdmin');
       await p.fill('#lPass', 'wrong-pass');
       await p.click('#fPass button[type=submit]');
       assert.match(await popupText(p), /Incorrect username or password/);
@@ -285,6 +291,7 @@ test('browser: incorrect credentials POP UP on every login form; correct after s
       p2.on('pageerror', e => errors.push(e.message));
       await p2.goto(base + '/admin');
       await p2.waitForSelector('#adminLogin:not(.hidden)');
+      await p2.click('#chooseUser');
       await p2.fill('#tPhone', '+17185550801');
       await p2.fill('#tPass', 'wrong-pin');
       await p2.click('#fUserTemp button[type=submit]');
@@ -298,6 +305,9 @@ test('browser: incorrect credentials POP UP on every login form; correct after s
       p3.on('pageerror', e => errors.push(e.message));
       await p3.goto(base + '/admin');
       await p3.waitForSelector('#adminLogin:not(.hidden)');
+      await p3.click('#chooseAdmin');
+      await p3.click('#adminCodeLink');
+      await p3.waitForSelector('#adminPinModal:not(.hidden)');
       await p3.fill('#acPhone', ADMIN);
       await p3.click('#fAdminCodeReq button[type=submit]');
       await p3.waitForSelector('#fAdminCode:not(.hidden)');

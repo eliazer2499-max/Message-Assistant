@@ -30,18 +30,29 @@ const stub = http.createServer(async (req, res) => {
   if (!tok) return json(401, { error: { message: 'no token' } });
   const a = agentOf(tok);
   const body = await new Promise(r => { let d = ''; req.on('data', c => d += c); req.on('end', () => r(d)); });
-  const b = body ? JSON.parse(body) : {};
+  let b = {}; try { b = body ? JSON.parse(body) : {}; } catch { b = {}; }
   if (req.method === 'GET' && url.pathname === '/agent/v1/updates') {
     a.polls.push(url.searchParams.get('offset') || '');
     if (a.conflict) return json(409, { error: { message: 'another poller' } });
     const off = Number(url.searchParams.get('offset') || 0);
     const fresh = a.updates.filter(u => u.seq > off);
     if (!fresh.length) { res.writeHead(204); return res.end(); }
-    return json(200, { updates: fresh.map(u => u.obj), next_offset: String(fresh[fresh.length - 1].seq) });
+    // 1.1.30: REAL Meta shape {messages:[{from,id,type,text:{body}}], statuses, next_offset}
+    const messages = fresh.map(u => { const o = u.obj;
+      if (o.media_id) return { from: 'user:50972923564215', id: o.id, timestamp: String(Math.floor(Date.now()/1000)), type: o.type, [o.type]: { id: o.media_id, mime_type: o.mime_type } };
+      return { from: 'user:50972923564215', id: o.id, timestamp: String(Math.floor(Date.now()/1000)), type: 'text', text: { body: o.text } }; });
+    return json(200, { agent_id: '123', messages, statuses: [], contacts: [{ wa_id: 'user:50972923564215' }], next_offset: fresh[fresh.length - 1].seq });
+  }
+  if (req.method === 'POST' && url.pathname === '/agent/v1/media') {
+    if (a.failMedia) return json(400, { error: { message: 'media refused (stub)' } });
+    a.lastUpload = (/filename="([^"]+)"/.exec(body) || [])[1] || '';
+    return json(200, { id: 'up-' + (++a.seq) });
   }
   if (req.method === 'POST' && url.pathname === '/agent/v1/messages') {
-    if (b.type !== 'text' && a.failMedia) return json(400, { error: { message: 'media refused (stub)' } });
-    a.sent.push(b); return json(200, { ok: true, id: 'sent-' + a.sent.length });
+    // normalize real shape {to,type,text:{body}} / {type,image:{id}} for the assertions below
+    const norm = { ...b, text: b.text && typeof b.text === 'object' ? b.text.body : b.text,
+      media: b[b.type] && b.type !== 'text' ? { data: 'x', filename: b[b.type].filename || a.lastUpload || '', id: b[b.type].id } : undefined };
+    a.sent.push(norm); return json(200, { messages: [{ id: 'wamid.sent' + a.sent.length }], contacts: [{ wa_id: 'user:50972923564215' }] });
   }
   if (req.method === 'POST' && url.pathname === '/agent/v1/statuses') { a.statuses.push(b); return json(200, { ok: true }); }
   if (req.method === 'GET' && url.pathname.startsWith('/agent/v1/media/')) {

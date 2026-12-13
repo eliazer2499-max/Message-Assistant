@@ -239,6 +239,7 @@ test('browser: empty chat shows the greeting ONCE through several polls; setting
       p.on('pageerror', e => errors.push(e.message));
       await p.goto(base + '/admin');   // 1.1.28: temporary PIN sits with the admin login, "Sign in as user"
       await p.waitForSelector('#adminLogin:not(.hidden)');
+      await p.click('#chooseUser');   // 1.1.30: choice first
       await p.fill('#tPhone', empty.phone);
       await p.fill('#tPass', 'temp-141-pass');
       await p.click('#fUserTemp button[type=submit]');
