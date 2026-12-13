@@ -55,6 +55,11 @@ const stub = http.createServer(async (req, res) => {
     // 1.1.32 LIVE EVIDENCE #2: 'to' is required on EVERY send too (same 131009)
     if (!b.to)
       return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'to', please check the JSON schema", code: 131009 } });
+    // 1.1.33 LIVE EVIDENCE #3: 'to' must be "<type>:<int id>" (agent|user) — bare phone refused
+    if (!/^(agent|user):\d+$/.test(String(b.to)))
+      return json(400, { error: { message: 'Invalid participant format; expected "<type>:<int id>", where type = agent|user', code: 131009 } });
+    if (b.to !== 'user:50972923564215')
+      return json(400, { error: { message: 'Invalid participant: not the creator of this agent', code: 131009 } });
     // normalize real shape {to,type,text:{body}} / {type,image:{id}} for the assertions below
     const norm = { ...b, text: b.text && typeof b.text === 'object' ? b.text.body : b.text,
       media: b[b.type] && b.type !== 'text' ? { data: 'x', filename: b[b.type].filename || a.lastUpload || '', id: b[b.type].id } : undefined };
@@ -188,19 +193,25 @@ const TOK_A = 'wa-token-aaaaaaaaaaaa', TOK_B = 'wa-token-bbbbbbbbbbbb';
 test('WhatsApp connect: token sealed, never shown back; poll → brain → reply round trip', async () => {
   const r = await ca.post('/api/u/whatsapp', { token: TOK_A });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal(r.data.whatsapp.state, 'connected');
+  // 1.1.33: token alone = waiting (no recipient known until the first inbound); no send attempted
+  assert.equal(r.data.whatsapp.state, 'waiting');
+  assert.equal(r.data.whatsapp.test.waiting, true);
+  assert.match(r.data.whatsapp.test.message, /Token works/);
+  assert.equal(agentOf(TOK_A).sent.length, 0, 'no doomed confirmation send before first inbound');
   assert.ok(!JSON.stringify(r.data).includes(TOK_A));
   const me = await ca.get('/api/u/me');
-  assert.equal(me.data.whatsapp.state, 'connected');
+  assert.equal(me.data.whatsapp.state, 'waiting');
   assert.ok(!JSON.stringify(me.data).includes(TOK_A), 'token never shown back');
   const adminList = await adm.get('/api/whatsapp');
-  assert.ok(adminList.data.people.some(u => u.id === ua.id && u.state === 'connected'));
+  assert.ok(adminList.data.people.some(u => u.id === ua.id && u.state === 'waiting'));
   assert.ok(!JSON.stringify(adminList.data).includes(TOK_A), 'admin sees status only');
 
   const beforeTexts = texts(A).length;
   pushUpdate(TOK_A, { id: 'm1', type: 'text', text: 'hello from whatsapp' });
   const sent = await until(() => agentOf(TOK_A).sent.find(s => s.text === 'echo: hello from whatsapp'), 8000, 'WhatsApp reply');
   assert.equal(sent.type, 'text');
+  assert.equal(sent.to, 'user:50972923564215', 'reply to the learned user:<id>');
+  assert.equal((await ca.get('/api/u/whatsapp')).data.whatsapp.state, 'connected', 'first inbound flips waiting -> connected');
   await sleep(200);
   assert.equal(texts(A).length, beforeTexts, 'the answer went on WhatsApp, not by text');
   assert.ok(agentOf(TOK_A).statuses.some(s => s.status === 'read' && s.message_id === 'm1'), 'read tick after handling');

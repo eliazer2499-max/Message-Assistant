@@ -35,7 +35,7 @@ export function approveAndWelcome(id, actor = 'admin') {
   const u = approve(id, actor);
   if (before && before.status !== 'approved') {
     // 1.1.24: someone who only ever connected WhatsApp hears it there; everyone else by text, as before
-    const waOnly = u.whatsapp_status === 'connected' && !u.conv_id && setting('whatsapp_connect_enabled') !== '0';
+    const waOnly = u.whatsapp_status === 'connected' && /^user:\d+$/.test(u.whatsapp_recipient || '') && !u.conv_id && setting('whatsapp_connect_enabled') !== '0';
     const ss = u.last_channel === 'simplesender' && setting('simplesender_enabled') === '1';
     enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: ss ? 'simplesender' : waOnly ? 'whatsapp' : 'text' });
   }

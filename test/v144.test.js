@@ -44,6 +44,11 @@ const stub = http.createServer(async (req, res) => {
     // 1.1.32 LIVE EVIDENCE #2: 'to' is required on EVERY send too (same 131009)
     if (!b.to)
       return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'to', please check the JSON schema", code: 131009 } });
+    // 1.1.33 LIVE EVIDENCE #3: 'to' must be "<type>:<int id>" (agent|user) — bare phone refused
+    if (!/^(agent|user):\d+$/.test(String(b.to)))
+      return json(400, { error: { message: 'Invalid participant format; expected "<type>:<int id>", where type = agent|user', code: 131009 } });
+    if (b.to !== 'user:50972923564215')
+      return json(400, { error: { message: 'Invalid participant: not the creator of this agent', code: 131009 } });
     if (b.type === 'text' && !(b.text && typeof b.text.body === 'string'))
       return json(400, { error: { message: 'text.body missing', code: 131009 } });
     if (a.delayMs) await new Promise(r => setTimeout(r, a.delayMs));

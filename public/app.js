@@ -336,7 +336,7 @@ async function loadPeople() {
   if (!users.length) { box.innerHTML = `<div class="card muted">Nobody here.</div>`; return; }
   const card = el('<div class="card"></div>');
   for (const u of users) {
-    const it = el(`<div class="item"><div class="top"><span class="name">${esc(u.label)}</span><span class="chip ${u.status}">${u.status === 'pending' ? 'waiting' : u.status}${u.paused ? ' · paused' : ''}</span>${u.whatsapp && u.whatsapp !== 'disconnected' ? `<span class="chip ${u.whatsapp === 'connected' ? 'approved' : 'blocked'}">WhatsApp ${esc(u.whatsapp)}</span>` : ''}</div>
+    const it = el(`<div class="item"><div class="top"><span class="name">${esc(u.label)}</span><span class="chip ${u.status}">${u.status === 'pending' ? 'waiting' : u.status}${u.paused ? ' · paused' : ''}</span>${u.whatsapp && u.whatsapp !== 'disconnected' ? `<span class="chip ${u.whatsapp === 'connected' ? 'approved' : u.whatsapp === 'waiting' ? 'pending' : 'blocked'}">WhatsApp ${esc(u.whatsapp)}</span>` : ''}</div>
       <div class="sub">${u.phone && u.phone !== u.label ? esc(u.phone) + ' · ' : ''}last text ${ago(u.last_seen)} · today ${u.today.messages} msg${u.access_until ? ` · <span class="chip ${u.access_ended ? 'blocked' : 'until'}">${u.access_ended ? 'ended ' : 'until '}${dateOnly(u.access_until)}</span>` : ''}${u.status === 'pending' && u.first_text ? '<br>“' + esc(u.first_text) + '”' : ''}</div>
       <div class="acts"></div></div>`);
     const acts = $('.acts', it);
@@ -859,7 +859,7 @@ async function loadWhatsapp() {
   try {
     const r = await GET('/api/whatsapp');
     $('#waPeople').innerHTML = r.people.length ? r.people.map(u =>
-      `<div class="accrow"><span class="dot ${u.state === 'connected' ? 'ok' : 'bad'}"></span><div class="grow"><b>${esc(u.label)}</b><div class="muted small">WhatsApp ${esc(u.state)}${u.error ? ' — ' + esc(u.error) : ''}</div></div></div>`).join('')
+      `<div class="accrow"><span class="dot ${u.state === 'connected' ? 'ok' : u.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${esc(u.label)}</b><div class="muted small">WhatsApp ${esc(u.state)}${u.error ? ' — ' + esc(u.error) : ''}</div></div></div>`).join('')
       : '<p class="muted small">Nobody has connected WhatsApp yet.</p>';
   } catch {}
 }

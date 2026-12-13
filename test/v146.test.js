@@ -24,8 +24,11 @@ const stub = http.createServer(async (req, res) => {
         return json(400, { error: { message: "violated JSON schema constraint 'required' for the JSON field 'messaging_product'", code: 131009 } });
       if (!b.to)
         return json(400, { error: { message: "violated JSON schema constraint 'required' for the JSON field 'to'", code: 131009 } });
-      if (WA.rejectUserForm && /^user:/.test(b.to))
-        return json(400, { error: { message: "violated JSON schema constraint for the JSON field 'to'", code: 131009 } });
+      // 1.1.33 LIVE EVIDENCE #3: participant format + creator-only
+      if (!/^(agent|user):\d+$/.test(String(b.to)))
+        return json(400, { error: { message: 'Invalid participant format; expected "<type>:<int id>", where type = agent|user', code: 131009 } });
+      if (b.to !== 'user:50972923564215')
+        return json(400, { error: { message: 'Invalid participant: not the creator of this agent', code: 131009 } });
       if (WA.failSend) return json(400, { error: { message: WA.failSend, code: 131009 } });
       WA.sent.push(b);
       return json(200, { messages: [{ id: 'wamid.146.' + WA.sent.length }] });
@@ -199,36 +202,37 @@ test('OTP from Google Messages: PIN goes by the paired phone, not SimpleSender',
 });
 
 
-test('WhatsApp confirmation before any inbound: to = bare phone digits; failure = error state, never Connected', async () => {
+test('WhatsApp 1.1.33: no inbound = waiting, no send; learned recipient = confirmation; failure = error', async () => {
   const ua = users.userByPhone(A);
-  WA.sent.length = 0; WA.failSend = null; WA.rejectUserForm = false;
+  WA.sent.length = 0; WA.failSend = null;
   db.run('UPDATE users SET whatsapp_recipient=NULL WHERE id=?', ua.id);
   const r = await WAAPI.connect(ua.id, 'wa-token-146-good');
   assert.equal(r.test.ok, true, JSON.stringify(r.test));
+  assert.equal(r.test.waiting, true, 'token validated by poll, waiting for first hi');
+  assert.match(r.test.message, /Token works/);
+  assert.equal(WA.sent.length, 0, 'NO confirmation send attempted before any inbound (live participant-format)');
+  assert.equal(WAAPI.status(ua.id).state, 'waiting');
+  assert.equal(WAAPI.isConnected(ua.id), false, 'cannot send yet — PIN/bulk must fall back');
+  // recipient learned (as an inbound would teach it): test sends Connected to user:<id>
+  db.run("UPDATE users SET whatsapp_recipient='user:50972923564215' WHERE id=?", ua.id);
+  const good = await WAAPI.testConnection(ua.id);
+  assert.equal(good.ok, true, JSON.stringify(good));
   const conf = WA.sent.find(x => /Connected/.test(x.text?.body || ''));
-  assert.ok(conf, 'confirmation sent on connect');
-  assert.equal(conf.to, '17185550461', "to = creator's bare phone digits before any inbound (manual/SDK)");
+  assert.ok(conf, 'confirmation sent once recipient known');
+  assert.equal(conf.to, 'user:50972923564215');
   assert.equal(conf.messaging_product, 'whatsapp');
   assert.equal(WAAPI.status(ua.id).state, 'connected');
-  // alternate-form retry: learned user:<id> refused schema-style -> retry phone digits, one success
-  db.run("UPDATE users SET whatsapp_recipient='user:50972923564215' WHERE id=?", ua.id);
-  WA.rejectUserForm = true; WA.sent.length = 0;
-  await WAAPI.sendText(ua.id, 'retry me');
-  assert.equal(WA.sent.length, 1, 'exactly one successful send, no double-send');
-  assert.equal(WA.sent[0].to, '17185550461', 'retried with phone digits');
-  WA.rejectUserForm = false;
   // failed test send: status must be error with full reason, not Connected
-  WA.failSend = "violated JSON schema constraint 'required' for the JSON field 'to', please check the JSON schema";
+  WA.failSend = "violated JSON schema constraint 'required' for the JSON field 'messaging_product', please check the JSON schema";
   const bad = await WAAPI.testConnection(ua.id);
   assert.equal(bad.ok, false);
-  assert.match(bad.error, /'to'/);
+  assert.match(bad.error, /messaging_product/);
   const st = WAAPI.status(ua.id);
   assert.equal(st.state, 'error', 'card must not claim Connected when the send failed');
-  assert.match(st.error, /'to'/, 'full plain error on the card');
   assert.equal(WAAPI.isConnected(ua.id), false);
   WA.failSend = null;
-  const good = await WAAPI.testConnection(ua.id);
-  assert.equal(good.ok, true);
+  const good2 = await WAAPI.testConnection(ua.id);
+  assert.equal(good2.ok, true);
   assert.equal(WAAPI.status(ua.id).state, 'connected', 'success restores Connected');
   WAAPI.disconnect(ua.id);
 });

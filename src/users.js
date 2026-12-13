@@ -82,7 +82,8 @@ export function publicUser(u) {
   return { id: u.id, phone: u.phone.startsWith('conv:') ? '' : u.phone, label: u.name || u.phone, name: u.name || '', status: u.status,
     created: u.created, approved_at: u.approved_at, last_seen: u.last_seen, paused: !!u.paused, daily_limit: u.daily_limit, settings,
     first_text: u.first_text || '', access_until: u.access_until || null, access_ended: accessEnded(u),
-    account: !!u.account, whatsapp: u.whatsapp_status || null,   // 1.1.24: status only — the token is never shown
+    account: !!u.account,   // 1.1.24: status only — the token/recipient id are never shown; 1.1.33: token without a learned recipient is 'waiting'
+    whatsapp: u.whatsapp_status === 'connected' && !/^user:\d+$/.test(u.whatsapp_recipient || '') ? 'waiting' : (u.whatsapp_status || null),
     email: u.email || '', email_verified: !!u.email_verified_at, credits: (u.credits === null || u.credits === undefined) ? null : u.credits, last_channel: u.last_channel || null,   // 1.1.31
     key_policy: ['system', 'own', 'both'].includes(u.key_policy) ? u.key_policy : 'default',   // 1.1.25: Brain override
     google_linked: !!u.google_sub,   // 1.1.25: status only — never the Google id itself
