@@ -273,11 +273,12 @@ test('redesign pages: clear sections, every old function reachable, no email log
   const meHtml = await (await fetch(base + '/me')).text();
   for (const words of ['>Chat<', '>Brain<', '>Connected accounts<', '>Login<', 'Your AI keys', 'Secure vault',
     'WhatsApp agent token', 'Connect Google', 'Your password', 'Sign in with Google', 'Create new account',
-    'Use a temporary password', 'Send me a one-time PIN'])
+    'Send me a one-time PIN'])
     assert.ok(meHtml.includes(words), '/me has: ' + words);
+  assert.ok(!meHtml.includes('Use a temporary password'), '/me main sign-in has no temporary PIN (it sits at /admin, Sign in as user)');
   const adminHtml = await (await fetch(base + '/')).text();
   for (const words of ['People &amp; accounts', 'Brain — whose AI keys answer', 'WhatsApp — connect',
-    'Google — connect + sign in', 'the one-time Google key', 'How people sign in', 'Temporary login password',
+    'Google — connect + sign in', 'the one-time Google key', 'How people sign in', 'Temporary login PIN',
     'New accounts need approval', 'AI keys', 'People', 'Connect', 'Sites', 'Settings', 'Activity', 'Updates'])
     assert.ok(adminHtml.includes(words), 'admin has: ' + words);
   const appJs = await (await fetch(base + '/app.js')).text();

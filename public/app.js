@@ -39,7 +39,11 @@ function showApp() { $('#login').classList.add('hidden'); $('#app').classList.re
 function stopTimers() { clearInterval(overviewTimer); clearInterval(screenTimer); overviewTimer = screenTimer = null; }
 let LOGIN = { otp: true, password: true, google: false, create_account: true };
 // 1.1.26: no Admin tab. The home page is the people's sign-in; a small "Admin" word at the
-// bottom opens the admin login (username + password, or the temporary code).
+// bottom opens the admin login. 1.1.28 (FLS's final word): /admin shows "Sign in as user"
+// (phone + temporary PIN — a people's session only, never admin) or "Sign in as admin"
+// (username + password, or the 6-digit admin code texted to the admin number). The
+// temporary PIN is NOT on the people's main sign-in.
+const IS_ADMIN_PAGE = location.pathname === '/admin';
 let ADMIN_VIEW = false;
 function showAdminLogin(on) {
   ADMIN_VIEW = on;
@@ -47,23 +51,35 @@ function showAdminLogin(on) {
   $('#loginHelp').classList.toggle('hidden', on);
   $('#adminWord').classList.toggle('hidden', on);
   $('#loginTitle').textContent = on ? 'Admin sign in' : 'Sign in';
-  if (on) { for (const f of LOGIN_FORMS) $(f).classList.add('hidden'); $('#loginAlt').classList.add('hidden'); msg($('#loginMsg'), ''); $('#lPass').focus(); }
+  if (on) { for (const f of LOGIN_FORMS) $(f).classList.add('hidden'); $('#loginAlt').classList.add('hidden');
+    $('#fAdminCode').classList.add('hidden'); $('#fAdminCodeReq').classList.remove('hidden'); msg($('#loginMsg'), ''); $('#lPass').focus(); }
   else loginForm(mainLoginForm());
 }
-$('#adminWord').onclick = () => showAdminLogin(true);
-$('#adminBack').onclick = () => showAdminLogin(false);
+
+// 1.1.28: incorrect credentials must POP UP. Before, the error was small red text at the
+// bottom of the card — on /admin it sat below the fold, so people saw nothing at all.
+function loginError(er, clearSel) {
+  const text = (er && er.message) || 'Something went wrong. Try again.';
+  msg($('#loginMsg'), text);
+  if (clearSel) { const n = $(clearSel); if (n) n.value = ''; }
+  $('#loginAlertText').textContent = text;
+  $('#loginAlert').classList.remove('hidden');
+  $('#loginAlertOk').focus();
+}
+$('#loginAlertOk').onclick = () => $('#loginAlert').classList.add('hidden');
+$('#adminBack').onclick = () => { location.href = '/'; };   // 1.1.28: back to the people's sign-in
 async function askPin(via) {
   const r = await POST('/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
   if (r.choose) { $('#pinChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
   $('#pinChoose').classList.add('hidden');
   msg($('#loginMsg'), r.hint || r.message, !r.hint); $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
 }
-$('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
-// 1.1.24: create new account + temporary-password login (works when Messages is down).
+$('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { loginError(er); } };
+$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { loginError(er); } };
+$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { loginError(er); } };
 // 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
-const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fTemp', '#fUserPassword', '#fGoogleLink'];
+// 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fUserPassword', '#fGoogleLink'];
 const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
   $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fUserPassword')); msg($('#loginMsg'), ''); };
 const mainLoginForm = () => LOGIN.otp ? '#fPhone' : '#fUserPassword';
@@ -85,61 +101,66 @@ $('#userPasswordBack').onclick = () => loginForm(mainLoginForm());
 $('#fUserPassword').onsubmit = async (e) => {
   e.preventDefault();
   try { await POST('/api/u/login/password', { phone: $('#pPhone').value, password: $('#pPass').value }); $('#pPass').value = ''; location.href = '/me'; }
-  catch (er) { msg($('#loginMsg'), er.message); }
+  catch (er) { loginError(er, '#pPass'); }
 };
 $('#googleLogin').onclick = async () => {
   try { const r = await POST('/api/u/login/google'); location.href = r.url; }
-  catch (er) { msg($('#loginMsg'), er.message); }
+  catch (er) { loginError(er); }
 };
 async function glAskPin(via) {
   const r = await POST('/api/u/login/google/link-code', { phone: $('#glPhone').value, ...(via ? { via } : {}) });
   if (r.choose) { $('#glChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
   $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, true); $('#glCode').focus();
 }
-$('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { loginError(er); } };
+$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { loginError(er); } };
+$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { loginError(er); } };
 $('#glBack').onclick = () => loginForm(mainLoginForm());
 $('#fGoogleLink').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const r = await POST('/api/u/login/google/link', { phone: $('#glPhone').value, code: $('#glCode').value, temp_password: $('#glTemp').value });
-    $('#glCode').value = ''; $('#glTemp').value = '';
+    const r = await POST('/api/u/login/google/link', { phone: $('#glPhone').value, code: $('#glCode').value });
+    $('#glCode').value = '';
     if (r.pending) { loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); return; }
     location.href = '/me';
-  } catch (er) { msg($('#loginMsg'), er.message); }
+  } catch (er) { loginError(er, '#glCode'); }
 };
-$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; termsPopup(() => { loginForm('#fCreate'); $('#cName').focus(); }); };   // 1.1.26: agree popup at account creation
-$('#showTemp').onclick = () => { $('#tPhone').value = $('#lPhone').value; loginForm('#fTemp'); $('#tPass').focus(); };
+$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; loginForm('#fCreate'); $('#cName').focus(); };   // 1.1.28: terms popup shows on first LOGIN after the account is created, not here
 $('#createBack').onclick = () => loginForm(mainLoginForm());
-$('#tempBack').onclick = () => loginForm(mainLoginForm());
 $('#fCreate').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await POST('/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value, terms_agree: termsAgreedInPopup });
+  try { const r = await POST('/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
     $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
-  catch (er) { msg($('#loginMsg'), er.message); }
+  catch (er) { loginError(er); }
 };
-$('#fTemp').onsubmit = async (e) => {
+// 1.1.28: "Sign in as user" on /admin — phone + temporary PIN signs in as that person
+// only, even for the admin's own number. Admin opens only as admin, below.
+$('#fUserTemp').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await POST('/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = ''; location.href = '/me'; void r; }
-  catch (er) { msg($('#loginMsg'), er.message); }
+  try { await POST('/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = ''; location.href = '/me'; }
+  catch (er) { loginError(er, '#tPass'); }
 };
-// 1.1.26: temporary code on the admin login — signs in as that number; an admin number
-// lands on the admin settings page, any other number on their own page.
-$('#fAdminTemp').onsubmit = async (e) => {
+// 1.1.28: admin Option 2 — the 6-digit admin code, texted to the admin number.
+$('#fAdminCodeReq').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const r = await POST('/api/u/login/temp', { phone: $('#atPhone').value, password: $('#atPass').value });
-    $('#atPass').value = '';
-    if (r.is_admin) { location.hash = '#settings'; showApp(); }
-    else location.href = '/me';
-  } catch (er) { msg($('#loginMsg'), er.message); }
+    const r = await POST('/api/login/code', { phone: $('#acPhone').value });
+    msg($('#loginMsg'), r.hint || r.message, !r.hint);
+    $('#fAdminCodeReq').classList.add('hidden'); $('#fAdminCode').classList.remove('hidden'); $('#acCode').focus();
+  } catch (er) { loginError(er); }
+};
+$('#adminCodeBack').onclick = () => { $('#fAdminCode').classList.add('hidden'); $('#fAdminCodeReq').classList.remove('hidden'); msg($('#loginMsg'), ''); };
+$('#fAdminCode').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await POST('/api/login/verify', { phone: $('#acPhone').value, code: $('#acCode').value }); $('#acCode').value = ''; showApp(); }
+  catch (er) { loginError(er, '#acCode'); }
 };
 $('#codeBack').onclick = () => loginForm(mainLoginForm());
-// 1.1.0: a phone number (anybody, the admin too) signs in to ITS OWN chat page; an admin number also gets "Manage system" there
-$('#fCode').onsubmit = async (e) => { e.preventDefault(); try { const r = await POST('/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; location.href = r.go || '/me'; } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#fPass').onsubmit = async (e) => { e.preventDefault(); try { await POST('/api/login/password', { username: $('#lUser').value, password: $('#lPass').value }); $('#lPass').value = ''; showApp(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#logout').onclick = async () => { await POST('/api/logout').catch(() => {}); CSRF = ''; showLogin(); showAdminLogin(false); };
+// 1.1.0: a phone number (anybody, the admin too) signs in to ITS OWN chat page. 1.1.28: that
+// never opens admin by itself — the Admin option there leads to /admin and the admin code.
+$('#fCode').onsubmit = async (e) => { e.preventDefault(); try { const r = await POST('/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; location.href = r.go || '/me'; } catch (er) { loginError(er, '#lCode'); } };
+$('#fPass').onsubmit = async (e) => { e.preventDefault(); try { await POST('/api/login/password', { username: $('#lUser').value, password: $('#lPass').value }); $('#lPass').value = ''; showApp(); } catch (er) { loginError(er, '#lPass'); } };
+$('#logout').onclick = async () => { await POST('/api/logout').catch(() => {}); CSRF = ''; showLogin(); showAdminLogin(IS_ADMIN_PAGE); };
 
 // ---------------- navigation ----------------
 $$('#nav button').forEach(b => b.onclick = () => go(b.dataset.v));
@@ -161,6 +182,7 @@ async function refreshOverview() {
   $('#banner').classList.toggle('hidden', !down || VIEW === 'connect');   // 1.0.4: Connect says it itself
   if (down) $('#banner').textContent = `Google Messages: ${m.words}. Texts wait until it is fixed (Connect tab).${m.outbox_waiting ? ' ' + m.outbox_waiting + ' waiting.' : ''}`;
   sitesBadge(o.sites ? o.sites.waiting : 0);
+  fillTiles(o);   // 1.1.28: dashboard tile counts
   if (VIEW !== 'home') { badge(o.people.pending); return; }
   $('#homeConn').innerHTML = `<h2>Google Messages</h2><p class="state ${cls}">${esc(m.words)}</p><p class="muted small">since ${ago(m.since)}${m.detail ? ' · ' + esc(m.detail) : ''}${m.outbox_waiting ? ' · ' + m.outbox_waiting + ' text(s) waiting to go out' : ''}</p>${down ? '<button class="primary" id="toConnect">Open Connect</button>' : ''}`;
   const tc = $('#toConnect'); if (tc) tc.onclick = () => go('connect');
@@ -631,7 +653,8 @@ $('#pwSave').onclick = async () => {
     if (me.signed_in) { CSRF = me.csrf; showApp(); return; }
     showLogin();
     try { const u = await GET('/api/u/me'); applyLoginMethods(u.login, u.enabled); } catch { applyLoginMethods(); }
-    if (location.hash === '#admin') showAdminLogin(true);
+    if (location.hash === '#admin') { location.replace('/admin'); return; }   // 1.1.28: old entry lands on /admin
+    if (IS_ADMIN_PAGE) showAdminLogin(true);
     const q = new URLSearchParams(location.search);
     if (q.get('google') === 'link') { loginForm('#fGoogleLink'); history.replaceState(null, '', location.pathname); }
     if (q.get('connect_error')) { msg($('#loginMsg'), q.get('connect_error')); history.replaceState(null, '', location.pathname); }
@@ -779,30 +802,76 @@ $('#termsPublish').onclick = async () => {
 };
 
 
-// ---------------- 1.1.26: terms popup (account creation) ----------------
-let termsAgreedInPopup = false, termsPopupDone = null;
-async function termsPopup(done) {
-  try {
-    const t = await GET('/api/u/terms');
-    $('#termsModalVersion').textContent = 'Version ' + t.version + '.';
-    $('#termsModalText').textContent = t.terms_text + '\n\n' + t.privacy_text;
-    termsPopupDone = done;
-    $('#termsModal').classList.remove('hidden');
-  } catch { done(); }   // never block creating an account on a failed read; the gate asks again at first use
+// 1.1.28: Settings sections as a drop-down that stays at the top while scrolling.
+// Choosing a section jumps to it; scrolling updates the drop-down to the section in view.
+function openSettingsSection(id) {
+  go('settings');
+  const jump = $('#setJump'); if (jump) jump.value = id;
+  setTimeout(() => {
+    const card = document.getElementById(id);
+    if (card) window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - 140, behavior: 'smooth' });
+  }, 60);
 }
-$('#termsAgree').onclick = () => { termsAgreedInPopup = true; $('#termsModal').classList.add('hidden'); if (termsPopupDone) termsPopupDone(); };
-$('#termsDecline').onclick = () => { $('#termsModal').classList.add('hidden'); msg($('#loginMsg'), 'You need to agree to the Terms and Privacy Policy to create an account.'); };
-
-// 1.1.27: Settings top navigation — highlight the section on screen
 (function () {
-  const links = $$('.setnav a');
-  if (!links.length || !('IntersectionObserver' in window)) return;
-  const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) {
-      links.forEach(a => a.classList.toggle('on', a === byId.get(e.target.id)));
-    }
-  }, { rootMargin: '-180px 0px -55% 0px' });
-  for (const id of byId.keys()) { const el = document.getElementById(id); if (el) io.observe(el); }
-  links.forEach(a => a.addEventListener('click', () => links.forEach(x => x.classList.toggle('on', x === a))));
+  const jump = $('#setJump');
+  if (!jump) return;
+  jump.onchange = () => openSettingsSection(jump.value);
+  let ticking = false;
+  window.addEventListener('scroll', () => {
+    if (ticking || VIEW !== 'settings') return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      let current = jump.value;
+      for (const opt of jump.options) {
+        const card = document.getElementById(opt.value);
+        if (card && card.getBoundingClientRect().top <= 160) current = opt.value;
+      }
+      if (jump.value !== current) jump.value = current;
+    });
+  }, { passive: true });
 })();
+
+// 1.1.28: admin Home dashboard tiles — each opens its screen (Alert all users opens
+// the send-alert compose, which otherwise stays closed).
+function openBulk() {
+  go('home');
+  const card = $('#bulkCard');
+  card.classList.remove('hidden');
+  loadBulkRecent();
+  setTimeout(() => { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); $('#bulkText').focus(); }, 60);
+}
+const TILE_ACTIONS = {
+  alert: openBulk,
+  people: () => go('people'),
+  analytics: () => go('analytics'),
+  connect: () => go('connect'),
+  keys: () => go('keys'),
+  whatsapp: () => openSettingsSection('whatsappCard'),
+  google: () => openSettingsSection('googleCard'),
+  sites: () => go('sites'),
+  temp: () => openSettingsSection('accountsCard'),
+  terms: () => openSettingsSection('termsCard'),
+  updates: () => openSettingsSection('updCard'),
+  activity: () => openSettingsSection('activityCard'),
+  settings: () => go('settings'),
+};
+$$('#dashTiles .tile').forEach(t => t.onclick = () => { const fn = TILE_ACTIONS[t.dataset.tile]; if (fn) fn(); });
+$('#bulkClose').onclick = () => { $('#bulkCard').classList.add('hidden'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+function fillTiles(o) {
+  const set = (id, text) => { const n = $(id); if (n) n.textContent = text || ''; };
+  set('#tileAlert', o.people.approved + ' approved user' + (o.people.approved === 1 ? '' : 's'));
+  set('#tilePeople', o.people.pending ? o.people.pending + ' waiting for approval' : o.people.approved + ' approved');
+  set('#tileAnalytics', (o.active_today ?? 0) + ' active today \u00b7 ' + o.today.messages + ' texts today');
+  set('#tileConnect', o.messages.words);
+  const okKeys = o.keys.filter(k => k.status === 'ok').length;
+  set('#tileKeys', o.keys.length ? okKeys + ' of ' + o.keys.length + ' keys ok' : 'No keys yet');
+  set('#tileWhatsapp', o.whatsapp && o.whatsapp.enabled === false ? 'Turned off' : ((o.whatsapp && o.whatsapp.connected) || 0) + ' connected');
+  set('#tileGoogle', o.google && o.google.ready ? o.google.connected + ' connected' : 'One-time key not saved yet');
+  set('#tileSites', o.sites && o.sites.waiting ? o.sites.waiting + ' waiting for you' : ((o.sites && o.sites.published) || 0) + ' published');
+  set('#tileTemp', o.temp && o.temp.active ? 'ON \u2014 about ' + o.temp.minutes_left + ' min left' : 'Not set');
+  set('#tileTerms', o.terms ? 'Version ' + o.terms.version : '');
+  set('#tileUpdates', o.update && o.update.available ? o.update.latest + ' available' : 'Up to date (' + o.version + ')');
+  set('#tileActivity', o.alerts && o.alerts.length ? o.alerts.length + ' alert' + (o.alerts.length === 1 ? '' : 's') : 'No alerts');
+  set('#tileSettings', 'Version ' + o.version);
+}

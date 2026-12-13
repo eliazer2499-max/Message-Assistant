@@ -104,7 +104,9 @@ $('#vAdd').onclick = async () => {
     $('#vSecret').value = ''; $('#vLabel').value = ''; msg($('#accMsg'), 'Saved in your vault, sealed. The assistant can use it, but will never show it.', true); loadVault();
   } catch (er) { msg($('#accMsg'), er.message); }
 };
-$('#manage').onclick = async () => { try { const r = await api('POST', '/api/u/manage'); location.href = r.go || '/'; } catch (er) { alert(er.message); } };
+// 1.1.28: the Admin option is shown, but clicking it goes to /admin — you sign in there
+// with the admin code (or username + password). A people's sign-in never opens admin.
+$('#manage').onclick = () => { location.href = '/admin'; };
 $('#earlier').onclick = async () => {
   const box = $('#chat'), h = box.scrollHeight;
   let r; try { r = await api('GET', '/api/u/chat?before=' + firstTs + (currentChat ? '&chat=' + currentChat : '')); } catch { return; }
@@ -186,12 +188,12 @@ async function askPin(via) {
   $('#pinChoose').classList.add('hidden');
   msg($('#loginMsg'), r.message, true); $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
 }
-$('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
-// 1.1.24: create new account + temporary-password login. 1.1.25: only the sign-in ways the
-// admin allows are shown (PIN / own password / Google); create + temporary always show.
-const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fTemp', '#fPassword', '#fGoogleLink'];
+$('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { loginError(er); } };
+$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { loginError(er); } };
+$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { loginError(er); } };
+// 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
+// 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fPassword', '#fGoogleLink'];
 const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
   $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fPassword')); msg($('#loginMsg'), ''); };
 const mainLoginForm = () => LOGIN.otp ? '#fPhone' : '#fPassword';
@@ -201,20 +203,32 @@ function applyLoginMethods(m) {
   $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
   $('#showCreate').classList.toggle('hidden', LOGIN.create_account === false);
   $('#loginSub').textContent = LOGIN.otp ? 'We send a 6-digit one-time PIN to your phone.'
-    : LOGIN.password ? 'Sign in with your phone number and your password.' : 'Sign in with Google, or use a temporary password from the admin.';
+    : LOGIN.password ? 'Sign in with your phone number and your password.' : 'Sign in with Google.';
   loginForm(mainLoginForm());
 }
+
+// 1.1.28: incorrect credentials must POP UP. Before, the error was small red text at the
+// bottom of the card — on /admin it sat below the fold, so people saw nothing at all.
+function loginError(er, clearSel) {
+  const text = (er && er.message) || 'Something went wrong. Try again.';
+  msg($('#loginMsg'), text);
+  if (clearSel) { const n = $(clearSel); if (n) n.value = ''; }
+  $('#loginAlertText').textContent = text;
+  $('#loginAlert').classList.remove('hidden');
+  $('#loginAlertOk').focus();
+}
+$('#loginAlertOk').onclick = () => $('#loginAlert').classList.add('hidden');
 $('#showPassword').onclick = () => { $('#pPhone').value = $('#lPhone').value; loginForm('#fPassword'); $('#pPass').focus(); };
 $('#passwordBack').onclick = () => loginForm(mainLoginForm());
 $('#fPassword').onsubmit = async (e) => {
   e.preventDefault();
   try { await api('POST', '/api/u/login/password', { phone: $('#pPhone').value, password: $('#pPass').value }); $('#pPass').value = '';
     ME = await api('GET', '/api/u/me'); showApp(); }
-  catch (er) { msg($('#loginMsg'), er.message); }
+  catch (er) { loginError(er, '#pPass'); }
 };
 $('#googleLogin').onclick = async () => {
   try { const r = await api('POST', '/api/u/login/google'); location.href = r.url; }
-  catch (er) { msg($('#loginMsg'), er.message); }
+  catch (er) { loginError(er); }
 };
 // first Google sign-in: prove the phone number, then Google is linked to it
 async function glAskPin(via) {
@@ -222,37 +236,29 @@ async function glAskPin(via) {
   if (r.choose) { $('#glChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
   $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, true); $('#glCode').focus();
 }
-$('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { loginError(er); } };
+$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { loginError(er); } };
+$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { loginError(er); } };
 $('#glBack').onclick = () => loginForm(mainLoginForm());
 $('#fGoogleLink').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    const r = await api('POST', '/api/u/login/google/link', { phone: $('#glPhone').value, code: $('#glCode').value, temp_password: $('#glTemp').value });
-    $('#glCode').value = ''; $('#glTemp').value = '';
+    const r = await api('POST', '/api/u/login/google/link', { phone: $('#glPhone').value, code: $('#glCode').value,  });
+    $('#glCode').value = '';
     if (r.pending) { loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); return; }
     ME = await api('GET', '/api/u/me'); showApp();
-  } catch (er) { msg($('#loginMsg'), er.message); }
+  } catch (er) { loginError(er, '#glCode'); }
 };
-$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; termsPopup(() => { loginForm('#fCreate'); $('#cName').focus(); }); };   // 1.1.26: agree popup at account creation
-$('#showTemp').onclick = () => { $('#tPhone').value = $('#lPhone').value; loginForm('#fTemp'); $('#tPass').focus(); };
+$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; loginForm('#fCreate'); $('#cName').focus(); };   // 1.1.28: terms popup shows on first LOGIN after the account is created, not here
 $('#createBack').onclick = () => loginForm(mainLoginForm());
-$('#tempBack').onclick = () => loginForm(mainLoginForm());
 $('#fCreate').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await api('POST', '/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value, terms_agree: termsAgreedInPopup });
+  try { const r = await api('POST', '/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
     $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
-  catch (er) { msg($('#loginMsg'), er.message); }
-};
-$('#fTemp').onsubmit = async (e) => {
-  e.preventDefault();
-  try { await api('POST', '/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = '';
-    ME = await api('GET', '/api/u/me'); showApp(); }
-  catch (er) { msg($('#loginMsg'), er.message); }
+  catch (er) { loginError(er); }
 };
 $('#codeBack').onclick = () => loginForm(mainLoginForm());
-$('#fCode').onsubmit = async (e) => { e.preventDefault(); try { await api('POST', '/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; ME = await api('GET', '/api/u/me'); showApp(); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#fCode').onsubmit = async (e) => { e.preventDefault(); try { await api('POST', '/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; ME = await api('GET', '/api/u/me'); showApp(); } catch (er) { loginError(er, '#lCode'); } };
 $('#logout').onclick = async () => { await api('POST', '/api/u/logout').catch(() => {}); CSRF = ''; items.clear(); last = 0; first = true; CHATS = []; currentChat = null; renderChats(); $('#chat').querySelectorAll('.row,.daysep,.empty').forEach(n => n.remove()); firstTs = 0; showLogin(); applyLoginMethods(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && timer) load(); });
 (async () => {
@@ -419,8 +425,8 @@ async function loadStuff() {
   $('#stuffNote').textContent = r.note || '';
 }
 
-// ---------------- 1.1.26: terms popup ----------------
-let termsAgreedInPopup = false, termsPopupDone = null;
+// ---------------- terms popup: on LOGIN (first login after account creation, re-agree, existing un-agreed) ----------------
+let termsPopupDone = null;
 async function termsPopup(done) {
   try {
     const t = await api('GET', '/api/u/terms');
@@ -437,5 +443,5 @@ async function maybeTermsPopup() {
     catch (er) { msg($('#termsModalMsg'), er.message); }
   });
 }
-$('#termsAgree').onclick = () => { termsAgreedInPopup = true; $('#termsModal').classList.add('hidden'); if (termsPopupDone) termsPopupDone(); };
-$('#termsDecline').onclick = () => { $('#termsModal').classList.add('hidden'); msg($('#loginMsg'), 'You need to agree to the Terms and Privacy Policy to use the assistant.'); };
+$('#termsAgree').onclick = () => { $('#termsModal').classList.add('hidden'); if (termsPopupDone) termsPopupDone(); };
+$('#termsDecline').onclick = async () => { $('#termsModal').classList.add('hidden'); await api('POST', '/api/u/logout').catch(() => {}); CSRF = ''; ME = null; showLogin(); applyLoginMethods(); msg($('#loginMsg'), 'You need to agree to the Terms and Privacy Policy to use the assistant.'); };

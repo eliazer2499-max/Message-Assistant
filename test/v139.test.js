@@ -1,6 +1,8 @@
-// 1.1.26: small "Admin" word at the bottom of the home page opening the admin login, with
-// temporary-code sign-in there (logs in AS the user; an admin number gets the admin settings
-// page); Settings tab organized; users see only admin-allowed options; when the assistant
+// 1.1.26: small "Admin" word at the bottom of the home page opening the admin login.
+// 1.1.28 (FLS's final word): the temporary PIN sits WITH the admin login at /admin, not
+// on the user main login; /admin shows "Sign in as user" (phone + temporary PIN, a
+// people's session only) or "Sign in as admin" (username+password / texted admin code).
+// A people's session (even the admin number) never opens admin. Settings organized; users see only admin-allowed options; when the assistant
 // needs a login it does not have, it sends a one-time secure link to enter the PIN/password
 // into the vault (never by text) — or the person adds the login in their account page;
 // Sign in with Google for sites only when it is set up. Live Google/WhatsApp remain untested
@@ -38,20 +40,26 @@ async function rawPost(path, body) {
   return { status: r.status, data: await r.json().catch(() => null), cookies };
 }
 
-test('home page: small Admin word at the bottom, no Admin tab; admin login has temporary code', async () => {
+test('home page: small Admin word, no Admin tab; main sign-in has no temp PIN; /admin shows sign in as user or admin', async () => {
   const html = await (await fetch(base + '/')).text();
-  assert.match(html, /class="adminword"><button type="button" class="link small" id="adminWord">Admin<\/button>/);
+  assert.match(html, /class="adminword"><a class="link small" id="adminWord" href="\/admin">Admin<\/a>/);   // 1.1.28
   assert.doesNotMatch(html, /id="loginTabs"/);
   assert.ok(html.indexOf('id="adminWord"') > html.indexOf('id="loginHelp"'), 'Admin word is at the bottom of the card');
   assert.match(html, /id="adminLogin" class="hidden"/);
-  assert.match(html, /Sign in with temporary code/);
-  assert.match(html, /id="fAdminTemp"/);
+  const mainPart = html.slice(html.indexOf('id="login"'), html.indexOf('id="adminLogin"'));
+  assert.doesNotMatch(mainPart, /[Tt]emporary/, 'main sign-in has no temporary PIN option');
+  const adminPart = html.slice(html.indexOf('id="adminLogin"'), html.indexOf('id="loginMsg"'));
+  assert.match(adminPart, /Sign in as user/);
+  assert.match(adminPart, /id="fUserTemp"/, 'temp PIN under Sign in as user');
+  assert.match(adminPart, /Sign in as admin/);
+  assert.match(adminPart, /Option 1 — Username and password/);
+  assert.match(adminPart, /Option 2 — Admin code by text/);
   const me = await (await fetch(base + '/me')).text();
-  assert.match(me, /class="adminword"><a class="link small" href="\/#admin">Admin<\/a>/);
+  assert.match(me, /class="adminword"><a class="link small" href="\/admin">Admin<\/a>/);   // 1.1.28
   assert.match(me, /Add a login/, 'account page offers adding a login in the vault');
 });
 
-test('temporary code logs in as the user; admin number gets the admin settings page; non-admin never does', async () => {
+test('temporary password logs in as the user only — admin number too; admin APIs refuse', async () => {
   portal.setTempPassword('temp-code-139', 10, 'admin');
   // non-admin number: user session only, no admin cookie
   const r1 = await rawPost('/api/u/login/temp', { phone: A, password: 'temp-code-139' });
@@ -59,17 +67,18 @@ test('temporary code logs in as the user; admin number gets the admin settings p
   assert.equal(r1.data.is_admin, false);
   assert.match(r1.cookies, /msa_uid=/);
   assert.doesNotMatch(r1.cookies, /msa_sid=/, 'non-admin temp login must not open admin');
-  // admin number: user + admin sessions, lands on admin settings
+  // admin number: STILL a people's session only (1.1.28 reversal) — no admin cookie,
+  // lands on their own page, and the admin APIs refuse that session
   const r2 = await rawPost('/api/u/login/temp', { phone: ADMIN, password: 'temp-code-139' });
   assert.equal(r2.status, 200, JSON.stringify(r2.data));
-  assert.equal(r2.data.is_admin, true);
-  assert.equal(r2.data.go, '/#settings');
-  assert.match(r2.cookies, /msa_uid=/); assert.match(r2.cookies, /msa_sid=/);
-  const sid = /msa_sid=([^;]+)/.exec(r2.cookies)[1];
-  const dash = await fetch(base + '/api/settings', { headers: { Cookie: 'msa_sid=' + sid } });
-  assert.equal(dash.status, 200, 'admin session from temp code opens the dashboard');
-  const audit = db.all("SELECT action FROM audit WHERE action='login.temp_admin'");
-  assert.equal(audit.length, 1, 'admin-via-temp-code is audit-logged distinctly');
+  assert.equal(r2.data.is_admin, false);
+  assert.equal(r2.data.go, '/me');
+  assert.match(r2.cookies, /msa_uid=/); assert.doesNotMatch(r2.cookies, /msa_sid=/, 'temp password never opens admin');
+  const uid = /msa_uid=([^;]+)/.exec(r2.cookies)[1];
+  const dash = await fetch(base + '/api/settings', { headers: { Cookie: 'msa_uid=' + uid } });
+  assert.notEqual(dash.status, 200, 'admin API refuses a people session');
+  const audit = db.all("SELECT action FROM audit WHERE action IN ('login.temp_admin','login.admin_number')");
+  assert.equal(audit.length, 0, 'no admin-via-people-login is ever recorded');
   // wrong code: refused, no cookies of either kind that work
   const r3 = await rawPost('/api/u/login/temp', { phone: ADMIN, password: 'wrong-code' });
   assert.equal(r3.status, 401);
@@ -77,7 +86,7 @@ test('temporary code logs in as the user; admin number gets the admin settings p
   portal.cancelTempPassword('admin');
 });
 
-test('admin-number setting empty = no number gets admin by temp code (unchanged behavior)', async () => {
+test('admin-number setting empty = temp password is still a plain user login', async () => {
   const saved = db.setting('admin_phones');
   db.setSetting('admin_phones', '');
   portal.setTempPassword('temp-code-139b', 10, 'admin');
@@ -89,7 +98,7 @@ test('admin-number setting empty = no number gets admin by temp code (unchanged 
   db.setSetting('admin_phones', saved);
 });
 
-test('PIN login for the admin number also opens admin (consistent proven-number rule); non-admin does not', async () => {
+test('PIN login is a people session for everyone, admin number included; admin APIs refuse', async () => {
   const texts = (p) => ch.sent.filter(s => s.phone === p && s.text).map(s => s.text);
   async function pinLogin(phone) {
     db.run('DELETE FROM user_codes'); db.run("DELETE FROM attempts WHERE kind LIKE 'u%'");
@@ -99,14 +108,16 @@ test('PIN login for the admin number also opens admin (consistent proven-number 
     return rawPost('/api/u/login/verify', { phone, code: /(\d{6})/.exec(t)[1] });
   }
   const rAdmin = await pinLogin(ADMIN);
-  assert.equal(rAdmin.data.is_admin, true); assert.match(rAdmin.cookies, /msa_sid=/);
+  assert.equal(rAdmin.data.is_admin, false); assert.doesNotMatch(rAdmin.cookies, /msa_sid=/, 'PIN never opens admin');
+  const uid = /msa_uid=([^;]+)/.exec(rAdmin.cookies)[1];
+  assert.notEqual((await fetch(base + '/api/settings', { headers: { Cookie: 'msa_uid=' + uid } })).status, 200);
   const rUser = await pinLogin(B);
   assert.equal(rUser.data.is_admin, false); assert.doesNotMatch(rUser.cookies, /msa_sid=/);
 });
 
 test('Settings tab organized: section chips, admin phones in People & accounts, every 1.1.25 control still there', async () => {
   const html = await (await fetch(base + '/')).text();
-  assert.match(html, /class="setnav"/);
+  assert.match(html, /class="setbar"/); assert.match(html, /id="setJump"/);   // 1.1.28: sticky drop-down
   for (const id of ['accountsCard', 'brainCard', 'whatsappCard', 'googleCard', 'setForm', 'updCard', 'adminPwCard', 'activityCard'])
     assert.ok(html.includes(`id="${id}"`), 'settings section: ' + id);
   const accounts = html.slice(html.indexOf('id="accountsCard"'), html.indexOf('id="brainCard"'));

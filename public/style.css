@@ -317,9 +317,6 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
 .adminword button.link:hover, .adminword a.link:hover { color:var(--pri); text-decoration:underline; }
 #adminLogin form button.primary { width:100%; margin-top:6px; min-height:50px; font-size:16px; }
 #adminLogin > button.link { display:block; margin:10px auto 0; }
-.setnav { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
-.setnav a { padding:8px 14px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); text-decoration:none; font-size:14px; font-weight:600; min-height:38px; display:inline-flex; align-items:center; }
-.setnav a:hover { border-color:var(--pri); color:var(--pri); }
 #v-settings .card { scroll-margin-top:76px; padding:20px; }
 #v-settings .card h2 { margin:0 0 6px; font-size:19px; }
 #v-settings .card h3 { margin:22px 0 8px; padding-top:16px; border-top:1px solid var(--line); font-size:15px; }
@@ -328,7 +325,6 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
 #v-settings label.check input { margin-top:1px; }
 @media (max-width:640px) {
   #v-settings .card { padding:16px; }
-  .setnav a { padding:7px 11px; font-size:13px; }
 }
 
 /* 1.1.26 (continued): bulk card, analytics pies/bars, terms popup */
@@ -366,24 +362,43 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
 .stufficon { display:flex; align-items:center; justify-content:center; font-size:30px; background:var(--soft); }
 .stuffopen { display:inline-flex; align-items:center; text-decoration:none; margin-top:6px; }
 
-/* 1.1.27: admin Settings top navigation — a clear card grid instead of the chip row.
-   Wraps cleanly on mobile, active section is obvious. (Not sticky: a tall sticky grid
-   covered the cards under it and blocked taps — caught by the browser suite.) */
-.setnav { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; margin:0 0 16px;
-  padding:10px; border:1px solid var(--line); border-radius:var(--radius);
-  background:var(--card); box-shadow:var(--shadow); }
-.setnav a { display:flex; flex-direction:column; gap:2px; padding:12px 14px; border:1px solid var(--line); border-radius:12px;
-  background:var(--card); color:var(--ink); text-decoration:none; min-height:58px; justify-content:center; }
-.setnav a b { font-size:15px; font-weight:700; line-height:1.25; }
-.setnav a span { font-size:12px; color:var(--muted); line-height:1.35; }
-.setnav a:hover { border-color:var(--pri); }
-.setnav a:hover b { color:var(--pri); }
-.setnav a.on { border-color:var(--pri); background:var(--pri-soft); box-shadow:inset 0 0 0 1px var(--pri); }
-.setnav a.on b { color:var(--pri); }
-#v-settings .card { scroll-margin-top:76px; }
-@media (max-width:640px) {
-  .setnav { grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); padding:8px; gap:8px; }
-  .setnav a { padding:10px 12px; min-height:52px; }
-  .setnav a b { font-size:14px; }
 
+/* 1.1.28: admin Home dashboard tiles */
+.dashhead { margin:2px 0 12px; } .dashhead h2 { margin:0; font-size:22px; } .dashhead p { margin:2px 0 0; }
+.dashgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; margin-bottom:14px; }
+.tile { display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:left; padding:14px; min-height:104px;
+  border:1px solid var(--line); border-radius:var(--radius); background:var(--card); box-shadow:var(--shadow); }
+.tile:hover { border-color:var(--pri); background:var(--card); }
+.tile b { font-size:15px; line-height:1.3; }
+.tile span { font-size:12px; color:var(--muted); line-height:1.4; flex:1; }
+.tile .tilecount { font-style:normal; font-size:12px; font-weight:700; color:var(--pri); min-height:16px; }
+#bulkCard { scroll-margin-top:76px; }
+.adminopt { text-align:left; }
+@media (max-width:640px) { .dashgrid { grid-template-columns:repeat(auto-fill,minmax(138px,1fr)); gap:8px; } .tile { padding:12px; min-height:96px; } }
+@media (min-width:900px) {
+  #v-home > .dashhead, #v-home > .dashgrid, #v-home > #bulkCard { grid-column:1 / -1; }
+  #v-home > .card:nth-child(2) { grid-row:auto; }
 }
+
+/* 1.1.28: Settings sections drop-down, sticky at the top while scrolling.
+   Slim bar (one row) so it never covers the cards under it; scroll-margin keeps
+   jumped-to sections clear of both the header and this bar. */
+.setbar { position:sticky; top:calc(64px + env(safe-area-inset-top)); z-index:4; display:flex; gap:10px; align-items:flex-end;
+  padding:10px 12px; margin:0 0 14px; border:1px solid var(--line); border-radius:var(--radius);
+  background:color-mix(in srgb, var(--card) 96%, transparent); box-shadow:var(--shadow); }
+.setbar .setjump { flex:1; min-width:0; margin:0; }
+.setbar .setjump select { margin-top:4px; min-height:46px; }
+.setbar .saveSettingsBtn { flex:none; min-height:46px; }
+#v-settings .card { scroll-margin-top:172px; }
+@media (min-width:900px) {
+  .setbar { grid-column:1 / -1; top:68px; }
+  #v-settings .card { scroll-margin-top:178px; }
+}
+
+/* 1.1.28: incorrect-credentials popup — impossible to miss, on every login form */
+.loginalert { position:fixed; inset:0; z-index:60; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(15,23,42,.55); }
+.loginalert.hidden { display:none; }
+.loginalertbody { background:var(--card,#fff); color:var(--text,#0f172a); border:2px solid var(--bad,#dc2626); border-radius:14px; padding:20px; max-width:340px; width:100%; text-align:center; box-shadow:0 18px 50px rgba(0,0,0,.35); }
+.loginalertbody p { margin:0 0 16px; font-size:16px; font-weight:600; line-height:1.45; }
+.loginalertbody button { min-width:120px; min-height:46px; }
+.authcard .msg.err { font-weight:600; }

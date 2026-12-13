@@ -70,7 +70,7 @@ What people can text: any question or task, plus `HELP`, `STOP` / `START` (pause
 
 ## Signing in
 
-- **My phone number** (anyone approved, the admin too): type your number → a 6-digit code is texted to you (valid 10 minutes, one code a minute, 5 an hour, 5 wrong tries per code) → you see your own chat. If the number is the admin's, that page also shows **Manage system**, which opens the dashboard.
+- **My phone number** (anyone approved, the admin too): type your number → a 6-digit code is texted to you (valid 10 minutes, one code a minute, 5 an hour, 5 wrong tries per code) → you see your own chat. If the number is the admin's, that page also shows **Manage system** — clicking it goes to **/admin**, where the admin signs in with the admin code (or username + password). A people's sign-in never opens the dashboard by itself.
 - **Admin** (username + password): opens the dashboard only. It never shows anyone's private chat, and it has no way into the admin's own chats (use the phone door for that). The password is printed once at install. Change it in Settings. Lost it? `sudo messageassistant reset-password` prints a new one (or `sudo messageassistant reset-password 'my new password'`).
 - Wrong passwords: 5 tries per 15 minutes per address and per username. Dashboard sessions last 12 hours, chat sessions 30 days.
 - The dashboard shows a person's first text only while they wait for approval; after that their chats are private.
@@ -105,7 +105,7 @@ sudo messageassistant uninstall       # keeps data; add --purge to delete it
 ## Your page: chats and connected accounts (1.0.8)
 Everyone (people and the admin) signs in at `/me` with their phone number and a 6-digit code by text. They see all their chats with the assistant (day by day, "Show earlier messages" goes back to the start) and can chat from there.
 **Connected accounts → Connect Google** lets each person connect their own Google account, read only (Gmail, Calendar, Drive file names). The admin turns it on once: Settings → Google → paste a Client ID and secret from console.cloud.google.com (free; the steps are on that card; the redirect address shown there must be added exactly). Tokens are sealed in the database like the AI keys. Disconnect removes them and tells Google.
-The admin's page has **Manage system** (opens the dashboard); the dashboard has **My chats**.
+The admin's page has **Manage system** (goes to /admin for the admin-code sign-in); the dashboard has **My chats**.
 **Access until a date:** People → Settings → Access: 1 month, a date, or no end date. After it, one polite "access ended" text, then no answers.
 
 ## Web chat for each person (1.0.2)
@@ -130,7 +130,7 @@ A person's page has four sections: **Chat**, **Brain** (their own AI keys + whic
 
 ## Admin word, allowed options, secure entry link, bulk message, analytics, ordering, terms (1.1.26)
 
-The home page is the people's sign-in, with a small **Admin** word at the bottom of the card opening the admin login: username + password, or **sign in with the temporary code**. The temporary code signs in as that number — an admin number (Settings → People & accounts → **Admin phone number(s)**) lands on the admin settings page, any other number only on their own page. The same applies to PIN, own-password and Google sign-in for an admin number. Settings has jump chips and grouped cards; nothing was removed.
+The home page is the people's sign-in, with a small **Admin** word at the bottom of the card opening the admin login. (1.1.28 changed the sign-in rules — see below: the temporary PIN sits at /admin under Sign in as user, and an admin number no longer opens the dashboard by itself.) Settings has grouped cards; nothing was removed.
 
 **Only allowed options are shown**: login methods, Brain own keys, WhatsApp connect, Google connect, secure vault, and Create new account each leave the person's page entirely when the admin turns them off (new switches for the vault and Create new account, both on by default). When a person asks the assistant to sign in somewhere and the login is not in their vault, the assistant sends a **one-time secure link** to enter the username and password/PIN there — saved sealed in the vault, never seen by the assistant, never by text; or they add the login under Connected accounts → Secure vault → Add a login. If Sign in with Google is set up and the person has Google connected/linked, the assistant may use a site's "Sign in with Google" button; it never types a Google password.
 
@@ -138,13 +138,17 @@ The home page is the people's sign-in, with a small **Admin** word at the bottom
 
 **Ordering**: the assistant may order for a person, but always asks first — exactly what, from where, price, delivery, total; **reply YES** places it, NO cancels, a changed price is asked again. Card numbers are never asked for by text/chat; payment only from the vault or the store account's saved payment (secure vault link if nothing is saved). No specific store's live checkout is tested.
 
-**Terms & privacy**: everyone must agree before using the assistant — popup at account creation / in the app, or reply **AGREE** by text/WhatsApp (reply TERMS for the full text). Existing users agree on next use. The admin edits the text in Settings → Terms & privacy and publishes versions, choosing re-agree for everyone or only new accounts. Agreement (who/when/version) shows per person in People. Draft wording — review it; not legal advice.
+**Terms & privacy**: everyone must agree before using the assistant — popup on login after a new account is created (1.1.28; not during account creation), or reply **AGREE** by text/WhatsApp (reply TERMS for the full text). Existing un-agreed users get it on login/next use. The admin edits the text in Settings → Terms & privacy and publishes versions, choosing re-agree for everyone or only new accounts. Agreement (who/when/version) shows per person in People. Draft wording — review it; not legal advice.
 
 ## Multiple chats, My stuff, detailed analytics, Settings top nav (1.1.27)
 
 An empty app chat no longer fills with a repeated "Say hi!" greeting — it shows once. People can keep **multiple chats** in the app (new / rename / delete, each its own history); one is the **default** chat that text and WhatsApp use, changeable with **Make default**, and the assistant can manage chats when asked ("start a new chat about my trip", "switch back to my main chat") — changing the default only when actually asked. Existing history became the first/default chat unchanged. Texting **NEW CHAT** starts a new default and keeps the old chat in the app.
 
 **My stuff** on the person's page lists their own pictures, voice notes and files (newest first, thumbnails, open/download; files expire after 7 days and then say so plainly) and their sites & projects. **Analytics** is more detailed: active users today / 7 / 30 days, new vs returning, messages and AI calls per day, busiest hours, top users by messages and by AI calls, own-keys vs system-keys split, people and terms-agreement counts — recorded data only, drawn on the page, works offline. The **admin Settings** top is now a clear card-grid navigation (name + one-line description per section, active section highlighted) instead of the chip row; nothing was removed.
+
+## /admin login, dashboard Home, sticky Settings drop-down (1.1.28)
+
+The **temporary PIN login sits with the admin login, not on the people's main sign-in** (no temporary option there at all). **/admin** (the small Admin word on the home page links there; the old `/#admin` lands there too) shows **sign in as user or admin**: **Sign in as user** = phone number + temporary PIN → that person's page only, for any number including the admin's own; **Sign in as admin** = **username + password**, or the **6-digit admin code** texted to the admin phone number(s) in Settings → People & accounts. A people's sign-in (temporary PIN, PIN, own password, Google) opens only that person's page, even for the admin's own number — reversing 1.1.26. The Admin option is shown on the admin's page, but clicking it goes to /admin, where admin opens only with the admin code. Admin **Home** is now a dashboard of clickable tiles — **Alert all users** opens the send-alert screen; People, Analytics, Connect phone, AI keys / Brain, WhatsApp, Google, Sites, Temporary code, Terms & privacy, Updates, Activity and Settings each open their screen, with live counts from recorded data. The **Settings** sections are a drop-down that stays pinned at the top while scrolling (Save beside it); picking a section jumps to it.
 
 ## Websites (1.0.2)
 

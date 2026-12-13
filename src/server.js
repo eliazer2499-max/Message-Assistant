@@ -87,6 +87,11 @@ on('GET', /^\/api\/overview$/, async () => ({
   sites: { waiting: SITES.waitingForAdmin().length, published: get('SELECT COUNT(*) AS n FROM sites').n }, update: upd.badge(),
   google: (() => { const g = INTEG.googleSetup(); return { ready: g.ready, connected: g.connected, enabled: INTEG.googleEnabled() }; })(),     // 1.1.1: Home warns when Connect accounts was never set up
   today: get('SELECT COALESCE(SUM(messages),0) AS messages, COALESCE(SUM(replies),0) AS replies, COALESCE(SUM(model_calls),0) AS model_calls FROM usage WHERE day=?', users.today()),
+  // 1.1.28: dashboard tile numbers — recorded data only
+  active_today: get('SELECT COUNT(DISTINCT user_id) AS n FROM usage WHERE day=? AND messages>0', users.today()).n,
+  whatsapp: { connected: WA.adminList().filter(u => u.state === 'connected').length, enabled: WA.enabled() },
+  terms: { version: TERMS.current().version },
+  temp: portal.tempStatus(),
 }));
 on('POST', /^\/api\/alerts\/clear$/, async (req, { b }) => { clearAlerts(b.id || null); return { ok: true }; });
 on('GET', /^\/api\/activity$/, async () => ({ items: all('SELECT id, ts, actor, action, detail FROM audit ORDER BY id DESC LIMIT 200'), outbox: outboxRecent(30).map(({ text, ...o }) => o) }));     // 1.1.0: what was sent to people stays private
@@ -196,29 +201,22 @@ on('POST', /^\/api\/update\/now$/, async () => { upd.requestNow(); audit('admin'
 // ---------- the person's own web chat (1.0.2): /me — its own cookie, never the admin's ----------
 const ucookie = () => `Path=/; HttpOnly; SameSite=Strict${isHttps() ? '; Secure' : ''}`;
 const U = (method, re, fn, o = {}) => on(method, re, fn, { user: true, ...o });
-// 1.1.26: a proven sign-in for an ADMIN number also opens the admin dashboard (temp code,
-// PIN, own password, Google — each proves the number; FLS asked for the temp code, the same
-// rule is applied consistently). Non-admin numbers never get an admin cookie. The client
-// decides where to land: from the Admin login it goes to Settings; from the normal sign-in
-// it goes to their page, where Manage system is waiting.
+// 1.1.28 (FLS's final word, reversing 1.1.26): a people's sign-in — temporary password,
+// PIN, own password, Google — is a PEOPLE'S session only, even for the admin's own number.
+// It never sets an admin cookie. The Admin option is shown on their page, but clicking it
+// goes to /admin, where admin opens only with username + password or the texted admin code.
 function userLoginReply(req, s, via) {
   const cookies = [`msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}`];
-  const isAdmin = !!(s.user && users.isAdminPhone(s.user.phone));
-  if (isAdmin) {
-    const a = auth.newSession(clientIp(req), req.headers['user-agent'], via + ' (admin number)');
-    cookies.push(`msa_sid=${a.id}; Max-Age=${Math.floor(auth.SESSION_TTL / 1000)}; ${cookieFlags()}`);
-    audit('admin', via === 'temporary code' ? 'login.temp_admin' : 'login.admin_number', `${s.user.phone} signed in by ${via}; admin dashboard opened`);
-  }
-  return { __headers: { 'Set-Cookie': cookies }, ok: true, csrf: s.csrf, is_admin: isAdmin, go: isAdmin ? '/#settings' : '/me' };
+  return { __headers: { 'Set-Cookie': cookies }, ok: true, csrf: s.csrf, is_admin: false, go: '/me' };
 }
 U('GET', /^\/api\/u\/me$/, async (req, { usession }) => usession ? portal.me(usession)
   : { signed_in: false, enabled: portal.enabled(), product: setting('assistant_name') || PRODUCT, login: portal.loginMethods() }, { open: true });   // 1.1.25: only the sign-in ways the admin allows are shown
 U('POST', /^\/api\/u\/login\/code$/, async (req, { b }) => portal.requestCode(b.phone, clientIp(req), b.via || null), { open: true });
 // 1.1.24: create new account (phone + name; approval per the admin switch) and temporary-password login
-U('POST', /^\/api\/u\/create-account$/, async (req, { b }) => portal.createAccount(b.phone, b.name, clientIp(req), !!b.terms_agree), { open: true });
+U('POST', /^\/api\/u\/create-account$/, async (req, { b }) => portal.createAccount(b.phone, b.name, clientIp(req)), { open: true });   // 1.1.28: terms popup is on first login, not at creation
 U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
   const s = portal.loginWithTemp(b.phone, b.password, clientIp(req), req.headers['user-agent']);
-  return userLoginReply(req, s, 'temporary code');   // 1.1.26: logs in as the user; an admin number also gets the admin page
+  return userLoginReply(req, s, 'temporary password');   // 1.1.28: people's sign-in only, never admin
 }, { open: true });
 // 1.1.24: connect WhatsApp with the person's own agent token (sealed, never shown back)
 U('GET', /^\/api\/u\/whatsapp$/, async (req, { usession }) => ({ whatsapp: WA.status(usession.user_id) }));
@@ -287,11 +285,10 @@ U('GET', /^\/api\/u\/terms$/, async () => TERMS.current(), { open: true });   //
 U('POST', /^\/api\/u\/terms\/agree$/, async (req, { usession }) => TERMS.recordAgree(usession.user_id, 'app'));
 on('GET', /^\/api\/vault-entry\/([A-Za-z0-9_-]{20,80})$/, async (req, { m }) => VAULT.entryLinkInfo(m[1]), { open: true });
 on('POST', /^\/api\/vault-entry\/([A-Za-z0-9_-]{20,80})$/, async (req, { m, b }) => VAULT.redeemEntryLink(m[1], b || {}), { open: true });
-U('POST', /^\/api\/u\/manage$/, async (req, { usession }) => {
-  if (!users.isAdminPhone(usession.user.phone)) throw Object.assign(new Error('Only the admin can open Manage system.'), { status: 403 });
-  const s = auth.newSession(clientIp(req), req.headers['user-agent'], 'web chat (admin phone code)');
-  audit('admin', 'login', 'from the web chat (admin phone, code by text)');
-  return { __headers: setSession(null, s), ok: true, go: '/' };
+// 1.1.28: Manage system no longer grants admin from a people's session. The Admin option
+// on the person's page links to /admin; admin opens only with the admin code / password there.
+U('POST', /^\/api\/u\/manage$/, async () => {
+  throw Object.assign(new Error('Admin opens only at /admin — sign in there with the admin code or username + password.'), { status: 403, go: '/admin' });
 });
 on('GET', /^\/oauth\/google\/callback$/, async (req, { url }) => {
   const q = Object.fromEntries(url.searchParams);
@@ -366,7 +363,9 @@ on('POST', /^\/api\/messages\/signout$/, async () => { audit('admin', 'messages.
 
 // ---------- static ----------
 function serveStatic(req, res, p) {
-  const rel = p === '/' ? 'index.html' : (p === '/me' || p === '/me/') ? 'me.html' : /^\/vault-entry\/[A-Za-z0-9_-]{20,80}$/.test(p) ? 'vault.html' : p === '/favicon.ico' ? 'icon-192.png' : p.slice(1);
+  // 1.1.28: the admin login/dashboard lives at /admin (same page; the page itself shows
+  // the admin sign-in there). Assets are relative, so /admin/ redirects to /admin below.
+  const rel = p === '/' || p === '/admin' ? 'index.html' : (p === '/me' || p === '/me/') ? 'me.html' : /^\/vault-entry\/[A-Za-z0-9_-]{20,80}$/.test(p) ? 'vault.html' : p === '/favicon.ico' ? 'icon-192.png' : p.slice(1);
   if (!/^[a-z0-9._-]+$/i.test(rel)) return false;
   const f = path.join(PUBLIC, rel);
   if (!fs.existsSync(f)) return false;
@@ -398,6 +397,7 @@ export function handler() {
         if (serveSitesPaths(req, res, url)) return;
         const nf = Buffer.from(notFoundPage(url.pathname, null)); res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': nf.length, 'Content-Security-Policy': SANDBOX }); return res.end(nf);
       }
+      if (req.method === 'GET' && url.pathname === '/admin/') { res.writeHead(302, { Location: '/admin', 'Cache-Control': 'no-store' }); return res.end(); }   // 1.1.28
       if (req.method === 'GET' && !url.pathname.startsWith('/api/') && url.pathname !== '/healthz' && !url.pathname.startsWith('/oauth/')) { if (serveStatic(req, res, url.pathname)) return; return send(res, 404, 'Not found'); }
       const r = routes.find(x => x.method === req.method && x.re.test(url.pathname));
       if (!r) return send(res, 404, { error: 'Not found' });

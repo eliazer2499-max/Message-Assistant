@@ -33,7 +33,6 @@
       <button type="button" class="link hidden" id="showPassword">Sign in with my password</button>
       <button type="button" class="link hidden" id="googleLogin">Sign in with Google</button>
       <button type="button" class="link" id="showCreate">Create new account</button>
-      <button type="button" class="link" id="showTemp">Use a temporary password</button>
     </div>
     <form id="fPassword" class="hidden">
       <label>Your phone number<input id="pPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
@@ -50,7 +49,6 @@
         <div class="row"><button type="button" id="glWa">WhatsApp</button><button type="button" id="glText">Text</button></div>
       </div>
       <label>6-digit code<input id="glCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
-      <label>…or the temporary password from the admin<input id="glTemp" type="password" autocomplete="off" placeholder="only if the admin gave you one"></label>
       <button class="primary" type="submit">Link Google to my number</button>
       <button type="button" class="link" id="glBack">Back to sign in</button>
     </form>
@@ -60,24 +58,18 @@
       <button class="primary" type="submit">Create new account</button>
       <button type="button" class="link" id="createBack">Back to sign in</button>
     </form>
-    <form id="fTemp" class="hidden">
-      <label>Your phone number<input id="tPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
-      <label>Temporary password<input id="tPass" type="password" autocomplete="off" placeholder="the password the admin gave you" required></label>
-      <button class="primary" type="submit">Sign in</button>
-      <button type="button" class="link" id="tempBack">Back to sign in</button>
-    </form>
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
       <button class="primary" type="submit">Sign in</button>
       <button type="button" class="link" id="codeBack">Use another number</button>
     </form>
     <p id="loginMsg" class="msg"></p>
-    <p class="adminword"><a class="link small" href="/#admin">Admin</a></p>
+    <p class="adminword"><a class="link small" href="/admin">Admin</a></p>
   </div>
 </div>
 <div id="app" class="screen hidden">
   <header><img src="/icon.svg?v=__V__" class="logo" width="32" height="32" alt=""><span id="brand">Message Assistant</span>
-    <button id="manage" class="ghost small hidden" type="button" title="Open the admin dashboard">⚙ Manage system</button>
+    <button id="manage" class="ghost small hidden" type="button" title="Admin — sign in with the admin code">⚙ Manage system</button>
     <button id="logout" class="link">Sign out</button></header>
   <div class="mewrap">
     <aside class="meside">
@@ -211,6 +203,12 @@
     <div id="termsModalText" class="termstext"></div>
     <div class="row wrap"><button id="termsAgree" class="primary" type="button">I agree</button><button id="termsDecline" type="button">Not now</button></div>
     <p id="termsModalMsg" class="msg"></p>
+  </div>
+</div>
+<div id="loginAlert" class="loginalert hidden" role="alertdialog" aria-modal="true" aria-labelledby="loginAlertText">
+  <div class="loginalertbody">
+    <p id="loginAlertText"></p>
+    <button id="loginAlertOk" class="primary" type="button">OK</button>
   </div>
 </div>
 <script type="module" src="/me.js?v=__V__"></script>

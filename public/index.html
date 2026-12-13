@@ -33,7 +33,6 @@
       <button type="button" class="link hidden" id="showUserPassword">Sign in with my password</button>
       <button type="button" class="link hidden" id="googleLogin">Sign in with Google</button>
       <button type="button" class="link" id="showCreate">Create new account</button>
-      <button type="button" class="link" id="showTemp">Use a temporary password</button>
     </div>
     <form id="fUserPassword" class="hidden">
       <label>Your phone number<input id="pPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
@@ -50,7 +49,6 @@
         <div class="row"><button type="button" id="glWa">WhatsApp</button><button type="button" id="glText">Text</button></div>
       </div>
       <label>6-digit code<input id="glCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
-      <label>…or the temporary password from the admin<input id="glTemp" type="password" autocomplete="off" placeholder="only if the admin gave you one"></label>
       <button class="primary" type="submit">Link Google to my number</button>
       <button type="button" class="link" id="glBack">Back to sign in</button>
     </form>
@@ -60,34 +58,40 @@
       <button class="primary" type="submit">Create new account</button>
       <button type="button" class="link" id="createBack">Back to sign in</button>
     </form>
-    <form id="fTemp" class="hidden">
-      <label>Your phone number<input id="tPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
-      <label>Temporary password<input id="tPass" type="password" autocomplete="off" placeholder="the password the admin gave you" required></label>
-      <button class="primary" type="submit">Sign in</button>
-      <button type="button" class="link" id="tempBack">Back to sign in</button>
-    </form>
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
       <button class="primary" type="submit">Sign in</button>
       <button type="button" class="link" id="codeBack">Use another number</button>
     </form>
     <div id="adminLogin" class="hidden">
+      <p class="muted small adminopt"><b>Sign in as user</b> — with the temporary PIN the admin gave you. This signs you in as yourself only, never as admin.</p>
+      <form id="fUserTemp">
+        <label>Your phone number<input id="tPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+        <label>Temporary PIN<input id="tPass" type="password" autocomplete="off" placeholder="the temporary PIN from the admin" required></label>
+        <button class="primary" type="submit">Sign in as user</button>
+      </form>
+      <p class="authalt muted small adminopt"><b>Sign in as admin</b></p>
+      <p class="muted small adminopt"><b>Option 1 — Username and password</b></p>
       <form id="fPass">
         <label>Username<input id="lUser" autocomplete="username" value="admin" required></label>
         <label>Password<input id="lPass" type="password" autocomplete="current-password" required></label>
         <button class="primary" type="submit">Sign in</button>
       </form>
-      <p class="authalt muted small">…or sign in with the temporary code. It signs you in as that number — and if the number is an admin number, it opens the admin settings.</p>
-      <form id="fAdminTemp">
-        <label>Your phone number<input id="atPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
-        <label>Temporary code<input id="atPass" type="password" autocomplete="off" placeholder="the temporary password from Settings" required></label>
-        <button class="primary" type="submit">Sign in with temporary code</button>
+      <p class="authalt muted small adminopt"><b>Option 2 — Admin code by text.</b> Type the admin phone number and a 6-digit admin code is texted to it.</p>
+      <form id="fAdminCodeReq">
+        <label>Admin phone number<input id="acPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+        <button type="submit">Text me the admin code</button>
+      </form>
+      <form id="fAdminCode" class="hidden">
+        <label>6-digit admin code<input id="acCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
+        <button class="primary" type="submit">Sign in with admin code</button>
+        <button type="button" class="link" id="adminCodeBack">Use another number</button>
       </form>
       <button type="button" class="link" id="adminBack">Back to sign in</button>
     </div>
     <p id="loginMsg" class="msg"></p>
     <p class="authalt muted small" id="loginHelp">Sign in the way the admin allows — a 6-digit one-time PIN (by text, or on WhatsApp if you connected it), your own password, or Google. Then you see your own chat and can chat in the app.</p>
-    <p class="adminword"><button type="button" class="link small" id="adminWord">Admin</button></p>
+    <p class="adminword"><a class="link small" id="adminWord" href="/admin">Admin</a></p>
   </div>
 </div>
 
@@ -96,13 +100,29 @@
   <div id="banner" class="banner hidden"></div>
   <main>
     <section id="v-home" class="view">
+      <div class="dashhead"><h2>Dashboard</h2><p class="muted small">Tap an option to open it.</p></div>
+      <div class="dashgrid" id="dashTiles">
+        <button type="button" class="tile" data-tile="alert"><b>📣 Alert all users</b><span>Send one message to every approved user</span><i class="tilecount" id="tileAlert"></i></button>
+        <button type="button" class="tile" data-tile="people"><b>👥 People</b><span>Approve, block, per-person settings</span><i class="tilecount" id="tilePeople"></i></button>
+        <button type="button" class="tile" data-tile="analytics"><b>📊 Analytics</b><span>AI usage, active users, charts</span><i class="tilecount" id="tileAnalytics"></i></button>
+        <button type="button" class="tile" data-tile="connect"><b>📱 Connect phone</b><span>Google Messages pairing</span><i class="tilecount" id="tileConnect"></i></button>
+        <button type="button" class="tile" data-tile="keys"><b>🧠 AI keys / Brain</b><span>System keys and whose keys answer</span><i class="tilecount" id="tileKeys"></i></button>
+        <button type="button" class="tile" data-tile="whatsapp"><b>💬 WhatsApp</b><span>People connect their own agent</span><i class="tilecount" id="tileWhatsapp"></i></button>
+        <button type="button" class="tile" data-tile="google"><b>🔗 Google</b><span>Connect + sign in, the one-time key</span><i class="tilecount" id="tileGoogle"></i></button>
+        <button type="button" class="tile" data-tile="sites"><b>🌐 Sites</b><span>Sites people built, publish approvals</span><i class="tilecount" id="tileSites"></i></button>
+        <button type="button" class="tile" data-tile="temp"><b>🔑 Temporary PIN</b><span>Set a few-minutes sign-in code for people</span><i class="tilecount" id="tileTemp"></i></button>
+        <button type="button" class="tile" data-tile="terms"><b>📜 Terms &amp; privacy</b><span>What everyone must agree to</span><i class="tilecount" id="tileTerms"></i></button>
+        <button type="button" class="tile" data-tile="updates"><b>⬆️ Updates</b><span>Check and install new versions</span><i class="tilecount" id="tileUpdates"></i></button>
+        <button type="button" class="tile" data-tile="activity"><b>🕘 Activity</b><span>What happened, and any problems</span><i class="tilecount" id="tileActivity"></i></button>
+        <button type="button" class="tile" data-tile="settings"><b>⚙️ Settings</b><span>All admin settings in one place</span><i class="tilecount" id="tileSettings"></i></button>
+      </div>
       <div class="card" id="homeConn"></div>
       <div class="card"><h2>Alerts <button class="link small" id="clearAlerts">Clear all</button></h2><div id="alerts"></div></div>
       <div class="grid3" id="homeCounts"></div>
       <div class="card"><h2>AI keys</h2><div id="homeKeys" class="chips"></div></div>
       <div class="card"><h2>Right now</h2><div id="homeQueue"></div></div>
-      <div class="card" id="bulkCard">
-        <h2>Message all users</h2>
+      <div class="card hidden" id="bulkCard">
+        <h2>Alert all users <button class="link small" id="bulkClose" type="button">Close</button></h2>
         <p class="muted small">One message to every approved user — by WhatsApp if they connected it, otherwise by text. It also shows in their app chat. Live replies always go first.</p>
         <label>Message<textarea id="bulkText" rows="3" placeholder="e.g. The assistant will be down for a short update tonight at 10pm."></textarea></label>
         <label>Send by
@@ -219,40 +239,44 @@
         <button class="primary saveSettingsBtn" id="saveSettings" type="button">Save</button>
       </div>
       <p id="setMsg" class="msg"></p>
-      <div class="setnav" role="navigation" aria-label="Settings sections">
-        <a href="#accountsCard"><b>People &amp; accounts</b><span>Who can join, how they sign in, temporary password</span></a>
-        <a href="#brainCard"><b>Brain</b><span>Whose AI keys answer</span></a>
-        <a href="#whatsappCard"><b>WhatsApp</b><span>People connect their own agent</span></a>
-        <a href="#googleCard"><b>Google</b><span>Connect + sign in, the one-time key</span></a>
-        <a href="#setForm"><b>Assistant</b><span>Name, texts, limits, browser, alerts</span></a>
-        <a href="#updCard"><b>Updates</b><span>Check and install new versions</span></a>
-        <a href="#adminPwCard"><b>Admin password</b><span>Your dashboard sign-in</span></a>
-        <a href="#termsCard"><b>Terms &amp; privacy</b><span>What everyone must agree to</span></a>
-        <a href="#activityCard"><b>Activity</b><span>What happened, and any problems</span></a>
+      <div class="setbar" role="navigation" aria-label="Settings sections">
+        <label class="setjump">Settings section
+          <select id="setJump">
+            <option value="accountsCard">People &amp; accounts — who can join, how they sign in, temporary PIN</option>
+            <option value="brainCard">Brain — whose AI keys answer</option>
+            <option value="whatsappCard">WhatsApp — people connect their own agent</option>
+            <option value="googleCard">Google — connect + sign in, the one-time key</option>
+            <option value="setForm">Assistant — name, texts, limits, browser, alerts</option>
+            <option value="updCard">Updates — check and install new versions</option>
+            <option value="adminPwCard">Admin password — your dashboard sign-in</option>
+            <option value="termsCard">Terms &amp; privacy — what everyone must agree to</option>
+            <option value="activityCard">Activity — what happened, and any problems</option>
+          </select></label>
+        <button class="primary saveSettingsBtn" type="button">Save</button>
       </div>
       <div class="card" id="accountsCard">
         <h2>People &amp; accounts</h2>
         <p class="muted small">Who can join, and how people sign in to their page. An account is a phone number.</p>
         <h3>Admin phone number(s)</h3>
         <label>Admin phone number(s), comma separated<input id="adminPhones" placeholder="+1 646 555 0100"></label>
-        <p class="muted small">Your number(s). Signing in with an admin number — one-time PIN, your password, Google, or the temporary code below — also opens this admin dashboard. The temporary code signs in as the number typed: an admin number gets the admin settings, any other number gets only that person's page. Leave empty and no number gets admin this way. Saved with the Save button.</p>
+        <p class="muted small">Your number(s). The 6-digit <b>admin code</b> is texted to these numbers when you sign in at <b>/admin</b> (Option 2). Signing in as a person with one of these numbers — one-time PIN, your password, Google, or the temporary password — opens only your own page, never the admin dashboard: admin opens only at <b>/admin</b>, with username + password or the admin code. These numbers are also left out of "Alert all users" and do not have to agree to the terms. Saved with the Save button.</p>
         <h3>Who can join</h3>
         <label class="check"><input type="checkbox" data-s="create_account_enabled"> Create new account is offered on the sign-in page</label>
         <p class="muted small">Off: only people already here can sign in; the “Create new account” option leaves the sign-in page. Saved with the Save button.</p>
         <label class="check"><input type="checkbox" data-s="new_accounts_approval"> New accounts need approval</label>
         <p class="muted small">On: a new account (or a first text from a new number) waits until you approve it in People. Off: new people are in right away. People already approved stay approved either way. Saved with the Save button.</p>
         <h3>How people sign in</h3>
-        <p class="muted small">People only see the ways you turn on. At least one must stay on — the page will not let you turn off the last one. The temporary password below always works, and your own admin sign-in never changes.</p>
+        <p class="muted small">People only see the ways you turn on. At least one must stay on — the page will not let you turn off the last one. The temporary PIN (below) is not on the people's sign-in page: it sits with the admin login at <b>/admin</b>, under <b>Sign in as user</b> — and it only ever signs that person in as themselves. <b>Sign in as admin</b> there is username + password, or the admin code texted to your number above.</p>
         <label class="check"><input type="checkbox" data-s="login_otp_enabled"> One-time PIN — a 6-digit code by text (or on WhatsApp if they connected it)</label>
         <label class="check"><input type="checkbox" data-s="login_password_enabled"> Their own password — each person creates one under Login on their page, then signs in with phone + password</label>
         <label class="check"><input type="checkbox" data-s="login_google_enabled" id="loginGoogle"> Sign in with Google — Google proves who they are; the account stays their phone number (first time, they prove the number once)</label>
         <p class="muted small warnline hidden" id="googleLoginWarn">Google sign-in is on, but it needs the one-time Google key in the Google section below before anyone can use it. Until that key is saved, nobody sees a Google button.</p>
-        <h3>Temporary login password</h3>
-        <p class="muted small">For when Google Messages is down and no PIN can be texted: set a password for a few minutes, and <b>any number</b> can sign in with phone number + this password instead of a PIN. It stops working by itself when the time is up. Give it only to the person who needs it, right when they need it.</p>
+        <h3>Temporary login PIN</h3>
+        <p class="muted small">For when Google Messages is down and no PIN can be texted: set a password for a few minutes, and <b>any number</b> can sign in with phone number + this PIN instead of a one-time PIN — at <b>/admin</b>, under <b>Sign in as user</b> (it is not on the people's main sign-in). It signs them in as themselves only; it never opens the admin dashboard. It stops working by itself when the time is up. Give it only to the person who needs it, right when they need it.</p>
         <p id="tempState" class="state"></p>
-        <label>Temporary password<input id="tempPass" type="password" autocomplete="off" placeholder="at least 6 characters"></label>
+        <label>Temporary PIN<input id="tempPass" type="password" autocomplete="off" placeholder="at least 6 characters"></label>
         <label>Works for<select id="tempMins"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option></select></label>
-        <div class="row"><button class="primary" id="tempSet" type="button">Set temporary password</button><button id="tempCancel" type="button">Cancel it now</button></div>
+        <div class="row"><button class="primary" id="tempSet" type="button">Set temporary PIN</button><button id="tempCancel" type="button">Cancel it now</button></div>
         <p id="tempMsg" class="msg"></p>
         <h3>What people can use</h3>
         <label class="check"><input type="checkbox" data-s="vault_enabled"> Secure vault — people keep logins &amp; tokens for the assistant to use</label>
@@ -398,13 +422,10 @@
 
 <div id="sheet" class="sheet hidden"><div class="sheetbody"><button class="link close" id="sheetClose" aria-label="Close">Close ✕</button><div id="sheetContent"></div></div></div>
 
-<div id="termsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="termsTitle">
-  <div class="modalbody">
-    <h2 id="termsTitle">Terms of Use &amp; Privacy Policy</h2>
-    <p class="muted small">Please read and agree before using the assistant. <span id="termsModalVersion"></span></p>
-    <div id="termsModalText" class="termstext"></div>
-    <div class="row wrap"><button id="termsAgree" class="primary" type="button">I agree</button><button id="termsDecline" type="button">Not now</button></div>
-    <p id="termsModalMsg" class="msg"></p>
+<div id="loginAlert" class="loginalert hidden" role="alertdialog" aria-modal="true" aria-labelledby="loginAlertText">
+  <div class="loginalertbody">
+    <p id="loginAlertText"></p>
+    <button id="loginAlertOk" class="primary" type="button">OK</button>
   </div>
 </div>
 <script src="app.js?v=__V__"></script>

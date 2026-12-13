@@ -203,20 +203,22 @@ test('analytics: active today/7/30, new vs returning, hours, key split, people c
   });
 });
 
-test('admin Settings top navigation: clear card grid, every control still reachable', async () => {
+test('admin Settings top navigation: sticky drop-down, every control still reachable', async () => {
   const html = await (await fetch(base + '/')).text();
-  assert.match(html, /<div class="setnav" role="navigation" aria-label="Settings sections">/);   // a div, not <nav>: the bottom-nav styles are on the nav element
-  for (const [href, label] of [['#accountsCard', 'People &amp; accounts'], ['#brainCard', 'Brain'], ['#whatsappCard', 'WhatsApp'],
-    ['#googleCard', 'Google'], ['#setForm', 'Assistant'], ['#updCard', 'Updates'], ['#adminPwCard', 'Admin password'],
-    ['#termsCard', 'Terms &amp; privacy'], ['#activityCard', 'Activity']])
-    assert.ok(html.includes(`href="${href}"`) && html.includes(`<b>${label}</b>`), href + ' ' + label);
-  assert.match(html, /Who can join, how they sign in/, 'one-line descriptions under the names');
+  // 1.1.28: FLS asked for a drop-down that stays at the top while scrolling (was: 1.1.27 card grid)
+  assert.match(html, /<div class="setbar" role="navigation" aria-label="Settings sections">/);   // a div, not <nav>: the bottom-nav styles are on the nav element
+  assert.match(html, /<select id="setJump">/);
+  for (const [value, label] of [['accountsCard', 'People &amp; accounts'], ['brainCard', 'Brain'], ['whatsappCard', 'WhatsApp'],
+    ['googleCard', 'Google'], ['setForm', 'Assistant'], ['updCard', 'Updates'], ['adminPwCard', 'Admin password'],
+    ['termsCard', 'Terms &amp; privacy'], ['activityCard', 'Activity']])
+    assert.ok(html.includes(`<option value="${value}">`) && html.includes(label), value + ' ' + label);
+  assert.match(html, /who can join, how they sign in/, 'one-line descriptions in the options');
   for (const id of ['accountsCard', 'brainCard', 'whatsappCard', 'googleCard', 'setForm', 'speedCard', 'updCard', 'usrcCard', 'adminPwCard', 'termsCard', 'activityCard',
     'adminPhones', 'tempSet', 'waEnabled', 'gSave', 'saveSettings', 'termsPublish'])
     assert.ok(html.includes(`id="${id}"`), id + ' still reachable');
   const css = await (await fetch(base + '/style.css')).text();
-  assert.match(css, /\.setnav \{ display:grid/);
-  assert.match(css, /\.setnav a\.on/);
+  assert.match(css, /\.setbar \{ position:sticky/);
+  assert.doesNotMatch(css, /\.setnav/);
   const me = await (await fetch(base + '/me')).text();
   assert.match(me, /id="chatList"/); assert.match(me, /id="newChat"/);
   assert.match(me, /data-v="stuff"/); assert.match(me, /My stuff/);
@@ -235,12 +237,11 @@ test('browser: empty chat shows the greeting ONCE through several polls; setting
       const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
       const p = await ctx.newPage();
       p.on('pageerror', e => errors.push(e.message));
-      await p.goto(base + '/me');
-      await p.waitForSelector('#login:not(.hidden)');
-      await p.click('#showTemp');
+      await p.goto(base + '/admin');   // 1.1.28: temporary PIN sits with the admin login, "Sign in as user"
+      await p.waitForSelector('#adminLogin:not(.hidden)');
       await p.fill('#tPhone', empty.phone);
       await p.fill('#tPass', 'temp-141-pass');
-      await p.click('#fTemp button[type=submit]');
+      await p.click('#fUserTemp button[type=submit]');
       await p.waitForSelector('#app:not(.hidden)');
       await p.waitForSelector('#chatList .chatrow');
       await sleep(7000);   // several 3-second polls with an empty chat
@@ -270,12 +271,14 @@ test('browser: empty chat shows the greeting ONCE through several polls; setting
         await p2.waitForSelector('#v-settings:not(.hidden)');
       });
       const nav = await p2.evaluate(() => ({
-        cards: document.querySelectorAll('.setnav a').length,
+        options: document.querySelectorAll('#setJump option').length,
         overflow: document.documentElement.scrollWidth - window.innerWidth,
-        first: document.querySelector('.setnav a b')?.textContent,
+        first: document.querySelector('#setJump option')?.textContent,
+        sticky: getComputedStyle(document.querySelector('.setbar')).position,
       }));
-      assert.equal(nav.cards, 9);
-      assert.equal(nav.first, 'People & accounts');
+      assert.equal(nav.options, 9);
+      assert.match(nav.first, /People & accounts/);
+      assert.equal(nav.sticky, 'sticky');
       assert.ok(nav.overflow <= 0, 'no sideways scrolling: ' + nav.overflow);
       assert.deepEqual(errors, []);
     } finally { await b.close(); portal.cancelTempPassword('test'); }

@@ -104,10 +104,10 @@ function checkPin(u, code, ip, { mustBeApproved = true } = {}) {
   const c = String(code || '').replace(/\D/g, '');
   if (!u || (mustBeApproved && u.status !== 'approved') || !row || row.expires < t || row.tries >= LIMITS.tries || c.length !== 6) {
     note('ulogin_ip', ip, 0);
-    throw new AuthError(401, row && row.tries >= LIMITS.tries ? 'Too many wrong tries for this code. Ask for a new one.' : 'That code is not right or has expired.');
+    throw new AuthError(401, row && row.tries >= LIMITS.tries ? 'Too many wrong tries for this code. Ask for a new one.' : "That code isn't right, or it expired — try again.");
   }
   const [salt, h] = row.code_hash.split('$');
-  if (!safeEqual(sha256(salt + c), h)) { run('UPDATE user_codes SET tries=tries+1 WHERE id=?', row.id); note('ulogin_ip', ip, 0); throw new AuthError(401, 'That code is not right.'); }
+  if (!safeEqual(sha256(salt + c), h)) { run('UPDATE user_codes SET tries=tries+1 WHERE id=?', row.id); note('ulogin_ip', ip, 0); throw new AuthError(401, "That code isn't right — try again."); }
   run('UPDATE user_codes SET used=1 WHERE id=?', row.id); note('ulogin_ip', ip, 1);
 }
 export function verifyCode(rawPhone, code, ip, ua = '') {
@@ -214,7 +214,7 @@ export function me(s) {
 // vault, own AI keys and sites all keep working unchanged — creating an account links to that
 // row, it never wipes or duplicates it. Creating an account does not by itself prove the number:
 // signing in still needs the PIN sent to that number (or the admin's temporary password).
-export function createAccount(rawPhone, rawName, ip, termsAgree = false) {
+export function createAccount(rawPhone, rawName, ip) {
   if (!enabled()) throw off();
   if (!createAccountAllowed()) throw new AuthError(403, 'New accounts are turned off by the admin.');
   const phone = normalizePhone(rawPhone);
@@ -241,7 +241,7 @@ export function createAccount(rawPhone, rawName, ip, termsAgree = false) {
     if (status === 'pending')
       alert('info', `New account waiting for approval: ${name} (#${u.id}, ${phone}). Approve in the dashboard, or reply APPROVE ${u.id} / BLOCK ${u.id}.`, { key: 'new-account-' + u.id });
   }
-  if (termsAgree) terms.recordAgree(u.id, 'app');   // 1.1.26: agreed in the create-account popup
+  // 1.1.28: no agreement at creation — the terms popup shows on their first login.
   return { status: u.status, message: u.status === 'approved'
     ? 'Your account is ready. Sign in with your phone number — we send you a one-time PIN.'
     : 'Your account is created and waiting for the admin to approve it. You will get a text as soon as you are approved.' };
@@ -285,7 +285,7 @@ export function loginWithTemp(rawPhone, pw, ip, ua = '') {
   if (!ok) {
     note('temp_ip', ip, 0); note('temp_phone', phone, 0);
     audit('anonymous', 'login.temp_failed', `${phone} from ${ip}${st.active ? '' : ' (no temporary password is set, or it expired)'}`);
-    throw new AuthError(401, 'That temporary password is not right or has expired.');
+    throw new AuthError(401, 'Incorrect temporary PIN — try again. It may have expired.');
   }
   if (isAdminPhone(phone)) adminUser(phone);
   let u = userByPhone(phone);
@@ -349,7 +349,7 @@ export function loginWithPassword(rawPhone, pw, ip, ua = '') {
   if (!ok) {
     note('upass_ip', ip, 0); note('upass_phone', phone, 0);
     audit('anonymous', 'login.password_failed', `${phone} from ${ip}`);
-    throw new AuthError(401, 'That phone number or password is not right. If you never set a password, sign in with a one-time PIN first, then set one under Login.');
+    throw new AuthError(401, 'Incorrect phone number or password — try again. If you never set a password, sign in with a one-time PIN first, then set one under Login.');
   }
   note('upass_ip', ip, 1);
   return { ...makeSession(u, ip, ua, 'password'), user: u };
@@ -401,7 +401,7 @@ function accountForPhone(phone, name = '') {
 /** Send the proof PIN for linking Google to this number (text, or WhatsApp if connected). */
 export function requestGoogleLinkCode(rawToken, rawPhone, ip, via = null) {
   if (!enabled()) throw off();
-  if (!otpAllowed()) throw new AuthError(403, 'PIN sign-in is turned off by the admin. Prove your number with the temporary password instead.');
+  if (!otpAllowed()) throw new AuthError(403, 'PIN sign-in is turned off by the admin. Prove your number with the temporary PIN at /admin (Sign in as user) instead.');
   pendingLink(rawToken);
   const phone = normalizePhone(rawPhone);
   if (!phone) throw new AuthError(400, 'Type your phone number with area code, e.g. +1 646 555 0100');
@@ -435,11 +435,11 @@ export function linkGoogle(rawToken, { phone: rawPhone, code = '', temp_password
     if (!(st.active && verifyPassword(String(temp_password), secret(TEMP_SEC)))) {
       note('temp_ip', ip, 0); note('temp_phone', phone, 0);
       audit('anonymous', 'login.temp_failed', `${phone} from ${ip} (Google link)`);
-      throw new AuthError(401, 'That temporary password is not right or has expired.');
+      throw new AuthError(401, 'Incorrect temporary PIN — try again. It may have expired.');
     }
     audit('user#' + u.id, 'login.temp_used', `${phone} from ${ip} (Google link)`);
   } else {
-    if (!otpAllowed()) throw new AuthError(403, 'PIN sign-in is turned off by the admin. Prove your number with the temporary password instead.');
+    if (!otpAllowed()) throw new AuthError(403, 'PIN sign-in is turned off by the admin. Prove your number with the temporary PIN at /admin (Sign in as user) instead.');
     checkPin(u, code, ip, { mustBeApproved: false });   // a pending account may link; it just can't sign in yet
   }
   const other = userByGoogleSub(link.sub);

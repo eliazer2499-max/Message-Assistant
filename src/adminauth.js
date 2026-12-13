@@ -58,12 +58,12 @@ export function verifyCode(rawPhone, code, ip, ua = '') {
   const c = String(code || '').replace(/\D/g, '');
   if (!row || row.expires < t || row.tries >= LIMITS.codeTries || c.length !== 6) {
     note('login_ip', ip, 0);
-    throw new AuthError(401, row && row.tries >= LIMITS.codeTries ? 'Too many wrong tries for this code. Ask for a new one.' : 'That code is not right or has expired.');
+    throw new AuthError(401, row && row.tries >= LIMITS.codeTries ? 'Too many wrong tries for this code. Ask for a new one.' : "That code isn't right, or it expired — try again.");
   }
   const [salt, h] = row.code_hash.split('$');
   if (!safeEqual(sha256(salt + c), h)) {
     run('UPDATE admin_codes SET tries=tries+1 WHERE id=?', row.id); note('login_ip', ip, 0);
-    throw new AuthError(401, 'That code is not right.');
+    throw new AuthError(401, "That code isn't right — try again.");
   }
   run('UPDATE admin_codes SET used=1 WHERE id=?', row.id);
   note('login_ip', ip, 1);
@@ -89,7 +89,7 @@ export function passwordLogin(username, pw, ip, ua = '') {
   const want = String(setting('admin_username') || 'admin').toLowerCase();
   const stored = secret('admin_password_hash');
   const ok = !!stored && verifyPassword(pw, stored) && safeEqual(u, want);
-  if (!ok) { note('login_ip', ip, 0); note('login_user', u, 0); audit('anonymous', 'login.failed', `password for "${u.slice(0, 40)}" from ${ip}`); throw new AuthError(401, 'Wrong username or password.'); }
+  if (!ok) { note('login_ip', ip, 0); note('login_user', u, 0); audit('anonymous', 'login.failed', `password for "${u.slice(0, 40)}" from ${ip}`); throw new AuthError(401, 'Incorrect username or password — try again.'); }
   note('login_ip', ip, 1);
   audit('admin', 'login.ok', `password from ${ip}`);
   return newSession(ip, ua, 'password');

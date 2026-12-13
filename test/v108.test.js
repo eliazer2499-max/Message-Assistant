@@ -135,14 +135,14 @@ test('phone sign-in: ALL his chats (older pages too), his own only', async () =>
   const r = await c.post('/api/u/manage'); assert.equal(r.status, 403, 'not the admin: no Manage system');
 });
 
-test('the admin signs in by phone like anyone, sees his chats, and "Manage system" opens the dashboard', async () => {
+test('the admin signs in by phone like anyone and sees his chats; admin itself opens only at /admin (1.1.28)', async () => {
   const c = await signIn(ADMIN);
   const me = (await c.get('/api/u/me')).data;
-  assert.equal(me.is_admin, true);
+  assert.equal(me.is_admin, true, 'Admin option is shown on his page');
   const r = await c.post('/api/u/manage');
-  assert.equal(r.status, 200); assert.equal(r.data.go, '/');
+  assert.equal(r.status, 403, 'a people session never grants admin — clicking Admin goes to /admin for the admin code');
   const s = await c.get('/api/settings');
-  assert.equal(s.status, 200, 'the same browser now has the admin dashboard'); assert.ok(s.data.settings);
+  assert.notEqual(s.status, 200, 'no admin dashboard from a people sign-in');
   const d = client(base); await d.post('/api/login/password', { username: 'admin', password: 'pass-108-abcdef' });
   // 1.1.0: the password (dashboard) sign-in opens NO private chat: "My chats" is gone; only the phone code opens the chats
   const mc = await d.post('/api/my-chats'); assert.notEqual(mc.status, 200);

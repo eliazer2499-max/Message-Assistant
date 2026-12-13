@@ -74,19 +74,32 @@ test('terms: publish new version — re-agree on asks everyone again; off grandf
   assert.equal(badTerms.status, 400); assert.match(badTerms.data.error, /real text/);
 });
 
-test('terms: create-account popup agreement is recorded; public terms read for the popup', async () => {
+test('terms: popup is on LOGIN after account creation, not during creation (1.1.28)', async () => {
   const pub = await (await fetch(base + '/api/u/terms')).json();
   assert.equal(pub.version, 3);
   assert.match(pub.privacy_text, /secure vault/);
   const me = await (await fetch(base + '/me')).text();
-  assert.match(me, /id="termsModal"/, 'popup exists on the account page');
+  assert.match(me, /id="termsModal"/, 'popup exists on the account page (shown on login)');
   const home = await (await fetch(base + '/')).text();
-  assert.match(home, /id="termsModal"/, 'popup exists on the home page');
+  assert.doesNotMatch(home, /id="termsModal"/, 'no terms popup in the create-account flow');
+  // create account (even if a stale client sends terms_agree, it is NOT recorded)
   const r = await fetch(base + '/api/u/create-account', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ phone: '+17185550605', name: 'New Person', terms_agree: true }) });
   assert.equal(r.status, 200, await r.clone().text().catch(() => ''));
   const nu = users.userByPhone('+17185550605');
-  assert.equal(nu.terms_version_agreed, 3, 'agreed in the popup at account creation');
+  assert.ok(!nu.terms_version_agreed, 'not agreed at creation');
+  assert.equal(terms.needsAgree(nu), true, 'must agree on first login');
+  // first login: the account page state says the popup is needed; agreeing records it
+  users.approve(nu.id, 'test');
+  const c = client(base);
+  await c.post('/api/u/login/code', { phone: '+17185550605' });
+  const t = await until(() => ch.sent.find(s => s.phone === '+17185550605' && /code is \d{6}/.test(s.text || '')), 5000, 'PIN text');
+  assert.equal((await c.post('/api/u/login/verify', { phone: '+17185550605', code: /code is (\d{6})/.exec(t.text)[1] })).status, 200);
+  const meState = (await c.get('/api/u/me')).data;
+  assert.equal(meState.terms.needs_agree, true, 'popup shows on login');
+  const agreed = (await c.post('/api/u/terms/agree')).data;
+  assert.equal(agreed.needs_agree, false);
+  assert.equal(users.userByPhone('+17185550605').terms_version_agreed, 3, 'agreed on login, recorded');
 });
 
 test('bulk: preview counts approved only; no confirm = no send; paced at lowest priority', async () => {
@@ -175,3 +188,42 @@ test('orders: confirmation question first; NO cancels; YES places via a follow-u
   assert.ok(db.get("SELECT 1 FROM audit WHERE action='order.confirmed'"));
   assert.ok(db.get("SELECT 1 FROM audit WHERE action='order.placed'"));
 });
+
+const canRun140 = process.env.MSA_PLAYWRIGHT_PATH && process.env.MSA_CHROMIUM && (await import('node:fs')).existsSync(process.env.MSA_CHROMIUM);
+test('browser: create account (no terms popup) -> login -> terms popup -> agree -> in',
+  { skip: canRun140 ? false : 'no Playwright/Chromium here', timeout: 180000 }, async () => {
+    await adm.post('/api/settings', { new_accounts_approval: '0' });
+    const pw = await import(process.env.MSA_PLAYWRIGHT_PATH);
+    const b = await (pw.chromium ? pw : pw.default).chromium.launch({ executablePath: process.env.MSA_CHROMIUM, args: ['--no-sandbox'] });
+    const errors = [];
+    try {
+      const p = await (await b.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true })).newPage();
+      p.on('pageerror', e => errors.push(e.message));
+      await p.goto(base + '/me');
+      await p.waitForSelector('#login:not(.hidden)');
+      await p.click('#showCreate');
+      await p.waitForSelector('#fCreate:not(.hidden)');
+      assert.equal(await p.evaluate(() => document.querySelector('#termsModal').classList.contains('hidden')), true,
+        'no terms popup during account creation');
+      await p.fill('#cName', 'Popup Person');
+      await p.fill('#cPhone', '+17185550606');
+      await p.click('#fCreate button[type=submit]');
+      await p.waitForSelector('#fPhone:not(.hidden)');
+      assert.equal(await p.evaluate(() => document.querySelector('#termsModal').classList.contains('hidden')), true,
+        'still no popup right after creation');
+      // first login -> popup
+      const before = ch.sent.length;
+      await p.fill('#lPhone', '+17185550606');
+      await p.click('#fPhone button[type=submit]');
+      await p.waitForSelector('#fCode:not(.hidden)');
+      const t = await until(() => ch.sent.slice(before).find(s => s.phone === '+17185550606' && /code is \d{6}/.test(s.text || '')), 10000, 'PIN text');
+      await p.fill('#lCode', /code is (\d{6})/.exec(t.text)[1]);
+      await p.click('#fCode button[type=submit]');
+      await p.waitForSelector('#termsModal:not(.hidden)', { timeout: 15000 });
+      await p.click('#termsAgree');
+      await p.waitForFunction(() => document.querySelector('#termsModal').classList.contains('hidden'));
+      await p.waitForSelector('#app:not(.hidden)');
+      assert.ok(users.userByPhone('+17185550606').terms_version_agreed > 0, 'agreement recorded on login');
+      assert.deepEqual(errors, []);
+    } finally { await b.close(); await adm.post('/api/settings', { new_accounts_approval: '1' }); }
+  });
