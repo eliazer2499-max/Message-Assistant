@@ -355,7 +355,9 @@ test('SMTP: save tests on entry, test-send mails; form fallback to form-encoded'
   SMTP.mail.length = 0;
   const t = await adm.post('/api/email/test', { to: 'fls@example.com' });
   assert.equal(t.status, 200, JSON.stringify(t.data));
-  assert.ok(SMTP.mail.some(l => /Subject: Message Assistant/.test(l)), 'test mail sent by SMTP');
+  // 1.1.32: designed test mail — subject is UTF-8 encoded-word (✓), body multipart/alternative
+  assert.ok(SMTP.mail.some(l => /^Subject: (=\?UTF-8\?B\?|.*Message Assistant)/.test(l)), 'test mail sent by SMTP');
+  assert.ok(SMTP.mail.some(l => /multipart\/alternative/.test(l)), 'designed HTML + text parts');
   assert.match(auditText(), /email\.sent/);
   // form handler that refuses JSON -> form-encoded fallback with same fields
   SS.mailPosts.length = 0;

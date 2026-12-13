@@ -29,6 +29,15 @@
 //     (and, defensively, POST /statuses) body must carry messaging_product:"whatsapp"
 //     (Cloud API style) alongside type. All send paths fixed below; the fake-API tests
 //     now REJECT sends without it, 131009-style, so this cannot regress silently.
+//   - 1.1.32 LIVE EVIDENCE #2 (FLS, 2026-12-13, on 1.1.31): messaging_product accepted,
+//     next refusal was the same 131009 for required field 'to' — the confirmation send
+//     happens BEFORE any inbound message, so no 'user:<id>' was known yet and 'to' was
+//     omitted. The Agent Platform manual/SDK (whatsapp-agent, checked 2026-12-13) says
+//     'to' accepts the inbound 'from' value OR a bare phone number for the creator, so
+//     sends now ALWAYS carry 'to': learned 'user:<id>' when known, else the person's
+//     phone digits; a schema/'to' refusal retries once with the alternate form. A failed
+//     test send also no longer leaves the card saying "Connected ✓" — status is 'error'
+//     with the full plain reason until a send succeeds.
 import fs from 'node:fs';
 import path from 'node:path';
 import { all, get, run, now, setting, setSetting, secret, setSecret, hasSecret, rememberSecret, audit, log, redact } from './db.js';
@@ -116,8 +125,8 @@ export async function testConnection(userId) {
   if (!hasSecret(SEC(userId))) return { ok: false, error: 'WhatsApp is not connected yet — paste your agent token first.' };
   try {
     await sendText(Number(userId), 'Connected \u2713 This is your Message-Assistant. Say hi here and I will answer on WhatsApp.');
-    const u = userById(userId);
-    if (u && u.whatsapp_status === 'connected') run('UPDATE users SET whatsapp_error=NULL WHERE id=?', Number(userId));
+    // success proves Connected — unless the poll loop is in 409 conflict, which is its own honest state
+    run("UPDATE users SET whatsapp_status='connected', whatsapp_error=NULL WHERE id=? AND whatsapp_status<>'conflict'", Number(userId));
     audit('system', 'whatsapp.test_ok', `#${userId}: confirmation message accepted by WhatsApp`);
     return { ok: true, message: 'Connected \u2713 A confirmation message was sent to your WhatsApp agent chat.' };
   } catch (e) {
@@ -125,9 +134,9 @@ export async function testConnection(userId) {
       ? 'WhatsApp refused the token (' + e.status + '). Create a new agent token in WhatsApp and paste it here again.'
       : e.conflict ? 'Another program is already reading this WhatsApp agent (409). Turn that off, then press Test connection.'
       : 'WhatsApp could not be reached: ' + redact(e.message);   // 1.1.31: full plain reason on the card, never truncated
-    if (e.status === 401 || e.status === 403)
-      run("UPDATE users SET whatsapp_status='error', whatsapp_error=? WHERE id=?", reason, Number(userId));
-    else run('UPDATE users SET whatsapp_error=? WHERE id=?', reason, Number(userId));
+    // 1.1.32: a failed test send must never leave the card claiming Connected
+    // (409 conflict stays conflict — already honest, with its own plain words)
+    run("UPDATE users SET whatsapp_status='error', whatsapp_error=? WHERE id=? AND whatsapp_status<>'conflict'", reason, Number(userId));
     audit('system', 'whatsapp.test_failed', `#${userId}: ${redact(e.message).slice(0, 200)}`);
     return { ok: false, error: reason };
   }
@@ -156,7 +165,37 @@ async function api(userId, method, p, body = null, timeoutMs = 30000) {
 }
 function recipientOf(userId) {
   const u = userById(userId);
-  return (u && u.whatsapp_recipient) || null;   // 'user:<id>' from Meta; omit 'to' until known (creator is the only recipient)
+  return (u && u.whatsapp_recipient) || null;   // 'user:<id>' learned from an inbound 'from'
+}
+/** 1.1.32: 'to' is REQUIRED on every send (live 131009). Manual/SDK: 'to' accepts the
+ *  inbound 'from' value OR a bare phone number for the creator — so before any inbound
+ *  message, address the confirmation to the person's own phone digits. */
+function recipientCandidates(userId) {
+  const u = userById(userId);
+  const learned = (u && u.whatsapp_recipient) || null;
+  const digits = u && u.phone && !u.phone.startsWith('conv:') ? u.phone.replace(/\D/g, '') : '';
+  const list = [learned, digits || null].filter(Boolean);
+  return [...new Set(list)];
+}
+const isToRefusal = (e) => Number(e.code) === 131009 || /'to'|\"to\"|field 'to'|recipient/i.test(String(e.message || ''));
+/** POST /messages with 'to' always present; one alternate-form retry on a schema/'to'
+ *  refusal (never a second send after success). */
+async function sendMessage(userId, payload, timeoutMs = 30000) {
+  const candidates = recipientCandidates(userId);
+  if (!candidates.length)
+    throw new Error('WhatsApp needs a recipient (\'to\') and none is known yet — say hi in your WhatsApp agent chat first, then press Test connection.');
+  let lastErr = null;
+  for (let i = 0; i < candidates.length; i++) {
+    try {
+      return await api(userId, 'POST', '/messages',
+        { messaging_product: 'whatsapp', to: candidates[i], ...payload }, timeoutMs);
+    } catch (e) {
+      lastErr = e;
+      if (i + 1 >= candidates.length || !isToRefusal(e)) throw e;
+      audit('system', 'whatsapp.to_retry', `#${userId}: 'to' form refused (${redact(e.message).slice(0, 140)}); retrying with the alternate form`);
+    }
+  }
+  throw lastErr;
 }
 function rememberRecipient(userId, from) {
   if (from && /^user:\d+$/.test(String(from)))
@@ -201,8 +240,7 @@ export function sendText(userId, text) {
   const job = async () => {
     for (const part of chunkText(text)) {
       await pace(sendTimes, k);
-      const to = recipientOf(k);
-      await api(k, 'POST', '/messages', { messaging_product: 'whatsapp', ...(to ? { to } : {}), type: 'text', text: { body: part } });   // 1.1.31: messaging_product required (live 131009)
+      await sendMessage(k, { type: 'text', text: { body: part } });   // messaging_product + 'to' always (live 131009 x2)
       run('UPDATE users SET whatsapp_last_sent_at=? WHERE id=?', now(), k);
     }
   };
@@ -230,11 +268,10 @@ export async function sendMedia(userId, file, name = '', caption = '') {
   const up = await api(userId, 'POST', '/media', form, 120000);
   const mediaId = up.json && (up.json.id || up.json.media_id || up.json.media?.id);
   if (!mediaId) throw new Error('WhatsApp did not give an id for the uploaded file');
-  const to = recipientOf(userId);
   const obj = { id: String(mediaId),
     ...(caption && caption.trim() && type !== 'audio' ? { caption: String(caption).slice(0, 1024) } : {}),
     ...(type === 'document' ? { filename: fname } : {}) };
-  await api(userId, 'POST', '/messages', { messaging_product: 'whatsapp', ...(to ? { to } : {}), type, [type]: obj }, 120000);   // 1.1.31: same required field for media sends
+  await sendMessage(userId, { type, [type]: obj }, 120000);   // messaging_product + 'to' always, media too
   run('UPDATE users SET whatsapp_last_sent_at=? WHERE id=?', now(), Number(userId));
 }
 async function markRead(userId, messageId) {

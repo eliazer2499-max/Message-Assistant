@@ -52,6 +52,9 @@ const stub = http.createServer(async (req, res) => {
     // 1.1.31 LIVE EVIDENCE: real Meta refuses sends without messaging_product (400, code 131009)
     if (b.messaging_product !== 'whatsapp')
       return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'messaging_product', please check the JSON schema", code: 131009 } });
+    // 1.1.32 LIVE EVIDENCE #2: 'to' is required on EVERY send too (same 131009)
+    if (!b.to)
+      return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'to', please check the JSON schema", code: 131009 } });
     // normalize real shape {to,type,text:{body}} / {type,image:{id}} for the assertions below
     const norm = { ...b, text: b.text && typeof b.text === 'object' ? b.text.body : b.text,
       media: b[b.type] && b.type !== 'text' ? { data: 'x', filename: b[b.type].filename || a.lastUpload || '', id: b[b.type].id } : undefined };

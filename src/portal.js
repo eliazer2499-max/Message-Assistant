@@ -499,11 +499,12 @@ function assertEmailAllowed() {
   if (!enabled()) throw off();
   if (!emailAllowed()) throw new AuthError(403, 'Email sign-in is turned off by the admin.');
 }
+const EMAIL_HEADINGS = { email_verify: 'Verify your email', email_login: 'Your sign-in code',
+  password_reset: 'Reset your password' };
 async function sendEmailCode(u, email, purpose, subject, line) {
   const code = makeCode(u, purpose, email);
-  await MAIL.sendMail({ to: email, subject,
-    body: `${line}\n\nYour code is ${code}. It works for 10 minutes.\n\nIf you did not ask for it, ignore this email.\n`,
-    code }, purpose);
+  // 1.1.32: designed HTML + plain-text fallback are built in mail.js.
+  await MAIL.sendMail({ to: email, subject, heading: EMAIL_HEADINGS[purpose] || '', intro: line, code }, purpose);
   return code;
 }
 function checkEmailCode(u, code, ip, purpose) {

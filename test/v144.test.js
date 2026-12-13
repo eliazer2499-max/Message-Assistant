@@ -41,6 +41,9 @@ const stub = http.createServer(async (req, res) => {
     // 1.1.31 LIVE EVIDENCE: real Meta refuses sends without messaging_product (400, code 131009)
     if (b.messaging_product !== 'whatsapp')
       return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'messaging_product', please check the JSON schema", code: 131009 } });
+    // 1.1.32 LIVE EVIDENCE #2: 'to' is required on EVERY send too (same 131009)
+    if (!b.to)
+      return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'to', please check the JSON schema", code: 131009 } });
     if (b.type === 'text' && !(b.text && typeof b.text.body === 'string'))
       return json(400, { error: { message: 'text.body missing', code: 131009 } });
     if (a.delayMs) await new Promise(r => setTimeout(r, a.delayMs));
@@ -115,6 +118,7 @@ test('WhatsApp real-shape round trip: hi before connect is answered, reply shape
   assert.equal(sent.to, 'user:50972923564215', 'reply addressed to the creator id Meta gave us');
   assert.equal(sent.messaging_product, 'whatsapp', '1.1.31: messaging_product on every send (live 131009)');
   assert.ok(agentOf(TOK).sent.every(x => x.messaging_product === 'whatsapp'), 'confirmation + reply both carry it');
+  assert.ok(agentOf(TOK).sent.every(x => !!x.to), '1.1.32: every send carries to (live 131009 #2)');
   assert.ok(agentOf(TOK).statuses.some(s => s.message_id === 'wamid.hi1' && s.status === 'read'), 'read tick, real shape');
   const st = (await c.get('/api/u/whatsapp')).data.whatsapp;
   assert.equal(st.state, 'connected');

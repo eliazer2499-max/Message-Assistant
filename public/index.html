@@ -294,13 +294,13 @@
         <p class="muted small">On (and outgoing email set up in the Email section): people can create an account with email + phone, and sign in with email + password and/or an emailed code — whichever of those switches above are on. The account stays their phone number; email is linked to it. Off, or mail not set up: no email fields show anywhere. Saved with the Save button.</p>
         <label class="check"><input type="checkbox" data-s="email_phone_verify_required"> Phone number must be verified when creating an account with email</label>
         <p class="muted small">On (recommended): creating with email also texts a PIN to the phone, and email sign-in works only after the number is proven — so nobody can attach their email to someone else's number. Saved with the Save button.</p>
-        <h3>Where login PINs are sent</h3>
-        <label>One-time PINs (people + admin) go by
+        <h3>Where login PINs come from</h3>
+        <label>Login PINs come from
           <select data-s="otp_source">
             <option value="google">Google Messages (the paired phone)</option>
-            <option value="simplesender">SimpleSender (the texting number)</option>
+            <option value="simplesender">SimpleSender number (the number people text)</option>
           </select></label>
-        <p class="muted small">If SimpleSender is picked but cannot send, the PIN falls back to Google Messages and Activity says so — a code is never lost silently. Login PINs never use a person's credits. Saved with the Save button.</p>
+        <p class="muted small">This covers every login PIN: people signing in, the admin texted PIN, and phone-number verification. Pick <b>SimpleSender number</b> and the PIN arrives <b>from the same number people text</b> to chat with the assistant. If SimpleSender cannot send, the PIN falls back to Google Messages and Activity says so — a code is never lost silently. Login PINs never use a person's credits. Saved with the Save button.</p>
         <h3>Admin sign-in</h3>
         <label class="check"><input type="checkbox" data-s="admin_code_enabled"> Admin sign-in by texted 6-digit PIN</label>
         <p class="muted small">On: at <b>/admin</b> → <b>Sign in as Admin</b> there is a “Get text message” line — it texts a 6-digit PIN to the admin number above and opens a popup to type it. Off: that line does not show at all; admin signs in with username + password only. Saved with the Save button.</p>
@@ -364,7 +364,7 @@
       </div>
       <div class="card" id="emailCard">
         <h2>Email — outgoing mail</h2>
-        <p class="muted small">Used for email sign-in codes, email verification and password reset. The email sign-in switch itself is in <b>People &amp; accounts</b> above; email fields show to people only when that switch is on <b>and</b> mail here is set up. Saving SMTP tests the connection + sign-in right away.</p>
+        <p class="muted small">Used for email sign-in codes, email verification and password reset. Every email goes out <b>designed</b> (branded HTML with the code big in a box) with a plain-text version alongside — press <b>Test send</b> to see it in your inbox. The email sign-in switch itself is in <b>People &amp; accounts</b> above; email fields show to people only when that switch is on <b>and</b> mail here is set up. Saving SMTP tests the connection + sign-in right away.</p>
         <p id="mailState" class="state"></p>
         <label>Send mail by
           <select id="mailMethod">
@@ -390,7 +390,7 @@
         </div>
         <div id="formBox" class="hidden">
           <label>Form / script address<input id="mailFormUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
-          <p class="muted small">Your handler receives a POST with these fields: <code>to</code>, <code>subject</code>, <code>body</code>, <code>text</code> (same as body), <code>code</code> (the 6-digit code, when there is one) — first as JSON, and if that is refused, once more form-encoded with the same field names. Your script should mail <code>body</code> to <code>to</code> with that <code>subject</code> (e.g. with MailApp.sendEmail in Apps Script, deployed as a web app).</p>
+          <p class="muted small">Your handler receives a POST with these fields: <code>to</code>, <code>subject</code>, <code>html</code> (the designed email), <code>body</code> and <code>text</code> (the plain-text version), <code>code</code> (the 6-digit code, when there is one) — first as JSON, and if that is refused, once more form-encoded with the same field names. Your script should mail the designed <code>html</code> to <code>to</code> with that <code>subject</code> and <code>text</code> as the plain fallback (e.g. in Apps Script: <code>MailApp.sendEmail({to: d.to, subject: d.subject, body: d.text, htmlBody: d.html})</code>, deployed as a web app).</p>
         </div>
         <div class="row wrap"><button class="primary" id="mailSave" type="button">Save mail settings</button></div>
         <div class="fieldgrid">
