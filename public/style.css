@@ -402,3 +402,141 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
 .loginalertbody p { margin:0 0 16px; font-size:16px; font-weight:600; line-height:1.45; }
 .loginalertbody button { min-width:120px; min-height:46px; }
 .authcard .msg.err { font-weight:600; }
+
+/* ---------- 1.1.29: admin design polish ----------
+   What was off: desktop Settings was a forced two-column grid that scrambled
+   card order (Assistant first, Settings intro stranded right, big empty gaps);
+   the sticky drop-down was a tall translucent card with long truncated labels
+   and a second Save; switch rows were boxed with explanations floating below;
+   broadcast sprawled as a card at the bottom of Home. Below: one calm column,
+   toggle rows, a slim intentional sticky bar, popups for focused actions. */
+:root { --radius:18px; }
+.card { border-radius:var(--radius); }
+
+/* dashboard home: tiles first, then status — one order on every screen */
+.dashhead { margin:4px 2px 14px; }
+.dashhead h2 { font-size:24px; letter-spacing:-.02em; }
+.dashgrid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:18px; }
+.tile { display:grid; grid-template-columns:42px minmax(0,1fr); grid-template-rows:auto auto; column-gap:12px; row-gap:8px;
+  align-items:start; padding:16px; min-height:118px; border-radius:18px; transition:border-color .15s, box-shadow .15s, transform .15s; }
+.tile:hover { border-color:color-mix(in srgb, var(--pri) 55%, var(--line)); box-shadow:0 6px 22px rgba(15,23,42,.10); transform:translateY(-1px); }
+.tile:focus-visible { outline:3px solid color-mix(in srgb, var(--pri) 35%, transparent); outline-offset:2px; }
+.tileicon { grid-row:1; width:42px; height:42px; display:grid; place-items:center; font-size:21px; border-radius:13px; background:var(--pri-soft); }
+.tiletext { display:flex; flex-direction:column; gap:3px; min-width:0; }
+.tile b { font-size:15px; }
+.tile .tiledesc { font-size:12.5px; color:var(--muted); line-height:1.4; }
+.tile .tilecount { grid-column:2; justify-self:start; font-size:12px; font-weight:700; color:var(--pri);
+  background:var(--pri-soft); border-radius:999px; padding:2px 9px; min-height:0; }
+.tile .tilecount:empty { display:none; }
+@media (min-width:720px) { .dashgrid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; } }
+@media (min-width:900px) {
+  .dashgrid { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  #v-home:not(.hidden) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 18px; align-items:start; }
+  #v-home > .dashhead, #v-home > .dashgrid { grid-column:1 / -1; }
+  #v-home > #homeConn { grid-column:1; grid-row:auto; }
+  #v-home > #homeCounts { grid-column:2; grid-row:auto; }
+  #v-home > #alertsCard { grid-column:1; grid-row:auto; }
+  #v-home > #homeKeysCard { grid-column:2; grid-row:auto; }
+  #v-home > #homeQueueCard { grid-column:1 / -1; }
+}
+@media (max-width:640px) { .tile { padding:13px; min-height:112px; grid-template-columns:36px minmax(0,1fr); column-gap:10px; }
+  .tileicon { width:36px; height:36px; font-size:18px; border-radius:11px; } .tile b { font-size:14px; } }
+
+/* settings: one readable column, consistent rhythm */
+#v-settings { max-width:920px; margin:0 auto; }
+@media (min-width:900px) {
+  #v-settings:not(.hidden) { display:block; }
+  #v-settings > #setForm { grid-row:auto; }
+}
+.setintro.pagehead { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; padding:6px 2px 16px; }
+.setintro.pagehead h2 { font-size:26px; letter-spacing:-.02em; margin:0 0 3px; }
+.setintro.pagehead p { margin:0; }
+.setintro.pagehead .saveSettingsBtn { flex:none; min-height:46px; padding:10px 22px; }
+.setintro.savecard { align-items:center; }
+#setMsg { margin:0 2px 10px; }
+.setbar { position:sticky; top:calc(66px + env(safe-area-inset-top)); z-index:5; display:flex; align-items:center; gap:10px;
+  padding:8px; margin:0 0 18px; border:1px solid var(--line); border-radius:16px;
+  background:color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
+  box-shadow:0 8px 28px rgba(15,23,42,.10); }
+.setbar .setjump { flex:1; min-width:0; margin:0; display:flex; align-items:center; gap:10px; }
+.setbar .setjump > span { flex:none; font-size:11px; font-weight:800; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); padding-left:8px; }
+.setbar .setjump select { flex:1; min-width:0; margin:0; min-height:46px; font-weight:650; background-color:var(--soft); border-color:transparent; }
+.setbar .saveSettingsBtn { flex:none; min-height:46px; padding:10px 20px; border-radius:12px; }
+@media (min-width:900px) { .setbar { top:70px; } }
+@media (max-width:480px) { .setbar .setjump > span { display:none; } .setbar .saveSettingsBtn { padding:10px 14px; } }
+#v-settings .card { scroll-margin-top:148px; padding:24px; margin-bottom:18px; }
+#v-settings .card > h2 { font-size:20px; letter-spacing:-.01em; margin:0 0 5px; }
+#v-settings .card > h2 + p.muted { margin:0 0 6px; max-width:68ch; line-height:1.55; }
+#v-settings .card h3 { margin:30px 0 6px; padding-top:20px; border-top:1px solid var(--line);
+  font-size:12px; font-weight:800; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); }
+#v-settings .card h3:first-of-type { margin-top:20px; }
+#v-settings label { color:var(--ink); font-weight:600; font-size:14px; margin:16px 0 6px; }
+#v-settings label input, #v-settings label select, #v-settings label textarea { margin-top:7px; font-weight:400; }
+#v-settings .card p.muted { line-height:1.55; }
+.fieldgrid { display:grid; grid-template-columns:1fr; gap:0 16px; }
+@media (min-width:720px) { .fieldgrid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.actionrow { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;
+  background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin:12px 0; }
+.actionrow .state { margin:0; font-size:15px; }
+.actionrow p { margin:0; flex:1; min-width:220px; }
+.actionrow button { flex:none; }
+
+/* switch rows: label left, toggle right, explanation under */
+#v-settings label.check, .sheetbody label.check, .modalbody label.check {
+  display:flex; align-items:center; gap:16px; padding:14px 2px; margin:0; border:0; border-bottom:1px solid var(--line);
+  border-radius:0; background:none; font-weight:600; line-height:1.45; cursor:pointer; }
+#v-settings label.check input[type=checkbox], .sheetbody label.check input[type=checkbox], .modalbody label.check input[type=checkbox] {
+  order:2; margin-left:auto; appearance:none; -webkit-appearance:none; width:48px; height:29px; flex:none; position:relative;
+  border-radius:999px; background:color-mix(in srgb, var(--muted) 35%, var(--soft)); border:1px solid var(--line); cursor:pointer; transition:background .18s; }
+#v-settings label.check input[type=checkbox]::after, .sheetbody label.check input[type=checkbox]::after, .modalbody label.check input[type=checkbox]::after {
+  content:""; position:absolute; top:2px; left:2px; width:23px; height:23px; border-radius:50%; background:#fff;
+  box-shadow:0 1px 4px rgba(15,23,42,.28); transition:transform .18s; }
+#v-settings label.check input[type=checkbox]:checked, .sheetbody label.check input[type=checkbox]:checked, .modalbody label.check input[type=checkbox]:checked { background:var(--pri); border-color:var(--pri); }
+#v-settings label.check input[type=checkbox]:checked::after, .sheetbody label.check input[type=checkbox]:checked::after, .modalbody label.check input[type=checkbox]:checked::after { transform:translateX(19px); }
+#v-settings label.check input[type=checkbox]:focus-visible, .sheetbody label.check input[type=checkbox]:focus-visible, .modalbody label.check input[type=checkbox]:focus-visible {
+  outline:3px solid color-mix(in srgb, var(--pri) 35%, transparent); outline-offset:2px; }
+@media (max-width:640px) { #v-settings .card { padding:19px 17px; } #v-settings .card { scroll-margin-top:142px; } }
+
+/* popups: broadcast, temporary PIN, terms editor (+ person sheet polish) */
+.modal { background:rgba(8,15,30,.58); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); padding:18px; z-index:40; }
+.modalbody { border-radius:22px; padding:24px; max-width:620px; max-height:calc(100dvh - 36px); overflow-y:auto; gap:0;
+  box-shadow:0 24px 70px rgba(0,0,0,.32); }
+.modalbody.wide { max-width:860px; }
+.modalhead { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:8px; }
+.modalhead h2 { font-size:21px; letter-spacing:-.01em; margin:0 0 3px; }
+.modalhead p { margin:0; }
+.iconclose { flex:none; width:40px; height:40px; min-height:40px; padding:0; border-radius:50%; font-size:16px; line-height:1;
+  display:grid; place-items:center; background:var(--soft); }
+.modalintro { margin:0 0 6px; line-height:1.55; }
+.modalbody label { color:var(--ink); font-weight:600; font-size:14px; }
+.modalfoot { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:18px; padding-top:16px; border-top:1px solid var(--line); }
+.modalfoot .spacer { flex:1; }
+.previewbox { background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-top:16px; }
+.previewbox p { margin:0 0 12px; line-height:1.55; overflow-wrap:anywhere; }
+#bulkRecent { margin-top:16px; }
+#bulkRecent h3 { font-size:12px; font-weight:800; letter-spacing:.09em; text-transform:uppercase; color:var(--muted); margin:0 0 6px; }
+body.modal-open { overflow:hidden; }
+@media (max-width:640px) {
+  .modal { align-items:flex-end; padding:0; }
+  .modalbody { width:100%; max-width:none; max-height:93dvh; border-radius:22px 22px 0 0; padding:20px 17px calc(20px + env(safe-area-inset-bottom)); }
+  .modalfoot button { flex:1; } .modalfoot .spacer { display:none; }
+}
+.sheet { background:rgba(8,15,30,.58); backdrop-filter:blur(3px); -webkit-backdrop-filter:blur(3px); }
+.sheetbody { border-radius:22px 22px 0 0; padding:22px 20px calc(22px + env(safe-area-inset-bottom)); }
+@media (min-width:900px) { .sheetbody { border-radius:22px; } }
+#v-settings .setbar label.setjump { margin:0; }
+.modalbody label input, .modalbody label select, .modalbody label textarea { font-weight:400; }
+.previewbox .row button { flex:1; }
+@media (min-width:900px) {
+  #v-home:not(.hidden) { grid-template-areas:"head head" "tiles tiles" "conn counts" "alerts keys" "queue queue"; }
+  #v-home > .dashhead { grid-area:head; } #v-home > .dashgrid { grid-area:tiles; }
+  #v-home > #homeConn { grid-area:conn; } #v-home > #homeCounts { grid-area:counts; }
+  #v-home > #alertsCard { grid-area:alerts; } #v-home > #homeKeysCard { grid-area:keys; }
+  #v-home > #homeQueueCard { grid-area:queue; }
+}
+@media (max-width:640px) {
+  .tile { grid-template-columns:32px minmax(0,1fr); min-height:0; }
+  .tileicon { width:32px; height:32px; font-size:16px; }
+  .tile .tiledesc { font-size:12px; }
+  .tile .tilecount { grid-column:1 / -1; }
+}

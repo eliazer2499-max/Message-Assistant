@@ -249,11 +249,11 @@ async function openUser(id) {
     <h2>Notes (${d.notes.length})</h2>${d.notes.map(n => `<div class="item"><div class="top"><span>${esc(n.fact)}</span><button class="link small" data-note="${n.id}">Delete</button></div></div>`).join('') || '<p class="muted small">None.</p>'}
     <h2>Reminders</h2>${d.reminders.map(r => `<div class="sub">${when(r.due)} — ${esc(r.text)}${r.every_minutes ? ' (every ' + r.every_minutes + ' min)' : ''}</div>`).join('') || '<p class="muted small">None.</p>'}
     <p class="muted small">🔒 Chats are private: you can't read this person's texts here.</p>`;
-  $('#sheet').classList.remove('hidden');
+  $('#sheet').classList.remove('hidden'); document.body.classList.add('modal-open');
   $('#uKeyPolicy').value = u.key_policy || 'default';
   $('#uSave').onclick = async () => {
     try { await POST('/api/users/' + id, { daily_limit: $('#uLimit').value, paused: $('#uPaused').checked, key_policy: $('#uKeyPolicy').value });
-      $('#sheet').classList.add('hidden'); loadPeople(); }
+      closeSheet(); loadPeople(); }
     catch (er) { $('#uSaveMsg').textContent = er.message; $('#uSaveMsg').className = 'msg err'; }
   };
   $$('[data-note]').forEach(b => b.onclick = async () => { await POST(`/api/users/${id}/notes/${b.dataset.note}/delete`); openUser(id); });
@@ -263,7 +263,29 @@ async function openUser(id) {
   $('#uUntilSave').onclick = () => $('#uUntil').value ? acc({ until: $('#uUntil').value }) : ($('#uAccMsg').textContent = 'Pick a date first.');
   $('#uNoEnd').onclick = () => acc({ until: null });
 }
-$('#sheetClose').onclick = () => $('#sheet').classList.add('hidden');
+$('#sheetClose').onclick = () => closeSheet();
+function closeSheet() { $('#sheet').classList.add('hidden'); document.body.classList.remove('modal-open'); }
+// 1.1.29: popups for focused admin actions (broadcast, temporary PIN, terms editor)
+let modalReturnFocus = null;
+function openModal(id, focusSel) {
+  modalReturnFocus = document.activeElement;
+  $(id).classList.remove('hidden');
+  document.body.classList.add('modal-open');
+  setTimeout(() => { const f = focusSel && $(focusSel); if (f) f.focus(); }, 40);
+}
+function closeModal(id) {
+  $(id).classList.add('hidden');
+  if (!document.querySelector('.modal:not(.hidden), .sheet:not(.hidden)')) document.body.classList.remove('modal-open');
+  if (modalReturnFocus && modalReturnFocus.focus) modalReturnFocus.focus();
+}
+$$('.modal').forEach(m => m.addEventListener('click', (e) => { if (e.target === m) closeModal('#' + m.id); }));
+$('#sheet').addEventListener('click', (e) => { if (e.target === $('#sheet')) closeSheet(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const open = document.querySelector('.modal:not(.hidden)');
+  if (open) closeModal('#' + open.id);
+  else if (!$('#sheet').classList.contains('hidden')) closeSheet();
+});
 // 1.0.8: the admin's own chats and connected accounts (his web page)
 
 // 1.0.6: which browser runs, in plain words ("Browser: full (visible)" / "Browser: basic")
@@ -664,17 +686,20 @@ $('#toBrainSettings').onclick = () => { go('settings'); setTimeout(() => $('#bra
 
 // 1.1.24: temporary login password + WhatsApp connect (admin side)
 function showTemp(t) {
-  $('#tempState').textContent = t && t.active ? `A temporary password is ON — any number can sign in with it for about ${t.minutes_left} more minute${t.minutes_left === 1 ? '' : 's'}.` : 'No temporary password is set.';
-  $('#tempState').className = 'state ' + (t && t.active ? 'ok' : 'muted');
+  const words = t && t.active ? `A temporary PIN is ON — about ${t.minutes_left} more minute${t.minutes_left === 1 ? '' : 's'}.` : 'No temporary PIN is set.';
+  for (const id of ['#tempState', '#tempModalState']) { const n = $(id); if (n) { n.textContent = words; n.className = 'state ' + (t && t.active ? 'ok' : 'muted'); } }
 }
+function openTemp() { loadTemp(); msg($('#tempMsg'), ''); openModal('#tempModal', '#tempPass'); }
+$('#tempOpen').onclick = openTemp;
+$('#tempClose').onclick = () => closeModal('#tempModal');
 async function loadTemp() { try { showTemp((await GET('/api/temp-login')).temp); } catch {} }
 $('#tempSet').onclick = async () => {
   try { const r = await POST('/api/temp-login', { password: $('#tempPass').value, minutes: Number($('#tempMins').value) });
-    $('#tempPass').value = ''; showTemp(r.temp); msg($('#tempMsg'), 'Set. Give the password to the person now — it stops working by itself.', true); }
+    $('#tempPass').value = ''; showTemp(r.temp); msg($('#tempMsg'), 'Set ✓ Give the PIN to the person now — it stops working by itself.', true); refreshOverview(); }
   catch (er) { msg($('#tempMsg'), er.message); }
 };
 $('#tempCancel').onclick = async () => {
-  try { const r = await POST('/api/temp-login/cancel'); showTemp(r.temp); msg($('#tempMsg'), 'Cancelled. The temporary password no longer works.', true); }
+  try { const r = await POST('/api/temp-login/cancel'); showTemp(r.temp); msg($('#tempMsg'), 'Cancelled. The temporary PIN no longer works.', true); refreshOverview(); }
   catch (er) { msg($('#tempMsg'), er.message); }
 };
 async function loadWhatsapp() {
@@ -717,12 +742,12 @@ $('#bulkPreview').onclick = async () => {
 };
 $('#bulkCancel').onclick = () => $('#bulkPreviewBox').classList.add('hidden');
 $('#bulkSend').onclick = async () => {
-  if (!confirm('Send this message to everyone in the preview now?')) return;
+  // the preview above is the confirmation step — Send is the explicit yes
   try {
     const b = await POST('/api/bulk/send', { text: $('#bulkText').value.trim(), channel: $('#bulkChannel').value, confirm: true });
     $('#bulkPreviewBox').classList.add('hidden'); $('#bulkText').value = '';
-    msg($('#bulkMsg'), `Queued for ${b.total} user(s). Live replies go first; this follows.`, true);
-    loadBulkRecent();
+    msg($('#bulkMsg'), `Queued for ${b.total} user(s) ✓ Live replies go first; this follows. Delivery shows below and in Activity.`, true);
+    loadBulkRecent(); refreshOverview();
   } catch (er) { msg($('#bulkMsg'), er.message); }
 };
 
@@ -791,14 +816,19 @@ async function loadTerms() {
     $('#termsText').value = t.terms_text; $('#privacyText').value = t.privacy_text;
     $('#termsReagree').checked = !!t.require_reagree;
     $('#termsVersionWords').textContent = `Current version ${t.version}${t.require_reagree ? ' (everyone must agree)' : ' (only new accounts must agree)'}.`;
+    const sum = $('#termsSummary'); if (sum) sum.textContent = `Version ${t.version} is live${t.require_reagree ? ' — everyone must agree to it' : ' — only new accounts must agree'}. Review or edit the exact wording.`;
   } catch {}
 }
+$('#termsOpen').onclick = () => { loadTerms(); msg($('#termsModalMsg'), ''); openModal('#termsAdminModal', '#termsClose'); };
+$('#termsClose').onclick = () => closeModal('#termsAdminModal');
+$('#termsCancel').onclick = () => closeModal('#termsAdminModal');
 $('#termsPublish').onclick = async () => {
   if (!confirm('Publish this as a new Terms/Privacy version?' + ($('#termsReagree').checked ? ' Everyone will have to agree again before using the assistant.' : ' Only new accounts will have to agree.'))) return;
   try {
     const t = await POST('/api/terms', { terms_text: $('#termsText').value, privacy_text: $('#privacyText').value, require_reagree: $('#termsReagree').checked });
-    msg($('#termsMsg'), `Published version ${t.version} ✓`, true); loadTerms();
-  } catch (er) { msg($('#termsMsg'), er.message); }
+    closeModal('#termsAdminModal');
+    msg($('#termsMsg'), `Published version ${t.version} ✓`, true); loadTerms(); refreshOverview();
+  } catch (er) { msg($('#termsModalMsg'), er.message); msg($('#termsMsg'), er.message); }
 };
 
 
@@ -809,7 +839,7 @@ function openSettingsSection(id) {
   const jump = $('#setJump'); if (jump) jump.value = id;
   setTimeout(() => {
     const card = document.getElementById(id);
-    if (card) window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - 140, behavior: 'smooth' });
+    if (card) window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - 150, behavior: 'smooth' });
   }, 60);
 }
 (function () {
@@ -825,7 +855,7 @@ function openSettingsSection(id) {
       let current = jump.value;
       for (const opt of jump.options) {
         const card = document.getElementById(opt.value);
-        if (card && card.getBoundingClientRect().top <= 160) current = opt.value;
+        if (card && card.getBoundingClientRect().top <= 170) current = opt.value;
       }
       if (jump.value !== current) jump.value = current;
     });
@@ -835,11 +865,8 @@ function openSettingsSection(id) {
 // 1.1.28: admin Home dashboard tiles — each opens its screen (Alert all users opens
 // the send-alert compose, which otherwise stays closed).
 function openBulk() {
-  go('home');
-  const card = $('#bulkCard');
-  card.classList.remove('hidden');
   loadBulkRecent();
-  setTimeout(() => { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); $('#bulkText').focus(); }, 60);
+  openModal('#bulkCard', '#bulkText');
 }
 const TILE_ACTIONS = {
   alert: openBulk,
@@ -850,14 +877,14 @@ const TILE_ACTIONS = {
   whatsapp: () => openSettingsSection('whatsappCard'),
   google: () => openSettingsSection('googleCard'),
   sites: () => go('sites'),
-  temp: () => openSettingsSection('accountsCard'),
+  temp: () => openTemp(),
   terms: () => openSettingsSection('termsCard'),
   updates: () => openSettingsSection('updCard'),
   activity: () => openSettingsSection('activityCard'),
   settings: () => go('settings'),
 };
 $$('#dashTiles .tile').forEach(t => t.onclick = () => { const fn = TILE_ACTIONS[t.dataset.tile]; if (fn) fn(); });
-$('#bulkClose').onclick = () => { $('#bulkCard').classList.add('hidden'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+$('#bulkClose').onclick = () => closeModal('#bulkCard');
 function fillTiles(o) {
   const set = (id, text) => { const n = $(id); if (n) n.textContent = text || ''; };
   set('#tileAlert', o.people.approved + ' approved user' + (o.people.approved === 1 ? '' : 's'));

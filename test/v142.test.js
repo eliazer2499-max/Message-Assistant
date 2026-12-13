@@ -102,7 +102,7 @@ test('dashboard tiles in the page; overview carries the tile numbers (recorded d
   for (const tile of ['alert', 'people', 'analytics', 'connect', 'keys', 'whatsapp', 'google', 'sites', 'temp', 'terms', 'updates', 'activity', 'settings'])
     assert.ok(html.includes(`data-tile="${tile}"`), 'tile: ' + tile);
   assert.match(html, /Alert all users/);
-  assert.match(html, /id="bulkCard"[^>]*class="card hidden"|class="card hidden" id="bulkCard"/, 'bulk compose starts closed, tile opens it');
+  assert.match(html, /id="bulkCard" class="modal hidden"/, '1.1.29: bulk compose is a popup, starts closed, tile opens it');
   for (const id of ['homeConn', 'alerts', 'homeCounts', 'homeKeys', 'homeQueue', 'bulkText', 'bulkPreview', 'bulkSend'])
     assert.ok(html.includes(`id="${id}"`), id + ' still reachable');
   const o = (await adm.get('/api/overview')).data;
@@ -120,7 +120,7 @@ test('dashboard tiles in the page; overview carries the tile numbers (recorded d
 test('settings drop-down markup + sticky CSS; every control still reachable', async () => {
   const html = await (await fetch(base + '/')).text();
   assert.match(html, /<div class="setbar" role="navigation" aria-label="Settings sections">/);
-  assert.match(html, /<select id="setJump">/);
+  assert.match(html, /<select id="setJump"[^>]*>/);
   assert.doesNotMatch(html, /class="setnav"/);
   for (const id of ['accountsCard', 'brainCard', 'whatsappCard', 'googleCard', 'setForm', 'speedCard', 'updCard', 'usrcCard', 'adminPwCard', 'termsCard', 'activityCard',
     'adminPhones', 'tempSet', 'waEnabled', 'gSave', 'saveSettings', 'termsPublish'])
@@ -212,6 +212,8 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p2.waitForFunction(() => document.activeElement && document.activeElement.id === 'bulkText');
       const overflow = await p2.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 0, 'no sideways scrolling: ' + overflow);
+      await p2.click('#bulkClose');   // 1.1.29: broadcast is a popup — close it first
+      await p2.waitForFunction(() => document.querySelector('#bulkCard').classList.contains('hidden'));
       await p2.evaluate(() => window.scrollTo(0, 0));
       await p2.click('[data-tile="people"]');
       await p2.waitForSelector('#v-people:not(.hidden)');
@@ -232,6 +234,8 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
         const r = document.querySelector('#termsCard').getBoundingClientRect();
         return r.top >= 120 && r.top < window.innerHeight;
       }, null, { timeout: 10000 });
+      await p2.click('#termsOpen');   // 1.1.29: terms editor is a popup
+      await p2.waitForSelector('#termsAdminModal:not(.hidden)');
       await p2.evaluate(() => document.querySelector('#termsReagree').scrollIntoView({ block: 'center' }));
       await sleep(300);
       const beforeChecked = await p2.evaluate(() => document.querySelector('#termsReagree').checked);

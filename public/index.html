@@ -102,43 +102,25 @@
     <section id="v-home" class="view">
       <div class="dashhead"><h2>Dashboard</h2><p class="muted small">Tap an option to open it.</p></div>
       <div class="dashgrid" id="dashTiles">
-        <button type="button" class="tile" data-tile="alert"><b>📣 Alert all users</b><span>Send one message to every approved user</span><i class="tilecount" id="tileAlert"></i></button>
-        <button type="button" class="tile" data-tile="people"><b>👥 People</b><span>Approve, block, per-person settings</span><i class="tilecount" id="tilePeople"></i></button>
-        <button type="button" class="tile" data-tile="analytics"><b>📊 Analytics</b><span>AI usage, active users, charts</span><i class="tilecount" id="tileAnalytics"></i></button>
-        <button type="button" class="tile" data-tile="connect"><b>📱 Connect phone</b><span>Google Messages pairing</span><i class="tilecount" id="tileConnect"></i></button>
-        <button type="button" class="tile" data-tile="keys"><b>🧠 AI keys / Brain</b><span>System keys and whose keys answer</span><i class="tilecount" id="tileKeys"></i></button>
-        <button type="button" class="tile" data-tile="whatsapp"><b>💬 WhatsApp</b><span>People connect their own agent</span><i class="tilecount" id="tileWhatsapp"></i></button>
-        <button type="button" class="tile" data-tile="google"><b>🔗 Google</b><span>Connect + sign in, the one-time key</span><i class="tilecount" id="tileGoogle"></i></button>
-        <button type="button" class="tile" data-tile="sites"><b>🌐 Sites</b><span>Sites people built, publish approvals</span><i class="tilecount" id="tileSites"></i></button>
-        <button type="button" class="tile" data-tile="temp"><b>🔑 Temporary PIN</b><span>Set a few-minutes sign-in code for people</span><i class="tilecount" id="tileTemp"></i></button>
-        <button type="button" class="tile" data-tile="terms"><b>📜 Terms &amp; privacy</b><span>What everyone must agree to</span><i class="tilecount" id="tileTerms"></i></button>
-        <button type="button" class="tile" data-tile="updates"><b>⬆️ Updates</b><span>Check and install new versions</span><i class="tilecount" id="tileUpdates"></i></button>
-        <button type="button" class="tile" data-tile="activity"><b>🕘 Activity</b><span>What happened, and any problems</span><i class="tilecount" id="tileActivity"></i></button>
-        <button type="button" class="tile" data-tile="settings"><b>⚙️ Settings</b><span>All admin settings in one place</span><i class="tilecount" id="tileSettings"></i></button>
+        <button type="button" class="tile" data-tile="alert"><span class="tileicon" aria-hidden="true">📣</span><span class="tiletext"><b>Alert all users</b><span class="tiledesc">Send one message to every approved user</span></span><i class="tilecount" id="tileAlert"></i></button>
+        <button type="button" class="tile" data-tile="people"><span class="tileicon" aria-hidden="true">👥</span><span class="tiletext"><b>People</b><span class="tiledesc">Approve, block, per-person settings</span></span><i class="tilecount" id="tilePeople"></i></button>
+        <button type="button" class="tile" data-tile="analytics"><span class="tileicon" aria-hidden="true">📊</span><span class="tiletext"><b>Analytics</b><span class="tiledesc">AI usage, active users, charts</span></span><i class="tilecount" id="tileAnalytics"></i></button>
+        <button type="button" class="tile" data-tile="connect"><span class="tileicon" aria-hidden="true">📱</span><span class="tiletext"><b>Connect phone</b><span class="tiledesc">Google Messages pairing</span></span><i class="tilecount" id="tileConnect"></i></button>
+        <button type="button" class="tile" data-tile="keys"><span class="tileicon" aria-hidden="true">🧠</span><span class="tiletext"><b>AI keys / Brain</b><span class="tiledesc">System keys and whose keys answer</span></span><i class="tilecount" id="tileKeys"></i></button>
+        <button type="button" class="tile" data-tile="whatsapp"><span class="tileicon" aria-hidden="true">💬</span><span class="tiletext"><b>WhatsApp</b><span class="tiledesc">People connect their own agent</span></span><i class="tilecount" id="tileWhatsapp"></i></button>
+        <button type="button" class="tile" data-tile="google"><span class="tileicon" aria-hidden="true">🔗</span><span class="tiletext"><b>Google</b><span class="tiledesc">Connect + sign in, the one-time key</span></span><i class="tilecount" id="tileGoogle"></i></button>
+        <button type="button" class="tile" data-tile="sites"><span class="tileicon" aria-hidden="true">🌐</span><span class="tiletext"><b>Sites</b><span class="tiledesc">Sites people built, publish approvals</span></span><i class="tilecount" id="tileSites"></i></button>
+        <button type="button" class="tile" data-tile="temp"><span class="tileicon" aria-hidden="true">🔑</span><span class="tiletext"><b>Temporary PIN</b><span class="tiledesc">Set a few-minutes sign-in code for people</span></span><i class="tilecount" id="tileTemp"></i></button>
+        <button type="button" class="tile" data-tile="terms"><span class="tileicon" aria-hidden="true">📜</span><span class="tiletext"><b>Terms &amp; privacy</b><span class="tiledesc">What everyone must agree to</span></span><i class="tilecount" id="tileTerms"></i></button>
+        <button type="button" class="tile" data-tile="updates"><span class="tileicon" aria-hidden="true">⬆️</span><span class="tiletext"><b>Updates</b><span class="tiledesc">Check and install new versions</span></span><i class="tilecount" id="tileUpdates"></i></button>
+        <button type="button" class="tile" data-tile="activity"><span class="tileicon" aria-hidden="true">🕘</span><span class="tiletext"><b>Activity</b><span class="tiledesc">What happened, and any problems</span></span><i class="tilecount" id="tileActivity"></i></button>
+        <button type="button" class="tile" data-tile="settings"><span class="tileicon" aria-hidden="true">⚙️</span><span class="tiletext"><b>Settings</b><span class="tiledesc">All admin settings in one place</span></span><i class="tilecount" id="tileSettings"></i></button>
       </div>
       <div class="card" id="homeConn"></div>
-      <div class="card"><h2>Alerts <button class="link small" id="clearAlerts">Clear all</button></h2><div id="alerts"></div></div>
+      <div class="card" id="alertsCard"><h2>Alerts <button class="link small" id="clearAlerts">Clear all</button></h2><div id="alerts"></div></div>
       <div class="grid3" id="homeCounts"></div>
-      <div class="card"><h2>AI keys</h2><div id="homeKeys" class="chips"></div></div>
-      <div class="card"><h2>Right now</h2><div id="homeQueue"></div></div>
-      <div class="card hidden" id="bulkCard">
-        <h2>Alert all users <button class="link small" id="bulkClose" type="button">Close</button></h2>
-        <p class="muted small">One message to every approved user — by WhatsApp if they connected it, otherwise by text. It also shows in their app chat. Live replies always go first.</p>
-        <label>Message<textarea id="bulkText" rows="3" placeholder="e.g. The assistant will be down for a short update tonight at 10pm."></textarea></label>
-        <label>Send by
-          <select id="bulkChannel">
-            <option value="connected">Their connected channel (WhatsApp if connected, else text)</option>
-            <option value="text">Text only</option>
-            <option value="whatsapp">WhatsApp only</option>
-          </select></label>
-        <div class="row wrap"><button id="bulkPreview" type="button">Preview who gets it</button></div>
-        <div id="bulkPreviewBox" class="hidden">
-          <p id="bulkPreviewWords" class="small"></p>
-          <div class="row wrap"><button id="bulkSend" class="primary" type="button">Send to everyone above</button><button id="bulkCancel" type="button">Cancel</button></div>
-        </div>
-        <p id="bulkMsg" class="msg"></p>
-        <div id="bulkRecent"></div>
-      </div>
+      <div class="card" id="homeKeysCard"><h2>AI keys</h2><div id="homeKeys" class="chips"></div></div>
+      <div class="card" id="homeQueueCard"><h2>Right now</h2><div id="homeQueue"></div></div>
     </section>
 
     <section id="v-analytics" class="view hidden">
@@ -234,25 +216,24 @@
     </section>
 
     <section id="v-settings" class="view hidden">
-      <div class="card setintro">
+      <div class="setintro pagehead">
         <div><h2>Settings</h2><p class="muted small">One place per thing, in plain words. Changes save when you press Save.</p></div>
-        <button class="primary saveSettingsBtn" id="saveSettings" type="button">Save</button>
-      </div>
+        </div>
       <p id="setMsg" class="msg"></p>
       <div class="setbar" role="navigation" aria-label="Settings sections">
-        <label class="setjump">Settings section
-          <select id="setJump">
-            <option value="accountsCard">People &amp; accounts — who can join, how they sign in, temporary PIN</option>
-            <option value="brainCard">Brain — whose AI keys answer</option>
-            <option value="whatsappCard">WhatsApp — people connect their own agent</option>
-            <option value="googleCard">Google — connect + sign in, the one-time key</option>
-            <option value="setForm">Assistant — name, texts, limits, browser, alerts</option>
-            <option value="updCard">Updates — check and install new versions</option>
-            <option value="adminPwCard">Admin password — your dashboard sign-in</option>
-            <option value="termsCard">Terms &amp; privacy — what everyone must agree to</option>
-            <option value="activityCard">Activity — what happened, and any problems</option>
+        <label class="setjump"><span>Section</span>
+          <select id="setJump" aria-label="Settings section">
+            <option value="accountsCard">People &amp; accounts</option>
+            <option value="brainCard">Brain</option>
+            <option value="whatsappCard">WhatsApp</option>
+            <option value="googleCard">Google</option>
+            <option value="setForm">Assistant</option>
+            <option value="updCard">Updates</option>
+            <option value="adminPwCard">Admin password</option>
+            <option value="termsCard">Terms &amp; privacy</option>
+            <option value="activityCard">Activity</option>
           </select></label>
-        <button class="primary saveSettingsBtn" type="button">Save</button>
+        <button class="primary saveSettingsBtn" id="saveSettings" type="button">Save</button>
       </div>
       <div class="card" id="accountsCard">
         <h2>People &amp; accounts</h2>
@@ -273,11 +254,7 @@
         <p class="muted small warnline hidden" id="googleLoginWarn">Google sign-in is on, but it needs the one-time Google key in the Google section below before anyone can use it. Until that key is saved, nobody sees a Google button.</p>
         <h3>Temporary login PIN</h3>
         <p class="muted small">For when Google Messages is down and no PIN can be texted: set a password for a few minutes, and <b>any number</b> can sign in with phone number + this PIN instead of a one-time PIN — at <b>/admin</b>, under <b>Sign in as user</b> (it is not on the people's main sign-in). It signs them in as themselves only; it never opens the admin dashboard. It stops working by itself when the time is up. Give it only to the person who needs it, right when they need it.</p>
-        <p id="tempState" class="state"></p>
-        <label>Temporary PIN<input id="tempPass" type="password" autocomplete="off" placeholder="at least 6 characters"></label>
-        <label>Works for<select id="tempMins"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option></select></label>
-        <div class="row"><button class="primary" id="tempSet" type="button">Set temporary PIN</button><button id="tempCancel" type="button">Cancel it now</button></div>
-        <p id="tempMsg" class="msg"></p>
+        <div class="actionrow"><p id="tempState" class="state"></p><button class="primary" id="tempOpen" type="button">Set temporary PIN</button></div>
         <h3>What people can use</h3>
         <label class="check"><input type="checkbox" data-s="vault_enabled"> Secure vault — people keep logins &amp; tokens for the assistant to use</label>
         <p class="muted small">On: each person has a Secure vault under Connected accounts, and when the assistant needs a login it does not have, it sends a one-time secure link to enter it there (never by text). Off: the vault card and those tools leave; saved entries stay sealed on the server. Saved with the Save button.</p>
@@ -287,9 +264,9 @@
         <p class="muted small">The brain is the AI that answers people. It runs on AI keys: your system keys (AI keys tab), each person's own keys (they add them under Brain on their page), or both.</p>
         <label>For new accounts, the brain runs on
           <select data-s="brain_key_policy">
-            <option value="both">Both — their own keys first, your system keys as backup</option>
-            <option value="system">System keys only — your keys answer everyone</option>
-            <option value="own">Their own keys only — each person must add a key under Brain, or the assistant tells them to</option>
+            <option value="both">Both (own keys first)</option>
+            <option value="system">System keys only</option>
+            <option value="own">Their own keys only</option>
           </select></label>
         <p class="muted small">This is the default. For one person, change it in <b>People → that person → Settings</b> — the per-person choice wins over this default. People already here keep working as they do today until you change something.</p>
         <label class="check"><input type="checkbox" data-s="allow_own_ai_keys"> People may add their own AI keys</label>
@@ -323,8 +300,10 @@
           </ol>
           <p class="muted small" id="gHttps"></p>
         </details>
-        <label>Client ID<input id="gId" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off"></label>
-        <label>Client secret<input id="gSecret" type="password" placeholder="(saved — paste a new one to change)" autocomplete="off"></label>
+        <div class="fieldgrid">
+          <label>Client ID<input id="gId" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off"></label>
+          <label>Client secret<input id="gSecret" type="password" placeholder="(saved — paste a new one to change)" autocomplete="off"></label>
+        </div>
         <div class="row"><button class="primary" id="gSave">Save the key</button></div>
         <p id="gMsg" class="msg"></p>
       </div>
@@ -332,16 +311,20 @@
         <h2>Assistant</h2>
         <p class="muted small">The assistant itself: its name, its texts, and its limits.</p>
         <h3>The assistant</h3>
-        <label>Assistant name<input data-s="assistant_name"></label>
-        <label>Timezone<input data-s="timezone" placeholder="America/New_York"></label>
+        <div class="fieldgrid">
+          <label>Assistant name<input data-s="assistant_name"></label>
+          <label>Timezone<input data-s="timezone" placeholder="America/New_York"></label>
+        </div>
         <label>"Waiting for approval" reply<textarea data-s="waiting_text" rows="3"></textarea></label>
         <label>Welcome text (after approval; {name} = assistant name)<textarea data-s="welcome_text" rows="3"></textarea></label>
         <label>"Busy" text (all AI keys resting)<input data-s="busy_text"></label>
         <h3>Limits &amp; thinking</h3>
-        <label>Messages per person per day (0 = no limit)<input data-s="daily_limit" inputmode="numeric"></label>
-        <label>Messages thinking at the same time<input data-s="max_parallel" inputmode="numeric"></label>
-        <label>AI steps per message<input data-s="max_steps" inputmode="numeric"></label>
-        <label>Tool rounds per message (searches, browser…; then it answers)<input data-s="tool_rounds" inputmode="numeric"></label>
+        <div class="fieldgrid">
+          <label>Messages per person per day (0 = no limit)<input data-s="daily_limit" inputmode="numeric"></label>
+          <label>Messages thinking at the same time<input data-s="max_parallel" inputmode="numeric"></label>
+          <label>AI steps per message<input data-s="max_steps" inputmode="numeric"></label>
+          <label>Tool rounds per message (searches, browser…; then it answers)<input data-s="tool_rounds" inputmode="numeric"></label>
+        </div>
         <label class="check"><input type="checkbox" data-s="fast_chat"> Quick answers: plain chat (“hi”, “thanks”) uses one AI call, no tools</label>
         <label class="check"><input type="checkbox" data-s="reactions"> Reactions: react to a person's message with the emoji that fits (🔍 for a search, 🎵 for a song, 👍 for a task)</label>
         <label>"Access ended" text (sent once after a person’s end date; {name} = assistant name)<textarea data-s="expired_text" rows="2"></textarea></label>
@@ -384,8 +367,10 @@
       </div>
       <div class="card" id="adminPwCard">
         <h2>Admin password</h2>
-        <label>Username<input id="pwUser" autocomplete="username"></label>
-        <label>Current password<input id="pwCur" type="password" autocomplete="current-password"></label>
+        <div class="fieldgrid">
+          <label>Username<input id="pwUser" autocomplete="username"></label>
+          <label>Current password<input id="pwCur" type="password" autocomplete="current-password"></label>
+        </div>
         <label>New password (8+ characters)<input id="pwNew" type="password" autocomplete="new-password"></label>
         <button id="pwSave">Change password</button>
         <p id="pwMsg" class="msg"></p>
@@ -393,14 +378,11 @@
       <div class="card" id="termsCard">
         <h2>Terms &amp; privacy</h2>
         <p class="muted small">Every user must agree before using the assistant — a popup in the app, or replying AGREE by text/WhatsApp. Edit the text here and publish a new version. <span id="termsVersionWords"></span> This is a plain-language draft — review the wording yourself; it is not legal advice.</p>
-        <label>Terms of Use<textarea id="termsText" rows="10"></textarea></label>
-        <label>Privacy Policy<textarea id="privacyText" rows="10"></textarea></label>
-        <label class="check"><input type="checkbox" id="termsReagree" checked> Everyone must agree again to the new version (off = only new accounts)</label>
-        <div class="row wrap"><button id="termsPublish" class="primary" type="button">Publish new version</button></div>
+        <div class="actionrow"><p class="muted small" id="termsSummary">Review or edit the exact wording people agree to.</p><button class="primary" id="termsOpen" type="button">Edit terms &amp; privacy</button></div>
         <p id="termsMsg" class="msg"></p>
       </div>
       <div class="card" id="activityCard"><h2>Activity</h2><div id="activity" class="activity"></div></div>
-      <div class="card setintro">
+      <div class="card setintro savecard">
         <div><b>Done changing settings?</b><p class="muted small">Nothing above is saved until you press Save.</p></div>
         <button class="primary saveSettingsBtn" type="button">Save</button>
       </div>
@@ -418,6 +400,51 @@
     <button data-v="keys"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.3 11.7 8.7-8.7M16.5 6.5l2.5 2.5M14 9l2 2"/></svg><span>AI keys</span></button>
     <button data-v="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
   </nav>
+</div>
+
+      <div id="bulkCard" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bulkTitle">
+  <div class="modalbody bulkbody">
+        <div class="modalhead"><div><h2 id="bulkTitle">Alert all users</h2><p class="muted small">Set the message and who receives it.</p></div><button class="iconclose" id="bulkClose" type="button" aria-label="Close">✕</button></div>
+        <p class="muted small modalintro">One message to every approved user — by WhatsApp if they connected it, otherwise by text. It also shows in their app chat. Live replies always go first.</p>
+        <label>Message<textarea id="bulkText" rows="3" placeholder="e.g. The assistant will be down for a short update tonight at 10pm."></textarea></label>
+        <label>Send by
+          <select id="bulkChannel">
+            <option value="connected">Their connected channel</option>
+            <option value="text">Text only</option>
+            <option value="whatsapp">WhatsApp only</option>
+          </select></label>
+        <div class="row wrap"><button id="bulkPreview" type="button">Preview who gets it</button></div>
+        <div id="bulkPreviewBox" class="previewbox hidden">
+          <p id="bulkPreviewWords" class="small"></p>
+          <div class="row wrap"><button id="bulkSend" class="primary" type="button">Send to everyone above</button><button id="bulkCancel" type="button">Back to edit</button></div>
+        </div>
+        <p id="bulkMsg" class="msg"></p>
+        <div id="bulkRecent"></div>
+        </div>
+</div>
+
+<div id="tempModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="tempTitle">
+  <div class="modalbody">
+    <div class="modalhead"><div><h2 id="tempTitle">Temporary login PIN</h2><p class="muted small">A few-minutes sign-in code for a person, used at /admin under “Sign in as user”.</p></div><button class="iconclose" id="tempClose" type="button" aria-label="Close">✕</button></div>
+    <p id="tempModalState" class="state"></p>
+    <label>Temporary PIN<input id="tempPass" type="password" autocomplete="off" placeholder="at least 6 characters"></label>
+    <label>Works for<select id="tempMins"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option></select></label>
+    <div class="modalfoot"><button id="tempCancel" type="button">Cancel current PIN</button><span class="spacer"></span><button class="primary" id="tempSet" type="button">Set temporary PIN</button></div>
+    <p id="tempMsg" class="msg"></p>
+  </div>
+</div>
+
+<div id="termsAdminModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="termsAdminTitle">
+  <div class="modalbody wide">
+    <div class="modalhead"><div><h2 id="termsAdminTitle">Terms &amp; privacy</h2><p class="muted small">Edit the wording, then publish it as a new version.</p></div><button class="iconclose" id="termsClose" type="button" aria-label="Close">✕</button></div>
+    <div class="fieldgrid termsgrid">
+      <label>Terms of Use<textarea id="termsText" rows="12"></textarea></label>
+      <label>Privacy Policy<textarea id="privacyText" rows="12"></textarea></label>
+    </div>
+    <label class="check"><input type="checkbox" id="termsReagree" checked> Everyone must agree again to the new version (off = only new accounts)</label>
+    <div class="modalfoot"><button id="termsCancel" type="button">Cancel</button><span class="spacer"></span><button id="termsPublish" class="primary" type="button">Publish new version</button></div>
+    <p id="termsModalMsg" class="msg"></p>
+  </div>
 </div>
 
 <div id="sheet" class="sheet hidden"><div class="sheetbody"><button class="link close" id="sheetClose" aria-label="Close">Close ✕</button><div id="sheetContent"></div></div></div>

@@ -207,12 +207,12 @@ test('admin Settings top navigation: sticky drop-down, every control still reach
   const html = await (await fetch(base + '/')).text();
   // 1.1.28: FLS asked for a drop-down that stays at the top while scrolling (was: 1.1.27 card grid)
   assert.match(html, /<div class="setbar" role="navigation" aria-label="Settings sections">/);   // a div, not <nav>: the bottom-nav styles are on the nav element
-  assert.match(html, /<select id="setJump">/);
+  assert.match(html, /<select id="setJump"[^>]*>/);
   for (const [value, label] of [['accountsCard', 'People &amp; accounts'], ['brainCard', 'Brain'], ['whatsappCard', 'WhatsApp'],
     ['googleCard', 'Google'], ['setForm', 'Assistant'], ['updCard', 'Updates'], ['adminPwCard', 'Admin password'],
     ['termsCard', 'Terms &amp; privacy'], ['activityCard', 'Activity']])
     assert.ok(html.includes(`<option value="${value}">`) && html.includes(label), value + ' ' + label);
-  assert.match(html, /who can join, how they sign in/, 'one-line descriptions in the options');
+  assert.doesNotMatch(html, /People &amp; accounts — who can join/, '1.1.29: short drop-down labels, descriptions on the cards');
   for (const id of ['accountsCard', 'brainCard', 'whatsappCard', 'googleCard', 'setForm', 'speedCard', 'updCard', 'usrcCard', 'adminPwCard', 'termsCard', 'activityCard',
     'adminPhones', 'tempSet', 'waEnabled', 'gSave', 'saveSettings', 'termsPublish'])
     assert.ok(html.includes(`id="${id}"`), id + ' still reachable');
