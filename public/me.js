@@ -30,6 +30,9 @@ function fillMe() {
   oldest = ME.oldest || 0;
   if (ME.chats) { CHATS = ME.chats; if (!currentChat || !CHATS.some(c => c.id === currentChat)) currentChat = (CHATS.find(c => c.is_default) || CHATS[0] || {}).id || null; renderChats(); }
   if (ME.login) { LOGIN = ME.login; fillLoginPage(); }
+  const mc = $('#meCredits');
+  if (ME.credits && !ME.credits.exempt) { mc.textContent = ME.credits.balance + ' credits'; mc.classList.remove('hidden'); }
+  else mc.classList.add('hidden');
   $('#vaultCard').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.26
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
@@ -57,7 +60,7 @@ function accounts(r) {
   // off or the one-time key is not saved yet (no "not set up" placeholder)
   $('#accGoogle').classList.toggle('hidden', r.google_enabled === false || !ready);
 }
-$('#gConnect').onclick = async () => { try { const r = await api('POST', '/api/u/connect/google'); location.href = r.url; } catch (er) { msg($('#accMsg'), er.message); } };
+$('#gConnect').onclick = (e) => busy(e.currentTarget, 'Opening Google…', async () => { try { const r = await api('POST', '/api/u/connect/google'); location.href = r.url; } catch (er) { msg($('#accMsg'), er.message); } });
 // 1.1.4: your own AI keys (the brain) — the admin's switch decides if this card shows at all
 let aiPresets = [];
 async function loadAiKeys() {
@@ -84,12 +87,12 @@ function aiPresetUi() {
   $('#aiModelWrap').classList.toggle('hidden', !(p.id === 'custom' || p.id === 'cloudflare'));
   $('#aiKey').placeholder = p.id === 'cloudflare' ? 'paste the API token' : 'paste your API key';
 }
-$('#aiAdd').onclick = async () => {
+$('#aiAdd').onclick = (e) => busy(e.currentTarget, 'Adding…', async () => {
   try {
     await api('POST', '/api/u/aikeys', { preset: $('#aiPreset').value, key: $('#aiKey').value, name: $('#aiName').value, account_id: $('#aiAcct').value, base_url: $('#aiBase').value, model: $('#aiModel').value });
     $('#aiKey').value = ''; $('#aiName').value = ''; msg($('#brainMsg'), 'Your key is saved.', true); loadAiKeys();
   } catch (er) { msg($('#brainMsg'), er.message); }
-};
+});
 // 1.1.4: the secure vault — logins & tokens for any account; values are never shown again
 async function loadVault() {
   if (ME && ME.vault_enabled === false) return;
@@ -98,12 +101,12 @@ async function loadVault() {
   for (const b of document.querySelectorAll('[data-vrm]')) b.onclick = async () => { if (!confirm('Remove this from your vault?')) return; try { await api('POST', `/api/u/vault/${b.dataset.vrm}/remove`); loadVault(); } catch (er) { msg($('#accMsg'), er.message); } };
 }
 $('#vKind').onchange = () => { const login = $('#vKind').value === 'login'; $('#vUserWrap').classList.toggle('hidden', !login); $('#vSiteWrap').classList.toggle('hidden', false); };
-$('#vAdd').onclick = async () => {
+$('#vAdd').onclick = (e) => busy(e.currentTarget, 'Saving…', async () => {
   try {
     await api('POST', '/api/u/vault', { kind: $('#vKind').value, label: $('#vLabel').value, site: $('#vSite').value, username: $('#vUser').value, secret: $('#vSecret').value });
     $('#vSecret').value = ''; $('#vLabel').value = ''; msg($('#accMsg'), 'Saved in your vault, sealed. The assistant can use it, but will never show it.', true); loadVault();
   } catch (er) { msg($('#accMsg'), er.message); }
-};
+});
 // 1.1.28: the Admin option is shown, but clicking it goes to /admin — you sign in there
 // with the admin code (or username + password). A people's sign-in never opens admin.
 $('#manage').onclick = () => { location.href = '/admin'; };
@@ -193,14 +196,23 @@ $('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er)
 $('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { loginError(er); } };
 // 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
 // 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
-const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fPassword', '#fGoogleLink'];
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fPassword', '#fGoogleLink', '#fEmail', '#fEmailCode'];   // 1.1.31
 const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
-  $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fPassword')); msg($('#loginMsg'), ''); };
+  $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fPassword' || id === '#fEmail'));
+  $('#showEmail').classList.toggle('hidden', !LOGIN.email || id === '#fEmail');   // 1.1.31: no link to the form already open
+  $('#showPassword').classList.toggle('hidden', !LOGIN.password || id === '#fPassword');
+  msg($('#loginMsg'), ''); };
 const mainLoginForm = () => LOGIN.otp ? '#fPhone' : '#fPassword';
 function applyLoginMethods(m) {
   if (m) LOGIN = m;
   $('#showPassword').classList.toggle('hidden', !LOGIN.password);
+  $('#showEmail').classList.toggle('hidden', !LOGIN.email);
   $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
+  $('#cEmailWrap').classList.toggle('hidden', !LOGIN.email);
+  $('#cPassWrap').classList.toggle('hidden', !LOGIN.email_password);
+  $('#ePassWrap').classList.toggle('hidden', !LOGIN.email_password);
+  $('#eCodeAsk').classList.toggle('hidden', !LOGIN.email_code);
+  $('#eResetAsk').classList.toggle('hidden', !LOGIN.email_password);
   $('#showCreate').classList.toggle('hidden', LOGIN.create_account === false);
   $('#loginSub').textContent = LOGIN.otp ? 'We send a 6-digit one-time PIN to your phone.'
     : LOGIN.password ? 'Sign in with your phone number and your password.' : 'Sign in with Google.';
@@ -214,7 +226,8 @@ function loginError(er, clearSel) {
   msg($('#loginMsg'), text);
   if (clearSel) { const n = $(clearSel); if (n) n.value = ''; }
   // 1.1.30: designed error popup — plain heading for what was wrong, one calm line under it
-  const title = /temporary pin/i.test(text) ? 'Incorrect temporary PIN'
+  const title = /already used by another account|already has a different email/i.test(text) ? 'Email already in use'
+    : /temporary pin/i.test(text) ? 'Incorrect temporary PIN'
     : /\bpin\b|\bcode\b/i.test(text) ? 'Incorrect PIN'
     : /password/i.test(text) ? 'Incorrect password'
     : /too many/i.test(text) ? 'Too many tries'
@@ -225,6 +238,27 @@ function loginError(er, clearSel) {
   $('#loginAlertOk').focus();
 }
 $('#loginAlertOk').onclick = () => $('#loginAlert').classList.add('hidden');
+// 1.1.31: BUTTON FEEDBACK, one pattern everywhere (FLS: "when I press test connection
+// nothing happened"). busy() disables the button, shows a spinner + working words the
+// moment it is pressed; showResult() pops the outcome up where it cannot be missed —
+// success or the full plain refusal, never truncated, never silent.
+async function busy(btn, label, fn) {
+  if (!btn || btn.disabled) return;
+  const was = btn.textContent;
+  btn.disabled = true; btn.classList.add('busy'); btn.textContent = label;
+  try { return await fn(); }
+  finally { btn.disabled = false; btn.classList.remove('busy'); if (btn.textContent === label) btn.textContent = was; }
+}
+function showResult(title, text, ok) {
+  const t = $('#loginAlertTitle'); if (t) t.textContent = title;
+  $('#loginAlertText').textContent = text || '';
+  const icon = document.querySelector('#loginAlert .loginalerticon');
+  if (icon) { icon.textContent = ok ? '\u2713' : '!'; icon.classList.toggle('ok', !!ok); }
+  $('#loginAlertOk').textContent = 'OK';
+  $('#loginAlert').classList.remove('hidden');
+  $('#loginAlertOk').focus();
+}
+
 $('#showPassword').onclick = () => { $('#pPhone').value = $('#lPhone').value; loginForm('#fPassword'); $('#pPass').focus(); };
 $('#passwordBack').onclick = () => loginForm(mainLoginForm());
 $('#fPassword').onsubmit = async (e) => {
@@ -232,6 +266,46 @@ $('#fPassword').onsubmit = async (e) => {
   try { await api('POST', '/api/u/login/password', { phone: $('#pPhone').value, password: $('#pPass').value }); $('#pPass').value = '';
     ME = await api('GET', '/api/u/me'); showApp(); }
   catch (er) { loginError(er, '#pPass'); }
+};
+// 1.1.31: sign in with email (password and/or emailed code) + password reset
+let emailCodeMode = 'login';
+$('#showEmail').onclick = () => { loginForm('#fEmail'); $('#eEmail').focus(); };
+$('#emailBack').onclick = () => loginForm(mainLoginForm());
+$('#emailCodeBack').onclick = () => loginForm('#fEmail');
+$('#fEmail').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!LOGIN.email_password) { $('#eCodeAsk').click(); return; }
+  try { await api('POST', '/api/u/login/email-password', { email: $('#eEmail').value, password: $('#ePass').value });
+    $('#ePass').value = ''; ME = await api('GET', '/api/u/me'); showApp(); }
+  catch (er) { loginError(er, '#ePass'); }
+};
+$('#eCodeAsk').onclick = async () => {
+  try {
+    const r = await api('POST', '/api/u/login/email-code', { email: $('#eEmail').value });
+    emailCodeMode = 'login'; $('#eCodeWords').textContent = r.message;
+    $('#eNewPassWrap').classList.add('hidden'); $('#eCodeSubmit').textContent = 'Sign in';
+    loginForm('#fEmailCode'); $('#eCode').focus();
+  } catch (er) { loginError(er); }
+};
+$('#eResetAsk').onclick = async () => {
+  try {
+    const r = await api('POST', '/api/u/password-reset', { email: $('#eEmail').value });
+    emailCodeMode = 'reset'; $('#eCodeWords').textContent = r.message + ' Type the code and choose a new password.';
+    $('#eNewPassWrap').classList.remove('hidden'); $('#eCodeSubmit').textContent = 'Set new password';
+    loginForm('#fEmailCode'); $('#eCode').focus();
+  } catch (er) { loginError(er); }
+};
+$('#fEmailCode').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    if (emailCodeMode === 'reset') {
+      const r = await api('POST', '/api/u/password-reset/confirm', { email: $('#eEmail').value, code: $('#eCode').value, password: $('#eNewPass').value });
+      $('#eCode').value = ''; $('#eNewPass').value = ''; loginForm('#fEmail'); msg($('#loginMsg'), r.message, true);
+    } else {
+      await api('POST', '/api/u/login/email-code/verify', { email: $('#eEmail').value, code: $('#eCode').value });
+      $('#eCode').value = ''; ME = await api('GET', '/api/u/me'); showApp();
+    }
+  } catch (er) { loginError(er, '#eCode'); }
 };
 $('#googleLogin').onclick = async () => {
   try { const r = await api('POST', '/api/u/login/google'); location.href = r.url; }
@@ -260,9 +334,36 @@ $('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; logi
 $('#createBack').onclick = () => loginForm(mainLoginForm());
 $('#fCreate').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await api('POST', '/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
-    $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
-  catch (er) { loginError(er); }
+  try {
+    const body = { phone: $('#cPhone').value, name: $('#cName').value };
+    if (LOGIN.email && $('#cEmail').value.trim()) { body.email = $('#cEmail').value.trim(); if ($('#cPass').value) body.password = $('#cPass').value; }
+    const r = await api('POST', '/api/u/create-account', body);
+    $('#cPass').value = '';
+    if (r.needs_email_code || r.needs_phone_code) {
+      $('#cvWords').textContent = r.message;
+      $('#cvEmailWrap').classList.toggle('hidden', !r.needs_email_code);
+      $('#cvPhoneWrap').classList.toggle('hidden', !r.needs_phone_code);
+      loginForm('#fCreateVerify'); msg($('#loginMsg'), r.message, true);
+      ($(r.needs_email_code ? '#cvEmailCode' : '#cvPhoneCode')).focus();
+      return;
+    }
+    $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true);
+  } catch (er) { loginError(er); }
+};
+$('#createVerifyBack').onclick = () => loginForm(mainLoginForm());
+$('#fCreateVerify').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('POST', '/api/u/create-account/verify', { phone: $('#cPhone').value,
+      email_code: $('#cvEmailCode').value, phone_code: $('#cvPhoneCode').value });
+    $('#cvEmailCode').value = ''; $('#cvPhoneCode').value = '';
+    if (r.ok && !r.needs_email_code && !r.needs_phone_code && !r.pending) { ME = await api('GET', '/api/u/me'); showApp(); return; }
+    if (r.pending) { loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); return; }
+    $('#cvWords').textContent = r.message;
+    $('#cvEmailWrap').classList.toggle('hidden', !r.needs_email_code);
+    $('#cvPhoneWrap').classList.toggle('hidden', !r.needs_phone_code);
+    msg($('#loginMsg'), r.message, true);
+  } catch (er) { loginError(er); }
 };
 $('#codeBack').onclick = () => loginForm(mainLoginForm());
 $('#fCode').onsubmit = async (e) => { e.preventDefault(); try { await api('POST', '/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; ME = await api('GET', '/api/u/me'); showApp(); } catch (er) { loginError(er, '#lCode'); } };
@@ -307,25 +408,33 @@ function showWhatsapp(w) {
   $('#waTest').classList.toggle('hidden', !w.connected);
 }
 async function loadWhatsapp() { try { showWhatsapp((await api('GET', '/api/u/whatsapp')).whatsapp); } catch {} }
-$('#waConnect').onclick = async () => {
+$('#waConnect').onclick = (e) => busy(e.currentTarget, 'Connecting\u2026', async () => {
   try { const r = await api('POST', '/api/u/whatsapp', { token: $('#waToken').value }); $('#waToken').value = '';
-    showWhatsapp(r.whatsapp); msg($('#accMsg'), r.whatsapp.test && r.whatsapp.test.ok ? r.whatsapp.test.message : ('Saved, but the test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown')), !!(r.whatsapp.test && r.whatsapp.test.ok)); }
-  catch (er) { msg($('#accMsg'), er.message); }
-};
-$('#waResume').onclick = async () => {
-  try { const r = await api('POST', '/api/u/whatsapp/resume'); showWhatsapp(r.whatsapp); msg($('#accMsg'), r.whatsapp.test && r.whatsapp.test.ok ? r.whatsapp.test.message : ('Test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown')), !!(r.whatsapp.test && r.whatsapp.test.ok)); }
-  catch (er) { msg($('#accMsg'), er.message); }
-};
-$('#waTest').onclick = async () => {
+    showWhatsapp(r.whatsapp);
+    const ok = !!(r.whatsapp.test && r.whatsapp.test.ok);
+    const text = ok ? r.whatsapp.test.message : ('Saved, but the test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown'));
+    msg($('#accMsg'), text, ok); showResult(ok ? 'Connected \u2713' : 'WhatsApp test failed', text, ok); }
+  catch (er) { msg($('#accMsg'), er.message); showResult('Could not connect', er.message, false); }
+});
+$('#waResume').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
+  try { const r = await api('POST', '/api/u/whatsapp/resume'); showWhatsapp(r.whatsapp);
+    const ok = !!(r.whatsapp.test && r.whatsapp.test.ok);
+    const text = ok ? r.whatsapp.test.message : ('Test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown'));
+    msg($('#accMsg'), text, ok); showResult(ok ? 'Connected \u2713' : 'WhatsApp test failed', text, ok); }
+  catch (er) { msg($('#accMsg'), er.message); showResult('WhatsApp test failed', er.message, false); }
+});
+$('#waTest').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
   try { const r = await api('POST', '/api/u/whatsapp/test'); showWhatsapp(r.whatsapp);
-    msg($('#accMsg'), r.whatsapp.test && r.whatsapp.test.ok ? r.whatsapp.test.message : ('Test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown')), !!(r.whatsapp.test && r.whatsapp.test.ok));
-  } catch (er) { msg($('#accMsg'), er.message); }
-};
-$('#waDisconnect').onclick = async () => {
-  if (!confirm('Disconnect WhatsApp? Your agent token is removed from this server.')) return;
-  try { const r = await api('POST', '/api/u/whatsapp/disconnect'); showWhatsapp(r.whatsapp); msg($('#accMsg'), 'WhatsApp disconnected.', true); }
-  catch (er) { msg($('#accMsg'), er.message); }
-};
+    const ok = !!(r.whatsapp.test && r.whatsapp.test.ok);
+    const text = ok ? r.whatsapp.test.message : ('Test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown'));
+    msg($('#accMsg'), text, ok); showResult(ok ? 'Connected \u2713' : 'WhatsApp test failed', text, ok);
+  } catch (er) { msg($('#accMsg'), er.message); showResult('WhatsApp test failed', er.message, false); }
+});
+$('#waDisconnect').onclick = (e) => { if (!confirm('Disconnect WhatsApp? Your agent token is removed from this server.')) return;
+  busy(e.currentTarget, 'Disconnecting\u2026', async () => {
+    try { const r = await api('POST', '/api/u/whatsapp/disconnect'); showWhatsapp(r.whatsapp); msg($('#accMsg'), 'WhatsApp disconnected.', true); showResult('Disconnected', 'WhatsApp is disconnected. Your token was removed from this server.', true); }
+    catch (er) { msg($('#accMsg'), er.message); showResult('Could not disconnect', er.message, false); }
+  }); };
 
 // 1.1.25: the Login section — own password, PIN state, Google link state
 function fillLoginPage() {
@@ -350,7 +459,45 @@ function fillLoginPage() {
     : !L.google_key_ready ? 'Not ready yet: the admin still needs to save the one-time Google key.'
     : 'Not linked yet. Link it once (you prove your number), then Sign in with Google takes you straight in.';
   $('#googleLinkBtn').classList.toggle('hidden', !(!L.google_linked && L.google));
+  // 1.1.31: credits + email cards — only when the admin allows them
+  const cr = ME.credits;
+  $('#creditsCard').classList.toggle('hidden', !cr);
+  if (cr) {
+    $('#creditsSub').textContent = ME.simplesender && ME.simplesender.number
+      ? 'For texting ' + ME.simplesender.number : "For texting the assistant's number";
+    $('#creditsBalance').textContent = cr.exempt ? 'Admin — no credits used' : cr.balance + ' credits';
+    $('#creditsWords').textContent = cr.exempt ? 'Your number does not use credits.'
+      : `Each text segment in or out costs ${cr.per_segment} credit${cr.per_segment === 1 ? '' : 's'} (a short text is 1 segment); a picture costs ${cr.mms_cost}. Text BALANCE to check — free. The admin adds credits for you.`;
+    $('#creditsRecent').innerHTML = (cr.recent || []).slice(0, 8).map(r =>
+      `${new Date(r.ts).toLocaleDateString()} · ${r.delta > 0 ? '+' : ''}${r.delta} (${escapeText(r.kind)}) → ${r.balance_after}`).join('<br>');
+  }
+  const em = ME.email;
+  $('#emailCard').classList.toggle('hidden', !em);
+  if (em) {
+    $('#emailState').textContent = em.address
+      ? em.address + (em.verified ? ' — verified ✓ You can sign in with this email.' : ' — not verified yet. Type the code we emailed you.')
+      : 'No email linked yet. Link one and you can also sign in with email.';
+    if (document.activeElement !== $('#myEmail')) $('#myEmail').value = em.address || '';
+    $('#emailRemoveBtn').classList.toggle('hidden', !em.address);
+    $('#emailVerifyWrap').classList.toggle('hidden', !(em.address && !em.verified));
+  }
 }
+$('#emailLinkBtn').onclick = (e) => busy(e.currentTarget, 'Sending code…', async () => {
+  try { const r = await api('POST', '/api/u/email', { email: $('#myEmail').value });
+    ME = await api('GET', '/api/u/me'); fillLoginPage(); msg($('#loginPageMsg'), r.message, true); }
+  catch (er) { msg($('#loginPageMsg'), er.message); }
+});
+$('#emailVerifyBtn').onclick = (e) => busy(e.currentTarget, 'Checking…', async () => {
+  try { const r = await api('POST', '/api/u/email/verify', { code: $('#myEmailCode').value });
+    $('#myEmailCode').value = ''; ME = await api('GET', '/api/u/me'); fillLoginPage(); msg($('#loginPageMsg'), r.message, true); }
+  catch (er) { msg($('#loginPageMsg'), er.message); }
+});
+$('#emailRemoveBtn').onclick = (e) => busy(e.currentTarget, 'Removing…', async () => {
+  if (!confirm('Remove this email? You will sign in with your phone number only.')) return;
+  try { await api('POST', '/api/u/email/remove'); ME = await api('GET', '/api/u/me'); fillLoginPage();
+    msg($('#loginPageMsg'), 'Email removed.', true); }
+  catch (er) { msg($('#loginPageMsg'), er.message); }
+});
 $('#pwSet').onclick = async () => {
   try {
     await api('POST', '/api/u/password', { password: $('#pwNew').value, current: $('#pwCurrent').value });

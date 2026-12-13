@@ -72,7 +72,7 @@ export function analytics(range = '7') {
     { messages: 0, model_calls: 0, tokens: 0, replies: 0 });
   // messages by channel (jobs.channel: text | whatsapp | web — web recorded from 1.1.26)
   const byChannel = all("SELECT COALESCE(channel,'text') AS channel, COUNT(*) AS n FROM jobs WHERE created>=? GROUP BY channel", since)
-    .map(r => ({ label: r.channel === 'whatsapp' ? 'WhatsApp' : r.channel === 'web' ? 'App chat' : 'Text', value: r.n }));
+    .map(r => ({ label: r.channel === 'whatsapp' ? 'WhatsApp' : r.channel === 'web' ? 'App chat' : r.channel === 'simplesender' ? 'SimpleSender' : 'Text', value: r.n }));
   // messages + AI calls per day, every day in the range (zero days shown as zero)
   const perDayMap = new Map(all("SELECT day, SUM(messages) AS messages, SUM(model_calls) AS model_calls FROM usage WHERE day>=? GROUP BY day", sinceDay)
     .map(r => [r.day, r]));
@@ -117,7 +117,26 @@ export function analytics(range = '7') {
     { label: 'Not agreed yet', value: people.terms_waiting },
   ];
 
-  return { range: days === 1 ? 'today' : String(days), days, since,
+  // 1.1.31: credits (SimpleSender only) + SimpleSender counts, from the ledger/outbox
+  let credits = { used: 0, granted: 0, by_user: [], per_day: [], simplesender_in: 0, simplesender_out: 0, out_of_credits: 0 };
+  try {
+    const led = all('SELECT user_id, delta, kind, ts FROM credit_ledger WHERE ts>=?', since);
+    credits.used = Math.round(led.filter(r => r.delta < 0).reduce((a, r) => a - r.delta, 0) * 100) / 100;
+    credits.granted = Math.round(led.filter(r => r.delta > 0).reduce((a, r) => a + r.delta, 0) * 100) / 100;
+    credits.out_of_credits = led.filter(r => r.kind === 'out_of_credits_notice').length;
+    const byUser = new Map();
+    for (const r of led) if (r.delta < 0) byUser.set(r.user_id, (byUser.get(r.user_id) || 0) - r.delta);
+    credits.by_user = [...byUser.entries()].map(([id, v]) => {
+      const u = get('SELECT name, phone FROM users WHERE id=?', id);
+      return { label: u ? (u.name || u.phone) : '#' + id, value: Math.round(v * 100) / 100 };
+    }).sort((a, b) => b.value - a.value).slice(0, 8);
+    const perDayC = new Map();
+    for (const r of led) if (r.delta < 0) { const d = dayStr(r.ts); perDayC.set(d, (perDayC.get(d) || 0) - r.delta); }
+    credits.per_day = perDay.map(d => ({ label: d.label, value: Math.round((perDayC.get(d.day) || 0) * 100) / 100 }));
+    credits.simplesender_in = get("SELECT COUNT(*) AS n FROM credit_ledger WHERE ts>=? AND kind='message_in'", since).n;
+    credits.simplesender_out = get("SELECT COUNT(*) AS n FROM outbox WHERE created>=? AND channel='simplesender' AND status='sent'", since).n;
+  } catch { /* ledger exists from 1.1.31; analytics must never break */ }
+  return { range: days === 1 ? 'today' : String(days), days, since, credits,
     active, new_users: newUsers, new_vs_returning: newVsReturning, people, agreement,
     totals: { ...totals, ai_calls_recorded: aiCalls, new_accounts: newAccounts, approvals, orders_placed: orders, bulk_recipients: bulkSent,
       active_users: activeIds.length },
@@ -130,5 +149,6 @@ export function analytics(range = '7') {
     notes: [
       'Active user = a person who sent at least one message that day (recorded usage).',
       'App-chat channel is recorded from 1.1.26; own-vs-system key split is exact from 1.1.27 (older calls matched by key name).',
+      'Credits are SimpleSender-only and recorded from 1.1.31 (per segment in/out, MMS flat).',
     ] };
 }

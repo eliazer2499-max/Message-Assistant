@@ -22,6 +22,7 @@ const gstub = http.createServer(async (req, res) => {
     if (!googleUsers[code]) return json(400, { error: 'invalid_grant' });
     return json(200, { access_token: 'tok-' + code, expires_in: 3600, scope: 'openid email' });
   }
+  if (url.pathname === '/mail-form') return json(200, { ok: true });   // 1.1.31: fake form mail handler
   if (url.pathname === '/userinfo') {
     const code = String(req.headers.authorization || '').replace('Bearer tok-', '');
     const u = googleUsers[code];
@@ -184,7 +185,7 @@ test('Google gating: no one-time key = no button, clear admin warning state', as
   assert.equal(me.login.google, false, 'no broken Google button without the key');
   assert.equal(me.login.google_enabled, true); assert.equal(me.login.google_key_ready, false);
   const start = await client(base).post('/api/u/login/google');
-  assert.equal(start.status, 409); assert.match(start.data.error, /one-time Google key/);
+  assert.equal(start.status, 409); assert.match(start.data.error, /email sign-in turned on and outgoing email set up/, '1.1.31: Google needs email on + mail set up first');
   const integ = (await adm.get('/api/integrations')).data;
   assert.equal(integ.google_login_enabled, true); assert.equal(integ.google_login_ready, false);
 });
@@ -212,7 +213,11 @@ const cookieClient = (cookies) => {
 test('Google sign-in: link by proving the number (PIN), then straight in', async () => {
   const save = await adm.post('/api/integrations/google', { client_id: '123456-test.apps.googleusercontent.com', client_secret: 'test-secret-138' });
   assert.equal(save.data.google.ready, true);
-  assert.equal((await client(base).get('/api/u/me')).data.login.google, true, 'button appears once the key is saved');
+  // 1.1.31: Google shows only when email sign-in is on + outgoing mail set up + key saved
+  assert.equal((await client(base).get('/api/u/me')).data.login.google, false, 'no Google button while email is off');
+  await adm.post('/api/email', { method: 'form', form_url: GB + '/mail-form' });
+  await adm.post('/api/settings', { email_login_enabled: '1' });
+  assert.equal((await client(base).get('/api/u/me')).data.login.google, true, 'button appears once email + mail + key are set up');
   // first time: not linked yet -> prove the number
   const first = await googleCallback('code-ay');
   assert.equal(first.location, '/me?google=link');
@@ -269,7 +274,7 @@ test('Google first link for a new number: approval rules apply; temp password ca
   await adm.post('/api/settings', { login_google_enabled: '0' });
 });
 
-test('redesign pages: clear sections, every old function reachable, no email login', async () => {
+test('redesign pages: clear sections, every old function reachable', async () => {
   const meHtml = await (await fetch(base + '/me')).text();
   for (const words of ['>Chat<', '>Brain<', '>Connected accounts<', '>Login<', 'Your AI keys', 'Secure vault',
     'WhatsApp agent token', 'Connect Google', 'Your password', 'Sign in with Google', 'Create new account',
@@ -284,7 +289,7 @@ test('redesign pages: clear sections, every old function reachable, no email log
   const appJs = await (await fetch(base + '/app.js')).text();
   assert.match(appJs, /Settings for/, 'per-person Settings in People');
   assert.match(appJs, /uKeyPolicy/, 'per-person Brain override');
-  assert.ok(!/type="email"/.test(meHtml + adminHtml), 'email login is out — phone number only');
+  assert.ok(/type="email"/.test(meHtml), '1.1.31: email fields exist but stay hidden until email sign-in is on + mail set up');
   const settings = (await adm.get('/api/settings')).data.settings;
   for (const k of ['brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled'])
     assert.ok(k in settings, 'setting editable: ' + k);

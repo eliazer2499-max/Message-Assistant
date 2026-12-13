@@ -138,7 +138,21 @@ export function openDb(file) {
     run('UPDATE jobs SET chat_id=? WHERE user_id=? AND chat_id IS NULL', c.id, u.id);
     run('UPDATE outbox SET chat_id=? WHERE user_id=? AND chat_id IS NULL', c.id, u.id);
   }
-  if (get('PRAGMA user_version').user_version < 6) db.exec('PRAGMA user_version=6');
+  // 1.1.31: SimpleSender texting + per-person credits + email sign-in (linked to the phone).
+  add('users', 'email', 'TEXT'); add('users', 'email_verified_at', 'INTEGER');
+  add('users', 'phone_verified_at', 'INTEGER');
+  add('users', 'credits', 'REAL');   // NULL = starting credits not granted yet (granted once, lazily)
+  add('users', 'last_channel', 'TEXT');   // where they last talked (welcome/reminders follow it)
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email IS NOT NULL');
+  db.exec(`CREATE TABLE IF NOT EXISTS credit_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+    delta REAL NOT NULL, balance_after REAL NOT NULL, kind TEXT NOT NULL, channel TEXT, segments INTEGER,
+    detail TEXT, actor TEXT, outbox_id INTEGER, ts INTEGER)`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_credit_user ON credit_ledger(user_id, id)');
+  add('messages', 'channel', 'TEXT'); add('messages', 'credit_cost', 'REAL');
+  add('outbox', 'credit_cost', 'REAL'); add('outbox', 'credit_charged', 'INTEGER DEFAULT 0');
+  add('outbox', 'credit_free', 'INTEGER DEFAULT 0');
+  add('user_codes', 'purpose', "TEXT DEFAULT 'login'"); add('user_codes', 'email', 'TEXT');
+  if (get('PRAGMA user_version').user_version < 7) db.exec('PRAGMA user_version=7');
   return db;
 }
 
@@ -199,6 +213,20 @@ export const DEFAULTS = {
   terms_text: '',                               // blank = the built-in draft in terms.js (admin-editable)
   privacy_text: '',
   update_notify: '1',                           // 1.0.2: text the admin once when a new version is out
+  simplesender_enabled: '0',                    // 1.1.31: SimpleSender texting (admin API key sealed in secrets)
+  simplesender_number: '',                      // dedicated number people text (chosen from their list or typed)
+  simplesender_numbers: '[]',                   // cached dedicated-numbers from the last good test
+  simplesender_credits: '',                     // cached credits answer from the last good test (JSON)
+  simplesender_last_in: '0', simplesender_last_out: '0', simplesender_last_error: '', simplesender_last_test: '0',
+  credits_default_start: '100',                 // 1.1.31: starting credits, granted once per person
+  credits_per_segment: '1',                     // credits per SMS segment, in and out (SimpleSender only)
+  credits_mms_cost: '3',                        // flat credits per MMS picture, in and out (SimpleSender only)
+  otp_source: 'google',                         // 1.1.31: login PINs go by google (Messages) | simplesender
+  email_login_enabled: '0',                     // 1.1.31: sign in / create account with email (linked to a phone)
+  email_phone_verify_required: '1',             // creating with email must prove the phone by PIN
+  mail_method: '',                              // '' | smtp | form (Google form-submit handler)
+  smtp_host: '', smtp_port: '587', smtp_secure: 'starttls', smtp_user: '', smtp_from: '',
+  mail_form_url: '', mail_last_error: '', mail_last_test: '0',
 };
 export function setting(k) {
   const r = get('SELECT v FROM settings WHERE k=?', k);

@@ -31,6 +31,7 @@
     </form>
     <div id="loginAlt">
       <button type="button" class="link hidden" id="showUserPassword">Sign in with my password</button>
+      <button type="button" class="link hidden" id="showEmail">Sign in with email</button>
       <button type="button" class="link hidden" id="googleLogin">Sign in with Google</button>
       <button type="button" class="link" id="showCreate">Create new account</button>
     </div>
@@ -39,6 +40,21 @@
       <label>Your password<input id="pPass" type="password" autocomplete="current-password" placeholder="the password you set under Login" required></label>
       <button class="primary" type="submit">Sign in</button>
       <button type="button" class="link" id="userPasswordBack">Back to sign in</button>
+    </form>
+    <form id="fEmail" class="hidden">
+      <label>Your email<input id="eEmail" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+      <label id="ePassWrap">Your password<input id="ePass" type="password" autocomplete="current-password" placeholder="the password you set"></label>
+      <button class="primary" type="submit" id="eSubmit">Sign in</button>
+      <button type="button" class="link hidden" id="eCodeAsk">Email me a one-time code instead</button>
+      <button type="button" class="link hidden" id="eResetAsk">Forgot password?</button>
+      <button type="button" class="link" id="emailBack">Back to sign in</button>
+    </form>
+    <form id="fEmailCode" class="hidden">
+      <p class="muted small" id="eCodeWords">We emailed you a 6-digit code.</p>
+      <label>6-digit code<input id="eCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
+      <label class="hidden" id="eNewPassWrap">New password (at least 8 characters)<input id="eNewPass" type="password" autocomplete="new-password"></label>
+      <button class="primary" type="submit" id="eCodeSubmit">Sign in</button>
+      <button type="button" class="link" id="emailCodeBack">Back to sign in</button>
     </form>
     <form id="fGoogleLink" class="hidden">
       <p class="muted small"><b>One more step.</b> Your account is your phone number, so type it and prove it is yours. After this, Sign in with Google takes you straight in.</p>
@@ -55,8 +71,20 @@
     <form id="fCreate" class="hidden">
       <label>Your name<input id="cName" autocomplete="name" placeholder="Your name" required></label>
       <label>Your phone number<input id="cPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <div id="cEmailWrap" class="hidden">
+        <label>Your email<input id="cEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
+        <label id="cPassWrap">Choose a password (at least 8 characters)<input id="cPass" type="password" autocomplete="new-password" placeholder="optional — or sign in with a code"></label>
+        <p class="muted small">Your account is your phone number; email is linked to it so you can also sign in with email.</p>
+      </div>
       <button class="primary" type="submit">Create new account</button>
       <button type="button" class="link" id="createBack">Back to sign in</button>
+    </form>
+    <form id="fCreateVerify" class="hidden">
+      <p class="muted small" id="cvWords">Type the code(s) we sent to finish.</p>
+      <label id="cvEmailWrap" class="hidden">Code from your email<input id="cvEmailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+      <label id="cvPhoneWrap" class="hidden">PIN from your text<input id="cvPhoneCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+      <button class="primary" type="submit">Finish</button>
+      <button type="button" class="link" id="createVerifyBack">Back to sign in</button>
     </form>
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
@@ -112,6 +140,8 @@
         <button type="button" class="tile" data-tile="connect"><span class="tileicon" aria-hidden="true">📱</span><span class="tiletext"><b>Connect phone</b><span class="tiledesc">Google Messages pairing</span></span><i class="tilecount" id="tileConnect"></i></button>
         <button type="button" class="tile" data-tile="keys"><span class="tileicon" aria-hidden="true">🧠</span><span class="tiletext"><b>AI keys / Brain</b><span class="tiledesc">System keys and whose keys answer</span></span><i class="tilecount" id="tileKeys"></i></button>
         <button type="button" class="tile" data-tile="whatsapp"><span class="tileicon" aria-hidden="true">💬</span><span class="tiletext"><b>WhatsApp</b><span class="tiledesc">People connect their own agent</span></span><i class="tilecount" id="tileWhatsapp"></i></button>
+        <button type="button" class="tile" data-tile="simplesender"><span class="tileicon" aria-hidden="true">✉️</span><span class="tiletext"><b>SimpleSender</b><span class="tiledesc">Texting number, API key, credits</span></span><i class="tilecount" id="tileSimplesender"></i></button>
+        <button type="button" class="tile" data-tile="email"><span class="tileicon" aria-hidden="true">📧</span><span class="tiletext"><b>Email</b><span class="tiledesc">Email sign-in and outgoing mail</span></span><i class="tilecount" id="tileEmail"></i></button>
         <button type="button" class="tile" data-tile="google"><span class="tileicon" aria-hidden="true">🔗</span><span class="tiletext"><b>Google</b><span class="tiledesc">Connect + sign in, the one-time key</span></span><i class="tilecount" id="tileGoogle"></i></button>
         <button type="button" class="tile" data-tile="sites"><span class="tileicon" aria-hidden="true">🌐</span><span class="tiletext"><b>Sites</b><span class="tiledesc">Sites people built, publish approvals</span></span><i class="tilecount" id="tileSites"></i></button>
         <button type="button" class="tile" data-tile="temp"><span class="tileicon" aria-hidden="true">🔑</span><span class="tiletext"><b>Temporary PIN</b><span class="tiledesc">Set a few-minutes sign-in code for people</span></span><i class="tilecount" id="tileTemp"></i></button>
@@ -138,6 +168,7 @@
         <div id="anNewReturning"></div></div>
       <div class="card"><h2>AI calls by key</h2><div id="anKeys"></div><h3>Whose keys answered</h3><div id="anKeySplit"></div></div>
       <div class="card"><h2>Messages by channel</h2><div id="anChannel"></div></div>
+      <div class="card"><h2>Credits (SimpleSender)</h2><div class="grid3" id="anCredits"></div><h3>Credits used by person</h3><div id="anCreditsUsers"></div><h3>Credits used per day</h3><div id="anCreditsDays"></div></div>
       <div class="card"><h2>Top users — by messages</h2><div id="anUsers"></div><h3>Top users — by AI calls</h3><div id="anUsersAi"></div></div>
       <div class="card"><h2>Messages per day</h2><div id="anDays"></div><h3>AI calls per day</h3><div id="anDaysAi"></div></div>
       <div class="card"><h2>Busiest hours</h2><div id="anHours"></div></div>
@@ -230,6 +261,8 @@
             <option value="accountsCard">People &amp; accounts</option>
             <option value="brainCard">Brain</option>
             <option value="whatsappCard">WhatsApp</option>
+            <option value="simplesenderCard">SimpleSender</option>
+            <option value="emailCard">Email</option>
             <option value="googleCard">Google</option>
             <option value="setForm">Assistant</option>
             <option value="updCard">Updates</option>
@@ -255,6 +288,19 @@
         <label class="check"><input type="checkbox" data-s="login_otp_enabled"> One-time PIN — a 6-digit code by text (or on WhatsApp if they connected it)</label>
         <label class="check"><input type="checkbox" data-s="login_password_enabled"> Their own password — each person creates one under Login on their page, then signs in with phone + password</label>
         <label class="check"><input type="checkbox" data-s="login_google_enabled" id="loginGoogle"> Sign in with Google — Google proves who they are; the account stays their phone number (first time, they prove the number once)</label>
+        <p class="muted small">Sign in with Google shows only when <b>email sign-in is on</b>, outgoing email is set up (Email section below), and the one-time Google key is saved.</p>
+        <h3>Email sign-in</h3>
+        <label class="check"><input type="checkbox" data-s="email_login_enabled" id="emailLoginEnabled"> Email sign-in + create account with email</label>
+        <p class="muted small">On (and outgoing email set up in the Email section): people can create an account with email + phone, and sign in with email + password and/or an emailed code — whichever of those switches above are on. The account stays their phone number; email is linked to it. Off, or mail not set up: no email fields show anywhere. Saved with the Save button.</p>
+        <label class="check"><input type="checkbox" data-s="email_phone_verify_required"> Phone number must be verified when creating an account with email</label>
+        <p class="muted small">On (recommended): creating with email also texts a PIN to the phone, and email sign-in works only after the number is proven — so nobody can attach their email to someone else's number. Saved with the Save button.</p>
+        <h3>Where login PINs are sent</h3>
+        <label>One-time PINs (people + admin) go by
+          <select data-s="otp_source">
+            <option value="google">Google Messages (the paired phone)</option>
+            <option value="simplesender">SimpleSender (the texting number)</option>
+          </select></label>
+        <p class="muted small">If SimpleSender is picked but cannot send, the PIN falls back to Google Messages and Activity says so — a code is never lost silently. Login PINs never use a person's credits. Saved with the Save button.</p>
         <h3>Admin sign-in</h3>
         <label class="check"><input type="checkbox" data-s="admin_code_enabled"> Admin sign-in by texted 6-digit PIN</label>
         <p class="muted small">On: at <b>/admin</b> → <b>Sign in as Admin</b> there is a “Get text message” line — it texts a 6-digit PIN to the admin number above and opens a popup to type it. Off: that line does not show at all; admin signs in with username + password only. Saved with the Save button.</p>
@@ -286,6 +332,72 @@
         <p class="muted small">Turn this off and the WhatsApp card leaves everyone's page and polling stops (saved tokens are kept). Saved with the Save button.</p>
         <div id="waPeople"></div>
         <p id="waMsg" class="msg"></p>
+      </div>
+      <div class="card" id="simplesenderCard">
+        <h2>SimpleSender — texting number + credits</h2>
+        <p class="muted small">People text your SimpleSender number and chat with the same assistant — same person by phone number, same default chat, brain and history as text/WhatsApp/app. Replies go back by SimpleSender and use the person's <b>credits</b> (below). Pictures go as MMS; voice notes/files cannot go on this number, so the person is told in plain words (never a link). Off: people never hear about SimpleSender or credits.</p>
+        <p id="ssState" class="state"></p>
+        <label class="check"><input type="checkbox" id="ssEnabled"> SimpleSender texting is on</label>
+        <label>API key<input id="ssKey" type="password" autocomplete="off" placeholder="paste the SimpleSender API key"></label>
+        <p class="muted small">From your SimpleSender developer page. The key is stored sealed, never shown again, and <b>tested as soon as you save it</b> — you see right away whether it works, with the credits left there.</p>
+        <label>Number people text (dedicated number)
+          <select id="ssNumberPick"><option value="">SimpleSender default</option></select></label>
+        <label>…or type a number<input id="ssNumber" placeholder="+1 800 555 0100" autocomplete="off"></label>
+        <div class="row wrap"><button class="primary" id="ssSave" type="button">Save + test the key</button><button id="ssTest" type="button">Test connection</button></div>
+        <p id="ssMsg" class="msg"></p>
+        <div id="ssStatus" class="kv"></div>
+        <h3>Receiving messages (webhook)</h3>
+        <p class="muted small">In SimpleSender's dashboard → Webhook settings, paste this address so incoming texts reach the assistant right away:</p>
+        <p><code id="ssWebhookUrl">…</code></p>
+        <p class="muted small">If SimpleSender lets you add a secret/header, generate one here and paste it there too (header <code>x-webhook-secret</code>). A webhook carrying the wrong secret is refused; one with no secret is still accepted and flagged in Activity, so texting cannot break silently. Even without the webhook, the server checks SimpleSender for new messages every 30 seconds.</p>
+        <div class="row wrap"><button id="ssSecretBtn" type="button">Generate webhook secret</button></div>
+        <p class="muted small" id="ssSecretWords"></p>
+        <h3>Credits (SimpleSender only)</h3>
+        <p class="muted small">Each text segment in <b>and</b> out costs credits (a short English text = 1 segment; long or emoji/Hebrew texts = more segments). A picture costs the flat MMS amount. Texting <b>BALANCE</b> is free. A message that crosses zero is still answered; after that, no service until you top the person up in <b>People → that person → Settings</b>. Your own admin number never uses credits. Google Messages / WhatsApp / app chat never cost credits.</p>
+        <div class="fieldgrid">
+          <label>Starting credits (each person, once)<input id="ssStart" inputmode="decimal"></label>
+          <label>Credits per segment (in + out)<input id="ssPerSeg" inputmode="decimal"></label>
+          <label>Picture (MMS) cost<input id="ssMms" inputmode="decimal"></label>
+        </div>
+        <div class="row"><button class="primary" id="ssCreditsSave" type="button">Save credit settings</button></div>
+        <p id="ssCreditsMsg" class="msg"></p>
+      </div>
+      <div class="card" id="emailCard">
+        <h2>Email — outgoing mail</h2>
+        <p class="muted small">Used for email sign-in codes, email verification and password reset. The email sign-in switch itself is in <b>People &amp; accounts</b> above; email fields show to people only when that switch is on <b>and</b> mail here is set up. Saving SMTP tests the connection + sign-in right away.</p>
+        <p id="mailState" class="state"></p>
+        <label>Send mail by
+          <select id="mailMethod">
+            <option value="">Off — no outgoing email</option>
+            <option value="smtp">SMTP (my mail server / Gmail app password…)</option>
+            <option value="form">Google form-submit handler (Apps Script / form URL)</option>
+          </select></label>
+        <div id="smtpBox">
+          <div class="fieldgrid">
+            <label>SMTP host<input id="smtpHost" placeholder="smtp.gmail.com" autocomplete="off"></label>
+            <label>Port<input id="smtpPort" inputmode="numeric" placeholder="587"></label>
+            <label>Security
+              <select id="smtpSecure">
+                <option value="starttls">STARTTLS (port 587, usual)</option>
+                <option value="ssl">SSL/TLS (port 465)</option>
+                <option value="none">None (local server only)</option>
+              </select></label>
+            <label>From address<input id="smtpFrom" type="email" placeholder="assistant@example.com" autocomplete="off"></label>
+            <label>Username<input id="smtpUser" autocomplete="off" placeholder="usually the from address"></label>
+            <label>Password<input id="smtpPass" type="password" autocomplete="off" placeholder="paste the SMTP / app password"></label>
+          </div>
+          <p class="muted small">The password is stored sealed and never shown again. Gmail needs an <b>app password</b> (Google account → Security → App passwords), not your normal password.</p>
+        </div>
+        <div id="formBox" class="hidden">
+          <label>Form / script address<input id="mailFormUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>
+          <p class="muted small">Your handler receives a POST with these fields: <code>to</code>, <code>subject</code>, <code>body</code>, <code>text</code> (same as body), <code>code</code> (the 6-digit code, when there is one) — first as JSON, and if that is refused, once more form-encoded with the same field names. Your script should mail <code>body</code> to <code>to</code> with that <code>subject</code> (e.g. with MailApp.sendEmail in Apps Script, deployed as a web app).</p>
+        </div>
+        <div class="row wrap"><button class="primary" id="mailSave" type="button">Save mail settings</button></div>
+        <div class="fieldgrid">
+          <label>Test: send a test email to<input id="mailTestTo" type="email" placeholder="you@example.com" autocomplete="off"></label>
+        </div>
+        <div class="row wrap"><button id="mailTest" type="button">Test send</button></div>
+        <p id="mailMsg" class="msg"></p>
       </div>
       <div class="card" id="googleCard">
         <h2>Google — connect + sign in</h2>
@@ -419,6 +531,7 @@
             <option value="connected">Their connected channel</option>
             <option value="text">Text only</option>
             <option value="whatsapp">WhatsApp only</option>
+            <option value="simplesender">SimpleSender only</option>
           </select></label>
         <div class="row wrap"><button id="bulkPreview" type="button">Preview who gets it</button></div>
         <div id="bulkPreviewBox" class="previewbox hidden">

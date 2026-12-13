@@ -29,6 +29,9 @@ import * as ANALYTICS from './analytics.js';   // 1.1.26: dashboard charts
 import * as TERMS from './terms.js';     // 1.1.26: terms + privacy agreement
 import { handleWebText } from './router.js';
 import * as CHATS from './chats.js';   // 1.1.27: multiple chats per person
+import * as SS from './simplesender.js';   // 1.1.31: SimpleSender texting + credits
+import * as MAIL from './mail.js';         // 1.1.31: outgoing email
+import * as CREDITS from './credits.js';   // 1.1.31: per-person credits
 
 let CH = null;
 const PUBLIC = path.join(APP_DIR, 'public');
@@ -37,7 +40,7 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
-  'vault_enabled', 'create_account_enabled', 'admin_code_enabled'];   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
+  'vault_enabled', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source'];   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -53,11 +56,18 @@ function clientIp(req) {
   if (/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(ra) && req.headers['x-forwarded-for']) return String(req.headers['x-forwarded-for']).split(',')[0].trim().slice(0, 64);
   return ra;
 }
+const url_path_is_webhook = (req) => String(req.url || '').startsWith('/webhooks/');
 async function body(req, limit = 64 * 1024) {
   let n = 0; const chunks = [];
   for await (const c of req) { n += c.length; if (n > limit) throw Object.assign(new Error('Too much data'), { status: 413 }); chunks.push(c); }
   if (!n) return {};
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw Object.assign(new Error('Bad JSON'), { status: 400 }); }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  const ct = String(req.headers['content-type'] || '');
+  if (ct.includes('application/x-www-form-urlencoded')) return Object.fromEntries(new URLSearchParams(raw));
+  try { return JSON.parse(raw); } catch {
+    if (url_path_is_webhook(req)) return { _raw: raw.slice(0, 4000) };   // 1.1.31: unknown webhook shape is logged, not refused
+    throw Object.assign(new Error('Bad JSON'), { status: 400 });
+  }
 }
 const cookieFlags = () => `Path=/; HttpOnly; SameSite=Strict${isHttps() ? '; Secure' : ''}`;
 function setSession(res, s) { return { 'Set-Cookie': `msa_sid=${s.id}; Max-Age=${Math.floor(auth.SESSION_TTL / 1000)}; ${cookieFlags()}` }; }
@@ -96,6 +106,9 @@ on('GET', /^\/api\/overview$/, async () => ({
   // 1.1.28: dashboard tile numbers — recorded data only
   active_today: get('SELECT COUNT(DISTINCT user_id) AS n FROM usage WHERE day=? AND messages>0', users.today()).n,
   whatsapp: { connected: WA.adminList().filter(u => u.state === 'connected').length, enabled: WA.enabled() },
+  simplesender: (() => { const x = SS.status(); return { enabled: x.enabled, ready: x.ready, number: x.number,
+    credits_left: x.credits ? (x.credits.creditsRemaining ?? null) : null, last_error: x.last_error }; })(),
+  email: { enabled: portal.emailAllowed(), configured: MAIL.configured(), method: MAIL.method() },
   terms: { version: TERMS.current().version },
   temp: portal.tempStatus(),
 }));
@@ -109,6 +122,7 @@ on('GET', /^\/api\/users$/, async (req, { url }) => ({ users: users.listUsers(ur
 on('GET', /^\/api\/users\/(\d+)$/, async (req, { m }) => {
   const u = users.userById(m[1]); if (!u) throw Object.assign(new Error('Not found'), { status: 404 });
   return { user: hideFirst(users.publicUser(u)), brain: aikeys.brainStatus(u.id), today: users.usageOf(u.id), total: users.usageTotals(u.id), limit: users.dailyLimit(u),
+    credits: CREDITS.statusFor(u), simplesender_enabled: SS.enabled(),
     notes: all('SELECT id, fact, ts FROM memory WHERE user_id=? ORDER BY id DESC', u.id),
     reminders: all('SELECT id, text, due, every_minutes FROM reminders WHERE user_id=? AND active=1 ORDER BY due', u.id) };     // 1.1.0: a person's chat is private: the admin does not read it here
 });
@@ -118,8 +132,16 @@ on('POST', /^\/api\/users\/(\d+)\/remove$/, async (req, { m }) => { B.forgetUser
 on('POST', /^\/api\/users\/(\d+)$/, async (req, { m, b }) => ({ user: users.publicUser(users.updateUser(Number(m[1]), b)) }));
 // 1.0.8: access until a date: { months: 1 } | { until: 'YYYY-MM-DD' } | { until: null } (no end)
 on('POST', /^\/api\/users\/(\d+)\/access$/, async (req, { m, b }) => ({ user: users.publicUser(users.setAccessUntil(Number(m[1]), b || {})) }));
+// 1.1.31: admin assigns credits (add a number, or set the exact balance)
+on('POST', /^\/api\/users\/(\d+)\/credits$/, async (req, { m, b }) => {
+  const bal = b.set !== undefined && b.set !== '' && b.set !== null
+    ? CREDITS.setCredits(Number(m[1]), b.set, 'admin')
+    : CREDITS.addCredits(Number(m[1]), b.add, 'admin');
+  return { credits: CREDITS.statusFor(users.userById(Number(m[1]))), balance: bal };
+});
 on('GET', /^\/api\/integrations$/, async () => ({ google: INTEG.googleSetup(), google_enabled: INTEG.googleEnabled(),
-  google_login_enabled: INTEG.googleLoginEnabled(), google_login_ready: INTEG.googleLoginReady() }));   // 1.1.25
+  google_login_enabled: INTEG.googleLoginEnabled(), google_login_ready: INTEG.googleLoginReady(),
+  google_login_shown: portal.loginMethods().google, email_allowed: portal.emailAllowed() }));   // 1.1.25; 1.1.31 shown = email on + mail + key
 on('POST', /^\/api\/integrations\/google$/, async (req, { b }) => ({ google: INTEG.setGoogleClient(b || {}) }));
 // 1.1.0: no "My chats" from the dashboard. The admin's own chats are reached only by signing in with his phone number
 // (a code by text); the password sign-in opens the dashboard and nothing private.
@@ -154,12 +176,15 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
   // people can sign in, must refuse with a clear message and change nothing.
   if (b.brain_key_policy !== undefined && !['system', 'own', 'both'].includes(String(b.brain_key_policy)))
     throw Object.assign(new Error('Unknown choice for whose AI keys answer'), { status: 400 });
-  if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled'].some(k => b[k] !== undefined)) {
+  if (b.otp_source !== undefined && !['google', 'simplesender'].includes(String(b.otp_source)))
+    throw Object.assign(new Error('Pick where login PINs are sent: Google Messages or SimpleSender.'), { status: 400 });
+  if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled', 'email_login_enabled'].some(k => b[k] !== undefined)) {
     const pick = (k) => b[k] !== undefined ? String(b[k]) === '1' : setting(k) === '1';
-    const googleWorks = pick('login_google_enabled') && INTEG.googleSetup().ready;
+    const emailWorks = pick('email_login_enabled') && MAIL.configured();
+    const googleWorks = pick('login_google_enabled') && INTEG.googleSetup().ready && emailWorks;
     if (!pick('login_otp_enabled') && !pick('login_password_enabled') && !googleWorks)
       throw Object.assign(new Error(pick('login_google_enabled')
-        ? 'Google sign-in is on, but it needs the one-time Google key below before anyone can use it — so keep PIN or password sign-in on until that key is saved.'
+        ? 'Google sign-in is on, but it needs email sign-in on, outgoing email set up, and the one-time Google key before anyone can use it — so keep PIN or password sign-in on until then.'
         : 'Keep at least one way to sign in turned on (PIN, password, or Google), or nobody can get in.'), { status: 400 });
   }
   for (const k of EDITABLE) if (b[k] !== undefined) {
@@ -190,6 +215,20 @@ on('POST', /^\/api\/temp-login$/, async (req, { b }) => ({ temp: portal.setTempP
 on('POST', /^\/api\/temp-login\/cancel$/, async () => ({ temp: portal.cancelTempPassword('admin') }));
 // 1.1.24: who has WhatsApp connected (status only, never a token)
 on('GET', /^\/api\/whatsapp$/, async () => ({ enabled: WA.enabled(), people: WA.adminList() }));
+// 1.1.31: SimpleSender setup (key tested on entry) + outgoing email setup (tested on entry)
+on('GET', /^\/api\/simplesender$/, async () => ({ simplesender: SS.status() }));
+on('POST', /^\/api\/simplesender$/, async (req, { b }) => ({ simplesender: await SS.saveConfig(b || {}, 'admin') }));
+on('POST', /^\/api\/simplesender\/test$/, async () => ({ simplesender: { ...SS.status(), test: await SS.testConnection('admin') } }));
+on('POST', /^\/api\/simplesender\/webhook-secret$/, async () => ({ simplesender: SS.generateWebhookSecret('admin') }));
+on('GET', /^\/api\/email$/, async () => ({ email: MAIL.status() }));
+on('POST', /^\/api\/email$/, async (req, { b }) => ({ email: await MAIL.saveConfig(b || {}, 'admin') }));
+on('POST', /^\/api\/email\/test$/, async (req, { b }) => MAIL.testSend(b.to, 'admin'));
+// 1.1.31: SimpleSender incoming webhook (open: the shared secret, when the
+// provider sends one, is checked inside; unknown shapes are logged in Activity)
+on('POST', /^\/webhooks\/simplesender$/, async (req, { b, url }) => SS.handleWebhook(b || {}, {
+  secretCandidate: req.headers['x-webhook-secret'] || url.searchParams.get('secret')
+    || String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '',
+}), { open: true });
 on('POST', /^\/api\/backup$/, async () => ({ file: path.basename(backup('manual')) }));
 // ---------- updates (1.0.1) ----------
 on('GET', /^\/api\/update$/, async () => upd.info());
@@ -219,7 +258,28 @@ U('GET', /^\/api\/u\/me$/, async (req, { usession }) => usession ? portal.me(use
   : { signed_in: false, enabled: portal.enabled(), product: setting('assistant_name') || PRODUCT, login: portal.loginMethods() }, { open: true });   // 1.1.25: only the sign-in ways the admin allows are shown
 U('POST', /^\/api\/u\/login\/code$/, async (req, { b }) => portal.requestCode(b.phone, clientIp(req), b.via || null), { open: true });
 // 1.1.24: create new account (phone + name; approval per the admin switch) and temporary-password login
-U('POST', /^\/api\/u\/create-account$/, async (req, { b }) => portal.createAccount(b.phone, b.name, clientIp(req)), { open: true });   // 1.1.28: terms popup is on first login, not at creation
+U('POST', /^\/api\/u\/create-account$/, async (req, { b }) =>
+  portal.createAccountWithEmail(b.phone, b.name, clientIp(req), { email: b.email || '', password: b.password || '' }), { open: true });   // 1.1.28 terms on first login; 1.1.31 optional email+password
+U('POST', /^\/api\/u\/create-account\/verify$/, async (req, { b }) => {
+  const r = portal.verifyCreateAccount(b || {}, clientIp(req), req.headers['user-agent']);
+  if (r.id) { const reply = userLoginReply(req, r, 'email account creation'); return { ...reply, message: r.message }; }
+  return r;
+}, { open: true });
+U('POST', /^\/api\/u\/login\/email-password$/, async (req, { b }) => {
+  const s = portal.loginWithEmailPassword(b.email, b.password, clientIp(req), req.headers['user-agent']);
+  return userLoginReply(req, s, 'email + password');
+}, { open: true });
+U('POST', /^\/api\/u\/login\/email-code$/, async (req, { b }) => portal.requestEmailCode(b.email, clientIp(req)), { open: true });
+U('POST', /^\/api\/u\/login\/email-code\/verify$/, async (req, { b }) => {
+  const s = portal.verifyEmailCode(b.email, b.code, clientIp(req), req.headers['user-agent']);
+  return userLoginReply(req, s, 'email code');
+}, { open: true });
+U('POST', /^\/api\/u\/password-reset$/, async (req, { b }) => portal.requestPasswordReset(b.email, clientIp(req)), { open: true });
+U('POST', /^\/api\/u\/password-reset\/confirm$/, async (req, { b }) =>
+  portal.confirmPasswordReset(b.email, b.code, b.password, clientIp(req)), { open: true });
+U('POST', /^\/api\/u\/email$/, async (req, { usession, b }) => portal.linkEmail(usession.user_id, b.email));
+U('POST', /^\/api\/u\/email\/verify$/, async (req, { usession, b }) => portal.verifyEmail(usession.user_id, b.code, clientIp(req)));
+U('POST', /^\/api\/u\/email\/remove$/, async (req, { usession }) => portal.removeEmail(usession.user_id));
 U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
   const s = portal.loginWithTemp(b.phone, b.password, clientIp(req), req.headers['user-agent']);
   return userLoginReply(req, s, 'temporary password');   // 1.1.28: people's sign-in only, never admin
@@ -261,7 +321,10 @@ U('POST', /^\/api\/u\/login\/password$/, async (req, { b }) => {
 U('POST', /^\/api\/u\/password$/, async (req, { usession, b }) => portal.setUserPassword(usession.user_id, b.password, b.current));
 U('POST', /^\/api\/u\/password\/remove$/, async (req, { usession, b }) => portal.clearUserPassword(usession.user_id, b.current));
 // 1.1.25: Sign in with Google (identity first, then linked to a proven phone number)
-U('POST', /^\/api\/u\/login\/google$/, async () => INTEG.startGoogleLogin(), { open: true });
+U('POST', /^\/api\/u\/login\/google$/, async () => {
+  if (!portal.emailAllowed()) throw Object.assign(new Error('Google sign-in needs email sign-in turned on and outgoing email set up first.'), { status: 409 });
+  return INTEG.startGoogleLogin();
+}, { open: true });
 U('POST', /^\/api\/u\/login\/google\/link-code$/, async (req, { b, ck }) =>
   portal.requestGoogleLinkCode(ck.msa_glink, b.phone, clientIp(req), b.via || null), { open: true });
 U('POST', /^\/api\/u\/login\/google\/link$/, async (req, { b, ck }) => {
@@ -415,7 +478,7 @@ export function handler() {
       const usession = r.user ? portal.sessionFrom(usid) : null;
       const who = r.user ? usession : session;
       if (!r.open && !who) return send(res, 401, { error: r.user && !portal.enabled() ? 'The web chat is turned off by the admin.' : 'Please sign in' });
-      if (req.method !== 'GET') {
+      if (req.method !== 'GET' && url.pathname !== '/webhooks/simplesender') {
         const origin = req.headers.origin;
         if (origin && origin !== 'null' && new URL(origin).host !== req.headers.host && new URL(origin).host !== new URL(cfg.publicUrl).host) return send(res, 403, { error: 'Wrong origin' });
         if (origin === 'null') return send(res, 403, { error: 'Wrong origin' });

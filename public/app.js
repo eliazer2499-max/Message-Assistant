@@ -77,7 +77,8 @@ function loginError(er, clearSel) {
   msg($('#loginMsg'), text);
   if (clearSel) { const n = $(clearSel); if (n) n.value = ''; }
   // 1.1.30: designed error popup — plain heading for what was wrong, one calm line under it
-  const title = /temporary pin/i.test(text) ? 'Incorrect temporary PIN'
+  const title = /already used by another account|already has a different email/i.test(text) ? 'Email already in use'
+    : /temporary pin/i.test(text) ? 'Incorrect temporary PIN'
     : /\bpin\b|\bcode\b/i.test(text) ? 'Incorrect PIN'
     : /password/i.test(text) ? 'Incorrect password'
     : /too many/i.test(text) ? 'Too many tries'
@@ -88,6 +89,26 @@ function loginError(er, clearSel) {
   $('#loginAlertOk').focus();
 }
 $('#loginAlertOk').onclick = () => $('#loginAlert').classList.add('hidden');
+// 1.1.31: BUTTON FEEDBACK, one pattern everywhere (FLS: "when I press test connection
+// nothing happened"). busy() disables the button, shows a spinner + working words the
+// moment it is pressed; showResult() pops the outcome up where it cannot be missed —
+// success or the full plain refusal, never truncated, never silent.
+async function busy(btn, label, fn) {
+  if (!btn || btn.disabled) return;
+  const was = btn.textContent;
+  btn.disabled = true; btn.classList.add('busy'); btn.textContent = label;
+  try { return await fn(); }
+  finally { btn.disabled = false; btn.classList.remove('busy'); if (btn.textContent === label) btn.textContent = was; }
+}
+function showResult(title, text, ok) {
+  const t = $('#loginAlertTitle'); if (t) t.textContent = title;
+  $('#loginAlertText').textContent = text || '';
+  const icon = document.querySelector('#loginAlert .loginalerticon');
+  if (icon) { icon.textContent = ok ? '\u2713' : '!'; icon.classList.toggle('ok', !!ok); }
+  $('#loginAlertOk').textContent = 'OK';
+  $('#loginAlert').classList.remove('hidden');
+  $('#loginAlertOk').focus();
+}
 $('#adminBack').onclick = () => { location.href = '/'; };   // 1.1.28: back to the people's sign-in
 async function askPin(via) {
   const r = await POST('/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
@@ -100,15 +121,24 @@ $('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er)
 $('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { loginError(er); } };
 // 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
 // 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
-const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fUserPassword', '#fGoogleLink'];
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fUserPassword', '#fGoogleLink', '#fEmail', '#fEmailCode'];   // 1.1.31: email forms
 const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
-  $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fUserPassword')); msg($('#loginMsg'), ''); };
+  $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fUserPassword' || id === '#fEmail'));
+  if ($('#showEmail')) $('#showEmail').classList.toggle('hidden', !(LOGIN && LOGIN.email) || id === '#fEmail');
+  msg($('#loginMsg'), ''); };
 const mainLoginForm = () => LOGIN.otp ? '#fPhone' : '#fUserPassword';
 function applyLoginMethods(m, enabled = true) {
   if (m) LOGIN = m;
   // 1.1.26: only the options the admin allows are shown
   $('#showUserPassword').classList.toggle('hidden', !LOGIN.password);
+  $('#showEmail').classList.toggle('hidden', !LOGIN.email);
   $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
+  // 1.1.31: email fields only when email sign-in is on + mail set up
+  $('#cEmailWrap').classList.toggle('hidden', !LOGIN.email);
+  $('#cPassWrap').classList.toggle('hidden', !LOGIN.email_password);
+  $('#ePassWrap').classList.toggle('hidden', !LOGIN.email_password);
+  $('#eCodeAsk').classList.toggle('hidden', !LOGIN.email_code);
+  $('#eResetAsk').classList.toggle('hidden', !LOGIN.email_password);
   $('#showCreate').classList.toggle('hidden', LOGIN.create_account === false);
   const acl = $('#adminCodeLine'); if (acl) acl.classList.toggle('hidden', LOGIN.admin_code === false);   // 1.1.30: admin PIN toggle
   if (enabled === false) {   // web chat off: people's sign-in leaves entirely; Admin stays
@@ -124,6 +154,46 @@ $('#fUserPassword').onsubmit = async (e) => {
   e.preventDefault();
   try { await POST('/api/u/login/password', { phone: $('#pPhone').value, password: $('#pPass').value }); $('#pPass').value = ''; location.href = '/me'; }
   catch (er) { loginError(er, '#pPass'); }
+};
+// 1.1.31: sign in with email — password and/or emailed code, per the admin switches
+let emailCodeMode = 'login';   // login | reset
+$('#showEmail').onclick = () => { loginForm('#fEmail'); $('#eEmail').focus(); };
+$('#emailBack').onclick = () => loginForm(mainLoginForm());
+$('#emailCodeBack').onclick = () => loginForm('#fEmail');
+$('#fEmail').onsubmit = async (e) => {
+  e.preventDefault();
+  if (!LOGIN.email_password) { $('#eCodeAsk').click(); return; }
+  try { await POST('/api/u/login/email-password', { email: $('#eEmail').value, password: $('#ePass').value }); $('#ePass').value = ''; location.href = '/me'; }
+  catch (er) { loginError(er, '#ePass'); }
+};
+$('#eCodeAsk').onclick = async () => {
+  try {
+    const r = await POST('/api/u/login/email-code', { email: $('#eEmail').value });
+    emailCodeMode = 'login';
+    $('#eCodeWords').textContent = r.message; $('#eNewPassWrap').classList.add('hidden');
+    $('#eCodeSubmit').textContent = 'Sign in'; loginForm('#fEmailCode'); $('#eCode').focus();
+  } catch (er) { loginError(er); }
+};
+$('#eResetAsk').onclick = async () => {
+  try {
+    const r = await POST('/api/u/password-reset', { email: $('#eEmail').value });
+    emailCodeMode = 'reset';
+    $('#eCodeWords').textContent = r.message + ' Type the code and choose a new password.';
+    $('#eNewPassWrap').classList.remove('hidden');
+    $('#eCodeSubmit').textContent = 'Set new password'; loginForm('#fEmailCode'); $('#eCode').focus();
+  } catch (er) { loginError(er); }
+};
+$('#fEmailCode').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    if (emailCodeMode === 'reset') {
+      const r = await POST('/api/u/password-reset/confirm', { email: $('#eEmail').value, code: $('#eCode').value, password: $('#eNewPass').value });
+      $('#eCode').value = ''; $('#eNewPass').value = ''; loginForm('#fEmail'); msg($('#loginMsg'), r.message, true);
+    } else {
+      await POST('/api/u/login/email-code/verify', { email: $('#eEmail').value, code: $('#eCode').value });
+      $('#eCode').value = ''; location.href = '/me';
+    }
+  } catch (er) { loginError(er, '#eCode'); }
 };
 $('#googleLogin').onclick = async () => {
   try { const r = await POST('/api/u/login/google'); location.href = r.url; }
@@ -151,9 +221,36 @@ $('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; logi
 $('#createBack').onclick = () => loginForm(mainLoginForm());
 $('#fCreate').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await POST('/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
-    $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
-  catch (er) { loginError(er); }
+  try {
+    const body = { phone: $('#cPhone').value, name: $('#cName').value };
+    if (LOGIN.email && $('#cEmail').value.trim()) { body.email = $('#cEmail').value.trim(); if ($('#cPass').value) body.password = $('#cPass').value; }
+    const r = await POST('/api/u/create-account', body);
+    $('#cPass').value = '';
+    if (r.needs_email_code || r.needs_phone_code) {
+      $('#cvWords').textContent = r.message;
+      $('#cvEmailWrap').classList.toggle('hidden', !r.needs_email_code);
+      $('#cvPhoneWrap').classList.toggle('hidden', !r.needs_phone_code);
+      loginForm('#fCreateVerify'); msg($('#loginMsg'), r.message, true);
+      ($(r.needs_email_code ? '#cvEmailCode' : '#cvPhoneCode')).focus();
+      return;
+    }
+    $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true);
+  } catch (er) { loginError(er); }
+};
+$('#createVerifyBack').onclick = () => loginForm(mainLoginForm());
+$('#fCreateVerify').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await POST('/api/u/create-account/verify', { phone: $('#cPhone').value,
+      email_code: $('#cvEmailCode').value, phone_code: $('#cvPhoneCode').value });
+    $('#cvEmailCode').value = ''; $('#cvPhoneCode').value = '';
+    if (r.ok && !r.needs_email_code && !r.needs_phone_code && !r.pending) { location.href = '/me'; return; }
+    if (r.pending) { loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); return; }
+    $('#cvWords').textContent = r.message;
+    $('#cvEmailWrap').classList.toggle('hidden', !r.needs_email_code);
+    $('#cvPhoneWrap').classList.toggle('hidden', !r.needs_phone_code);
+    msg($('#loginMsg'), r.message, true);
+  } catch (er) { loginError(er); }
 };
 // 1.1.28: "Sign in as user" on /admin — phone + temporary PIN signs in as that person
 // only, even for the admin's own number. Admin opens only as admin, below.
@@ -273,6 +370,12 @@ async function openUser(id) {
     <p class="muted small">${esc(d.brain ? d.brain.words : '')}${d.brain ? ` They have ${d.brain.own_keys} own key${d.brain.own_keys === 1 ? '' : 's'} saved.` : ''} The choice here wins over the admin default for this person only.</p>
     <button id="uSave" class="primary">Save</button>
     <p id="uSaveMsg" class="msg"></p>
+    ${d.simplesender_enabled ? `<h2>Credits (SimpleSender)</h2>
+    <p class="muted small" id="uCreditsWords"></p>
+    <div class="row wrap"><label class="inline">Add credits<input id="uCreditAdd" inputmode="decimal" placeholder="e.g. 100"></label><button id="uCreditAddBtn" type="button">Add</button>
+    <label class="inline">Set balance to<input id="uCreditSet" inputmode="decimal"></label><button id="uCreditSetBtn" type="button">Set</button></div>
+    <p id="uCreditMsg" class="msg"></p><div id="uCreditRecent" class="muted small"></div>` : ''}
+    ${u.email ? `<p class="muted small">Email: ${esc(u.email)}${u.email_verified ? ' (verified ✓)' : ' (not verified yet)'}</p>` : ''}
     <h2>Access</h2>
     <p class="muted small" id="uAccess">${u.access_until ? (u.access_ended ? 'Ended on ' : 'Until ') + dateOnly(u.access_until) + (u.access_ended ? '. The assistant told them once and does not answer now.' : '. After that the assistant sends one polite “access ended” text and stops answering.') : 'No end date: they can use it until you change this.'}</p>
     <div class="row wrap accessrow"><button id="uMonth" type="button">1 month${u.access_until && !u.access_ended ? ' more' : ''}</button><label class="inline">or until<input id="uUntil" type="date" value="${u.access_until ? isoDay(u.access_until) : ''}"></label><button id="uUntilSave" type="button">Set date</button><button id="uNoEnd" class="link" type="button">No end date</button></div>
@@ -288,6 +391,22 @@ async function openUser(id) {
     catch (er) { $('#uSaveMsg').textContent = er.message; $('#uSaveMsg').className = 'msg err'; }
   };
   $$('[data-note]').forEach(b => b.onclick = async () => { await POST(`/api/users/${id}/notes/${b.dataset.note}/delete`); openUser(id); });
+  // 1.1.31: credits in per-person Settings
+  const showCredits = (c) => {
+    if (!c || !$('#uCreditsWords')) return;
+    $('#uCreditsWords').innerHTML = c.exempt ? 'Admin number — texting does not use credits.'
+      : `Balance: <b>${c.balance} credits</b> · ${c.per_segment} per segment in/out · picture ${c.mms_cost}. Texting BALANCE is free for them.`;
+    $('#uCreditRecent').innerHTML = (c.recent || []).map(r =>
+      `${when(r.ts)} · ${r.delta > 0 ? '+' : ''}${r.delta} (${esc(r.kind)}) → ${r.balance_after}`).join('<br>');
+  };
+  showCredits(d.credits);
+  const creditGo = (btn, body) => busy(btn, 'Saving\u2026', async () => {
+    try { const r = await POST(`/api/users/${id}/credits`, body); showCredits(r.credits);
+      $('#uCreditMsg').textContent = 'Done \u2713 balance is now ' + r.balance + ' credits.'; $('#uCreditMsg').className = 'msg ok'; }
+    catch (er) { $('#uCreditMsg').textContent = er.message; $('#uCreditMsg').className = 'msg err'; showResult('Could not change credits', er.message, false); }
+  });
+  if ($('#uCreditAddBtn')) $('#uCreditAddBtn').onclick = (e) => creditGo(e.currentTarget, { add: $('#uCreditAdd').value });
+  if ($('#uCreditSetBtn')) $('#uCreditSetBtn').onclick = (e) => creditGo(e.currentTarget, { set: $('#uCreditSet').value });
   // 1.0.8: access until a date
   const acc = async (body) => { try { await POST(`/api/users/${id}/access`, body); loadPeople(); openUser(id); } catch (er) { $('#uAccMsg').textContent = er.message; $('#uAccMsg').className = 'msg err'; } };
   $('#uMonth').onclick = () => acc({ months: 1 });
@@ -609,7 +728,7 @@ async function loadSpeed() {
   } catch {}
 }
 async function loadSettings() {
-  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadTerms();
+  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadTerms(); loadSimplesender(); loadMail();
   checkUpdates(false);   // 1.0.3: first and on its own (before, a slow or failed part above it left "Checking…" forever)
   try {
     const d = await GET('/api/settings');
@@ -685,12 +804,15 @@ $('#updNow').onclick = async () => {
   } catch (er) { msg($('#updMsg'), er.message); }
 };
 
-async function saveSettings() {
+async function saveSettings(ev) {
+  const btn = ev && ev.currentTarget;
+  return busy(btn, 'Saving\u2026', async () => {
   const b = { admin_phones: $('#adminPhones').value };
   $$('#v-settings [data-s]').forEach(i => { b[i.dataset.s] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
   const say = (t, ok) => { msg($('#setMsg'), t, ok); $$('.setMsg2').forEach(n => msg(n, t, ok)); };
-  try { await POST('/api/settings', b); say('Saved.', true); loadWhatsapp(); loadGoogle(); }
-  catch (er) { say(er.message, false); }
+  try { await POST('/api/settings', b); say('Saved \u2713', true); loadWhatsapp(); loadGoogle(); }
+  catch (er) { say(er.message, false); showResult('Could not save', er.message, false); }
+  });
 }
 $$('.saveSettingsBtn').forEach(b => b.onclick = saveSettings);
 $('#backupBtn').onclick = async () => { try { const r = await POST('/api/backup'); msg($('#setMsg'), 'Saved ' + r.file, true); } catch (er) { msg($('#setMsg'), er.message); } };
@@ -762,7 +884,7 @@ $('#bulkPreview').onclick = async () => {
   try {
     const p = await POST('/api/bulk/preview', { text, channel: $('#bulkChannel').value });
     $('#bulkPreviewWords').innerHTML = p.count
-      ? `This goes to <b>${p.count} approved user(s)</b> — ${p.by_channel.text} by text, ${p.by_channel.whatsapp} by WhatsApp:<br>` +
+      ? `This goes to <b>${p.count} approved user(s)</b> — ${p.by_channel.text} by text, ${p.by_channel.whatsapp} by WhatsApp, ${p.by_channel.simplesender || 0} by SimpleSender:<br>` +
         p.recipients.map(r => esc(r.label) + ' (' + r.channel + ')').join(', ') +
         `<br><br>Message: “${esc(p.text)}”`
       : 'Nobody would receive it with that channel choice.';
@@ -772,15 +894,16 @@ $('#bulkPreview').onclick = async () => {
   } catch (er) { msg($('#bulkMsg'), er.message); }
 };
 $('#bulkCancel').onclick = () => $('#bulkPreviewBox').classList.add('hidden');
-$('#bulkSend').onclick = async () => {
+$('#bulkSend').onclick = (e) => busy(e.currentTarget, 'Sending\u2026', async () => {
   // the preview above is the confirmation step — Send is the explicit yes
   try {
     const b = await POST('/api/bulk/send', { text: $('#bulkText').value.trim(), channel: $('#bulkChannel').value, confirm: true });
     $('#bulkPreviewBox').classList.add('hidden'); $('#bulkText').value = '';
-    msg($('#bulkMsg'), `Queued for ${b.total} user(s) ✓ Live replies go first; this follows. Delivery shows below and in Activity.`, true);
+    const words = `Queued for ${b.total} user(s) \u2713 Live replies go first; this follows. Delivery shows below and in Activity.`;
+    msg($('#bulkMsg'), words, true); showResult('Message queued \u2713', words, true);
     loadBulkRecent(); refreshOverview();
-  } catch (er) { msg($('#bulkMsg'), er.message); }
-};
+  } catch (er) { msg($('#bulkMsg'), er.message); showResult('Could not send', er.message, false); }
+});
 
 // ---------------- 1.1.26: analytics (inline SVG pies/bars — no CDN, works offline) ----------------
 const PIE_COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#9333ea', '#ea580c'];
@@ -825,6 +948,13 @@ async function loadAnalytics() {
   $('#anKeys').innerHTML = pieChart(a.ai_by_key);
   $('#anKeySplit').innerHTML = pieChart(a.key_split);
   $('#anChannel').innerHTML = pieChart(a.by_channel);
+  const cr = a.credits || {};
+  $('#anCredits').innerHTML =
+    `<div class="stat"><b>${cr.used ?? 0}</b><span>credits used</span></div>` +
+    `<div class="stat"><b>${cr.granted ?? 0}</b><span>credits granted</span></div>` +
+    `<div class="stat"><b>${cr.simplesender_in ?? 0} in · ${cr.simplesender_out ?? 0} out</b><span>SimpleSender messages</span></div>`;
+  $('#anCreditsUsers').innerHTML = barChart(cr.by_user || []);
+  $('#anCreditsDays').innerHTML = barChart(cr.per_day || []);
   $('#anUsers').innerHTML = barChart(a.top_users.map(u => ({ label: u.label, value: u.messages })));
   $('#anUsersAi').innerHTML = barChart((a.top_users_by_ai || []).map(u => ({ label: u.label, value: u.model_calls })));
   $('#anDays').innerHTML = barChart(a.per_day.map(d => ({ label: d.label, value: d.messages })));
@@ -906,6 +1036,8 @@ const TILE_ACTIONS = {
   connect: () => go('connect'),
   keys: () => go('keys'),
   whatsapp: () => openSettingsSection('whatsappCard'),
+  simplesender: () => openSettingsSection('simplesenderCard'),
+  email: () => openSettingsSection('emailCard'),
   google: () => openSettingsSection('googleCard'),
   sites: () => go('sites'),
   temp: () => openTemp(),
@@ -925,6 +1057,10 @@ function fillTiles(o) {
   const okKeys = o.keys.filter(k => k.status === 'ok').length;
   set('#tileKeys', o.keys.length ? okKeys + ' of ' + o.keys.length + ' keys ok' : 'No keys yet');
   set('#tileWhatsapp', o.whatsapp && o.whatsapp.enabled === false ? 'Turned off' : ((o.whatsapp && o.whatsapp.connected) || 0) + ' connected');
+  set('#tileSimplesender', !o.simplesender || !o.simplesender.enabled ? 'Turned off'
+    : o.simplesender.ready ? (o.simplesender.number || 'Connected') + (o.simplesender.credits_left !== null && o.simplesender.credits_left !== undefined ? ' · ' + o.simplesender.credits_left + ' credits there' : '')
+    : 'No API key yet');
+  set('#tileEmail', o.email && o.email.enabled ? 'Email sign-in on' : o.email && o.email.configured ? 'Mail set up, sign-in off' : 'Not set up');
   set('#tileGoogle', o.google && o.google.ready ? o.google.connected + ' connected' : 'One-time key not saved yet');
   set('#tileSites', o.sites && o.sites.waiting ? o.sites.waiting + ' waiting for you' : ((o.sites && o.sites.published) || 0) + ' published');
   set('#tileTemp', o.temp && o.temp.active ? 'ON \u2014 about ' + o.temp.minutes_left + ' min left' : 'Not set');
@@ -933,3 +1069,115 @@ function fillTiles(o) {
   set('#tileActivity', o.alerts && o.alerts.length ? o.alerts.length + ' alert' + (o.alerts.length === 1 ? '' : 's') : 'No alerts');
   set('#tileSettings', 'Version ' + o.version);
 }
+
+// ---------------- 1.1.31: SimpleSender + Email (admin) ----------------
+function showSimplesender(x) {
+  if (!x) return;
+  $('#ssEnabled').checked = !!x.enabled;
+  $('#ssKey').value = '';
+  $('#ssKey').placeholder = x.has_key ? '(saved — paste a new key to change it)' : 'paste the SimpleSender API key';
+  const pick = $('#ssNumberPick');
+  pick.innerHTML = '<option value="">SimpleSender default</option>' +
+    (x.numbers || []).map(n => `<option value="${esc(n.phoneNumber)}">${esc(n.phoneNumber)}${n.name ? ' — ' + esc(n.name) : ''}${n.isDefault ? ' (default there)' : ''}</option>`).join('');
+  pick.value = (x.numbers || []).some(n => n.phoneNumber === x.number) ? x.number : '';
+  $('#ssNumber').value = x.number || '';
+  $('#ssWebhookUrl').textContent = x.webhook_url;
+  $('#ssSecretWords').textContent = x.webhook_secret
+    ? 'Webhook secret (paste into SimpleSender if it asks): ' + x.webhook_secret
+    : 'No webhook secret generated yet.';
+  const cs = x.credits_settings || {};
+  $('#ssStart').value = cs.default_start ?? 100;
+  $('#ssPerSeg').value = cs.per_segment ?? 1;
+  $('#ssMms').value = cs.mms_cost ?? 3;
+  const cr = x.credits;
+  $('#ssState').textContent = !x.enabled ? 'Off — people do not see SimpleSender or credits.'
+    : x.ready ? 'On ✓' + (x.number ? ' People text ' + x.number + '.' : ' Pick the number people text below.')
+    : 'On, but no API key yet — paste it below.';
+  $('#ssState').className = 'state ' + (x.ready ? 'ok' : 'muted');
+  $('#ssStatus').innerHTML =
+    `<span>SimpleSender credits left</span><b>${cr && cr.creditsRemaining !== undefined ? esc(String(cr.creditsRemaining)) : '— (test the key)'}</b>` +
+    `<span>Last message in</span><b>${x.last_in ? when(x.last_in) : 'never'}</b>` +
+    `<span>Last message out</span><b>${x.last_out ? when(x.last_out) : 'never'}</b>` +
+    `<span>Last tested</span><b>${x.last_test ? when(x.last_test) : 'never'}</b>` +
+    (x.last_error ? `<span>Last problem</span><b>${esc(x.last_error)}</b>` : '');
+}
+async function loadSimplesender() {
+  try { showSimplesender((await GET('/api/simplesender')).simplesender); } catch {}
+}
+$('#ssNumberPick').onchange = () => { if ($('#ssNumberPick').value) $('#ssNumber').value = $('#ssNumberPick').value; };
+$('#ssSave').onclick = (e) => busy(e.currentTarget, 'Saving + testing\u2026', async () => {
+  const say = (t, ok) => msg($('#ssMsg'), t, ok);
+  try {
+    const body = { enabled: $('#ssEnabled').checked, number: $('#ssNumber').value.trim() };
+    if ($('#ssKey').value.trim()) body.api_key = $('#ssKey').value.trim();
+    const r = await POST('/api/simplesender', body);
+    showSimplesender(r.simplesender);
+    if (r.simplesender.test) { const t = r.simplesender.test; say(t.ok ? t.message : t.error, t.ok);
+      showResult(t.ok ? 'SimpleSender connected \u2713' : 'SimpleSender test failed', t.ok ? t.message : t.error, t.ok); }
+    else say('Saved \u2713', true);
+    refreshOverview();
+  } catch (er) { say(er.message, false); showResult('Could not save', er.message, false); }
+});
+$('#ssTest').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
+  msg($('#ssMsg'), 'Testing\u2026', true);
+  try {
+    const r = await POST('/api/simplesender/test');
+    showSimplesender(r.simplesender);
+    const t = r.simplesender.test;
+    msg($('#ssMsg'), t.ok ? t.message : t.error, t.ok);
+    showResult(t.ok ? 'SimpleSender connected \u2713' : 'SimpleSender test failed', t.ok ? t.message : t.error, t.ok);
+  } catch (er) { msg($('#ssMsg'), er.message); showResult('SimpleSender test failed', er.message, false); }
+});
+$('#ssSecretBtn').onclick = (e) => busy(e.currentTarget, 'Generating\u2026', async () => {
+  try { showSimplesender((await POST('/api/simplesender/webhook-secret')).simplesender);
+    msg($('#ssMsg'), 'New webhook secret generated — paste it into SimpleSender if it lets you add one.', true); }
+  catch (er) { msg($('#ssMsg'), er.message); showResult('Could not generate', er.message, false); }
+});
+$('#ssCreditsSave').onclick = (e) => busy(e.currentTarget, 'Saving\u2026', async () => {
+  try {
+    const r = await POST('/api/simplesender', { credits_default_start: $('#ssStart').value,
+      credits_per_segment: $('#ssPerSeg').value, credits_mms_cost: $('#ssMms').value });
+    showSimplesender(r.simplesender);
+    msg($('#ssCreditsMsg'), 'Credit settings saved \u2713 Starting credits apply to people who have not started yet; top up one person in People \u2192 Settings.', true);
+  } catch (er) { msg($('#ssCreditsMsg'), er.message); showResult('Could not save', er.message, false); }
+});
+function showMail(x) {
+  if (!x) return;
+  $('#mailMethod').value = x.method || '';
+  $('#smtpBox').classList.toggle('hidden', x.method !== 'smtp');
+  $('#formBox').classList.toggle('hidden', x.method !== 'form');
+  $('#smtpHost').value = x.smtp.host || ''; $('#smtpPort').value = x.smtp.port || '587';
+  $('#smtpSecure').value = x.smtp.secure || 'starttls'; $('#smtpFrom').value = x.smtp.from || '';
+  $('#smtpUser').value = x.smtp.user || ''; $('#smtpPass').value = '';
+  $('#smtpPass').placeholder = x.smtp.has_password ? '(saved — paste a new one to change)' : 'paste the SMTP / app password';
+  $('#mailFormUrl').value = x.form_url || '';
+  $('#mailState').textContent = x.configured
+    ? 'Set up ✓ Mail goes by ' + (x.method === 'smtp' ? 'SMTP' : 'the form handler') + '.'
+      + (x.email_login_enabled ? ' Email sign-in is ON.' : ' Email sign-in is still off (People & accounts).')
+    : 'Not set up — email fields do not show to people.';
+  $('#mailState').className = 'state ' + (x.configured ? 'ok' : 'muted');
+  if (x.last_error) $('#mailState').textContent += ' Last problem: ' + x.last_error;
+}
+async function loadMail() { try { showMail((await GET('/api/email')).email); } catch {} }
+$('#mailMethod').onchange = () => {
+  $('#smtpBox').classList.toggle('hidden', $('#mailMethod').value !== 'smtp');
+  $('#formBox').classList.toggle('hidden', $('#mailMethod').value !== 'form');
+};
+$('#mailSave').onclick = (e) => busy(e.currentTarget, 'Saving + testing\u2026', async () => {
+  try {
+    const body = { method: $('#mailMethod').value, smtp_host: $('#smtpHost').value, smtp_port: $('#smtpPort').value,
+      smtp_secure: $('#smtpSecure').value, smtp_from: $('#smtpFrom').value, smtp_user: $('#smtpUser').value,
+      form_url: $('#mailFormUrl').value };
+    if ($('#smtpPass').value) body.smtp_password = $('#smtpPass').value;
+    const r = await POST('/api/email', body);
+    showMail(r.email);
+    const t = r.email.test;
+    msg($('#mailMsg'), t ? (t.ok ? t.message : t.error) : 'Saved \u2713', !t || t.ok);
+    if (t) showResult(t.ok ? 'Mail connected \u2713' : 'Mail test failed', t.ok ? t.message : t.error, t.ok);
+    refreshOverview();
+  } catch (er) { msg($('#mailMsg'), er.message); showResult('Could not save mail settings', er.message, false); }
+});
+$('#mailTest').onclick = (e) => busy(e.currentTarget, 'Sending test\u2026', async () => {
+  try { const r = await POST('/api/email/test', { to: $('#mailTestTo').value }); msg($('#mailMsg'), r.message, true); showResult('Test email sent \u2713', r.message, true); loadMail(); }
+  catch (er) { msg($('#mailMsg'), er.message); showResult('Test email failed', er.message, false); }
+});

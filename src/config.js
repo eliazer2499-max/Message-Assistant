@@ -39,5 +39,8 @@ export const cfg = {
   whatsappPollSeconds: int(env.MSA_WHATSAPP_POLL_SECONDS, 25),   // long-poll hold asked of Meta
   whatsappPollGapMs: int(env.MSA_WHATSAPP_POLL_GAP_MS, 4000),    // min gap between polls (limit ~15/min)
   whatsappBackoffMs: int(env.MSA_WHATSAPP_BACKOFF_MS, 15000),    // wait after a failed poll
+  // 1.1.31: SimpleSender (admin's own API key; see simplesender.js)
+  simplesenderBase: (env.MSA_SIMPLESENDER_BASE || 'https://simplesenderapi.com').replace(/\/+$/, ''),
+  simplesenderPollMs: int(env.MSA_SIMPLESENDER_POLL_MS, 30000),  // polling fallback for inbound
 };
 export function isHttps() { return cfg.publicUrl.startsWith('https://'); }

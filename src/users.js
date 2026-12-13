@@ -83,6 +83,7 @@ export function publicUser(u) {
     created: u.created, approved_at: u.approved_at, last_seen: u.last_seen, paused: !!u.paused, daily_limit: u.daily_limit, settings,
     first_text: u.first_text || '', access_until: u.access_until || null, access_ended: accessEnded(u),
     account: !!u.account, whatsapp: u.whatsapp_status || null,   // 1.1.24: status only — the token is never shown
+    email: u.email || '', email_verified: !!u.email_verified_at, credits: (u.credits === null || u.credits === undefined) ? null : u.credits, last_channel: u.last_channel || null,   // 1.1.31
     key_policy: ['system', 'own', 'both'].includes(u.key_policy) ? u.key_policy : 'default',   // 1.1.25: Brain override
     google_linked: !!u.google_sub,   // 1.1.25: status only — never the Google id itself
     terms: { agreed_version: Number(u.terms_version_agreed) || 0, agreed_at: u.terms_agreed_at || null } };   // 1.1.26: agreement status for People
@@ -106,7 +107,7 @@ export function block(id, actor = 'admin') {
 export function remove(id, actor = 'admin') {
   const u = userById(id); if (!u) throw notFound();
   tx(() => {
-    for (const t of ['messages', 'memory', 'reminders', 'usage', 'jobs', 'outbox', 'chats']) run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
+    for (const t of ['messages', 'memory', 'reminders', 'usage', 'jobs', 'outbox', 'chats', 'credit_ledger']) run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
     run('DELETE FROM users WHERE id=?', u.id);
   });
   audit(actor, 'user.removed', u.phone);

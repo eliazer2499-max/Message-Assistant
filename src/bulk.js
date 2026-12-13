@@ -6,12 +6,12 @@
 // confirm after a preview with the recipient count. Bulk sits at the lowest outbox
 // priority, below live replies, so a blast never starves answers; WhatsApp sends are paced
 // by whatsapp.js (12/min per agent) and text by the single Messages queue.
-import { all, get, run, now, audit } from './db.js';
+import { all, get, run, now, audit, setting } from './db.js';
 import { isAdminPhone, publicUser } from './users.js';
 import { enqueueText } from './outbox.js';
 import * as WA from './whatsapp.js';
 
-export const CHANNELS = ['connected', 'text', 'whatsapp'];
+export const CHANNELS = ['connected', 'text', 'whatsapp', 'simplesender'];   // 1.1.31
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 
 export function recipients(channel = 'connected') {
@@ -22,10 +22,14 @@ export function recipients(channel = 'connected') {
   for (const u of rows) {
     const wa = WA.isConnected(u.id);
     const hasPhone = u.phone && !u.phone.startsWith('conv:');
+    const ss = hasPhone && setting('simplesender_enabled') === '1' && u.last_channel === 'simplesender';
     let ch = null;
-    if (channel === 'connected') ch = wa ? 'whatsapp' : hasPhone ? 'text' : null;
+    // connected = where they actually talk: WhatsApp if connected, else the
+    // SimpleSender number if that is their channel, else Google Messages text
+    if (channel === 'connected') ch = wa ? 'whatsapp' : ss ? 'simplesender' : hasPhone ? 'text' : null;
     else if (channel === 'text') ch = hasPhone ? 'text' : null;
     else if (channel === 'whatsapp') ch = wa ? 'whatsapp' : null;
+    else if (channel === 'simplesender') ch = ss ? 'simplesender' : null;
     if (ch) out.push({ user: u, channel: ch });
   }
   return out;
@@ -34,7 +38,7 @@ export function preview({ text = '', channel = 'connected' } = {}) {
   const t = String(text || '').trim();
   const list = recipients(channel);
   return { channel, text: t, count: list.length,
-    by_channel: { text: list.filter(r => r.channel === 'text').length, whatsapp: list.filter(r => r.channel === 'whatsapp').length },
+    by_channel: { text: list.filter(r => r.channel === 'text').length, whatsapp: list.filter(r => r.channel === 'whatsapp').length, simplesender: list.filter(r => r.channel === 'simplesender').length },
     recipients: list.map(r => ({ id: r.user.id, label: publicUser(r.user).label, channel: r.channel })) };
 }
 export function send({ text = '', channel = 'connected', confirm = false } = {}, actor = 'admin') {

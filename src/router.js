@@ -15,6 +15,7 @@ import * as orders from './orders.js';      // 1.1.26: order YES/NO gate
 import { audioToMp3, lastConvertError } from './audioconv.js';
 import * as S from './sites.js';
 import { defaultChatId, resolveChatId, createChat } from './chats.js';   // 1.1.27: multiple chats; text & WhatsApp use the default
+import * as CREDITS from './credits.js';   // 1.1.31: SimpleSender credits
 
 // 1.1.11: incoming media (a voice note / picture / video / file sent TO the assistant)
 const KIND_LABEL = { audio: '[Voice note]', image: '[Photo]', video: '[Video]', pdf: '[PDF file]', file: '[File]' };
@@ -23,6 +24,7 @@ const EXT_OF_MIME = { 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg
 const couldNotOpen = (kind) => `\n[The person sent a ${KIND_WORD[kind] || 'file'}, but it could not be opened on this side. Tell them plainly that you could not open it, and ask them to type what it says or send it again.]`;
 
 const HELP = (name) => `${name} tips:\n• Ask anything: "what time does Costco close?", "summarize this link …"\n• Tasks on the web: "check the price of … on …"\n• Reminders: "remind me at 6pm to call mom"\n• NOTES = what I remember about you\n• FORGET ALL = delete those notes\n• RESET = clear this chat and start fresh\n• NEW CHAT = start a new chat (the old one is kept in the app)\n• STOP = pause me, START = turn me back on`;
+const HELP_SS = (name) => HELP(name) + '\n• BALANCE = your credit balance (free)';
 
 export function expiredText() { return String(setting('expired_text') || 'Your access to {name} has ended. Please contact the admin if you would like to keep using it. Thank you!').replace(/\{name\}/g, setting('assistant_name') || PRODUCT); }
 export function welcomeText() { return String(setting('welcome_text') || '').replace(/\{name\}/g, setting('assistant_name') || PRODUCT); }
@@ -34,7 +36,8 @@ export function approveAndWelcome(id, actor = 'admin') {
   if (before && before.status !== 'approved') {
     // 1.1.24: someone who only ever connected WhatsApp hears it there; everyone else by text, as before
     const waOnly = u.whatsapp_status === 'connected' && !u.conv_id && setting('whatsapp_connect_enabled') !== '0';
-    enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: waOnly ? 'whatsapp' : 'text' });
+    const ss = u.last_channel === 'simplesender' && setting('simplesender_enabled') === '1';
+    enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: ss ? 'simplesender' : waOnly ? 'whatsapp' : 'text' });
   }
   return u;
 }
@@ -42,7 +45,7 @@ export function approveAndWelcome(id, actor = 'admin') {
 export async function handleIncoming(m) {
   // 1.1.24: channel = where this came from and where the answer goes ('text' | 'whatsapp' | 'web').
   // A WhatsApp message already knows its person (their own agent token), so it carries userId.
-  const channel = m.channel === 'whatsapp' ? 'whatsapp' : m.channel === 'web' ? 'web' : 'text';   // 1.1.26: web = app chat (replies still go by text)
+  const channel = ['whatsapp', 'web', 'simplesender'].includes(m.channel) ? m.channel : 'text';   // 1.1.26: web = app chat; 1.1.31: simplesender = SimpleSender number
   let chatId = null;   // 1.1.27: set once the person is known (default chat, or the app chat they picked)
   const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel, chatId });
   const text = String(m.text || '').trim();
@@ -77,6 +80,7 @@ export async function handleIncoming(m) {
     ({ user, action, isNew } = arrive({ phone, convId: m.convId, name: m.name, text: shownText }));
   }
   if (!user) return { action: 'ignored' };
+  if (channel !== 'web') run('UPDATE users SET last_channel=? WHERE id=?', channel, user.id);   // 1.1.31: welcome/reminders follow where they talk
   if (action === 'wait') {
     reply(user.id, setting('waiting_text'), 'waiting');
     alert('info', `New person waiting for approval: ${publicUser(user).label} (#${user.id}). First message: "${shownText.slice(0, 120)}". Approve in the dashboard, or reply APPROVE ${user.id} / BLOCK ${user.id}.`, { key: 'new-user-' + user.id });
@@ -84,6 +88,29 @@ export async function handleIncoming(m) {
   }
   if (action !== 'run') return { action, user };
   chatId = channel === 'web' && m.chatId ? resolveChatId(user.id, m.chatId) : defaultChatId(user.id);
+  // 1.1.31: credits — SimpleSender only. BALANCE is free and always answered.
+  // Out of credits: the message is recorded, one free plain notice (rate-
+  // limited), no service until topped up. Otherwise the incoming message is
+  // charged now (it may cross zero and is still served; the next is blocked).
+  let creditCost = null;
+  if (channel === 'simplesender') {
+    const w0 = text.toUpperCase().replace(/[^A-Z ]/g, '').trim();
+    if (w0 === 'BALANCE' || w0 === 'CREDITS') {
+      addMessage(user.id, 'user_cmd', text, m.extId || null, chatId);
+      enqueueText({ userId: user.id, text: CREDITS.balanceText(user), kind: 'notice', channel, chatId, creditFree: true });
+      return { action: 'balance', user };
+    }
+    if (!CREDITS.canServe(user)) {
+      const mid = addMessage(user.id, 'user', shownText, m.extId || null, chatId);
+      run('UPDATE messages SET channel=? WHERE id=?', channel, mid);
+      if (CREDITS.noticeDue(user.id)) {
+        CREDITS.markNotice(user);
+        enqueueText({ userId: user.id, text: CREDITS.outOfCreditsText(user), kind: 'notice', channel, chatId, creditFree: true });
+      }
+      return { action: 'out_of_credits', user };
+    }
+    creditCost = CREDITS.charge(user, text, { mms: media.length > 0, direction: 'in' }).cost;
+  }
   // 1.0.8: access ended (the admin's end date): one polite text, then silence until the admin extends it
   if (accessEnded(user) && !isAdminPhone(user.phone)) {
     if (!user.expired_notice_sent) {
@@ -105,7 +132,7 @@ export async function handleIncoming(m) {
   if (terms.needsAgree(user)) {
     addMessage(user.id, 'user_cmd', text || shownText, m.extId || null, chatId);
     if (/^agree\b/i.test(text)) {
-      terms.recordAgree(user.id, channel === 'whatsapp' ? 'whatsapp' : 'text');
+      terms.recordAgree(user.id, channel);
       reply(user.id, 'Thank you — you agreed to the Terms of Use and Privacy Policy. Ask me anything!', 'welcome');
       return { action: 'terms_agreed', user };
     }
@@ -138,7 +165,7 @@ export async function handleIncoming(m) {
     }
   }
   if (text && await siteDecision(user, text, { channel })) return { action: 'site_decision', user };      // 1.0.2: the one YES for a publish
-  if (word === 'HELP' || word === 'MENU') { reply(user.id, HELP(setting('assistant_name') || PRODUCT)); return { action: 'help', user }; }
+  if (word === 'HELP' || word === 'MENU') { reply(user.id, (channel === 'simplesender' ? HELP_SS : HELP)(setting('assistant_name') || PRODUCT)); return { action: 'help', user }; }
   if (word === 'NEW CHAT') {   // 1.1.27: a new chat becomes the default; the old one is kept in the app
     const c = createChat(user.id, '', { makeDefault: true });
     reply(user.id, 'New chat started — your texts and WhatsApp now go here. Your old chat is kept in the app under Chat. Your notes and reminders are kept too.');
@@ -160,7 +187,8 @@ export async function handleIncoming(m) {
     if (used === lim + 1) reply(user.id, `You've reached today's limit of ${lim} messages. It resets at midnight.`);
     return { action: 'limit', user };
   }
-  addMessage(user.id, 'user', shownText, m.extId || null, chatId);
+  const inMsgId = addMessage(user.id, 'user', shownText, m.extId || null, chatId);
+  if (channel !== 'text') run('UPDATE messages SET channel=?, credit_cost=? WHERE id=?', channel, creditCost, inMsgId);
   // 1.1.11: keep the media in the media store; the job carries tokens, the agent loads the bytes for the AI
   let jobText = shownText, jobMedia = null;
   if (media.length) {

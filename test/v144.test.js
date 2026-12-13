@@ -38,12 +38,20 @@ const stub = http.createServer(async (req, res) => {
     return json(200, { id: 'media-up-1' });
   }
   if (req.method === 'POST' && url.pathname === '/agent/v1/messages') {
+    // 1.1.31 LIVE EVIDENCE: real Meta refuses sends without messaging_product (400, code 131009)
+    if (b.messaging_product !== 'whatsapp')
+      return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'messaging_product', please check the JSON schema", code: 131009 } });
     if (b.type === 'text' && !(b.text && typeof b.text.body === 'string'))
       return json(400, { error: { message: 'text.body missing', code: 131009 } });
+    if (a.delayMs) await new Promise(r => setTimeout(r, a.delayMs));
+    if (a.failSend) return json(400, { error: { message: a.failSend, code: 131009 } });
     a.sent.push(b);
     return json(200, { messages: [{ id: 'wamid.out' + a.sent.length }], contacts: [{ wa_id: 'user:50972923564215' }] });
   }
-  if (req.method === 'POST' && url.pathname === '/agent/v1/statuses') { a.statuses.push(b); return json(200, { success: true }); }
+  if (req.method === 'POST' && url.pathname === '/agent/v1/statuses') {
+    if (b.messaging_product !== 'whatsapp')
+      return json(400, { error: { message: "Your request has violated JSON schema constraint 'required' for the JSON field 'messaging_product'", code: 131009 } });
+    a.statuses.push(b); return json(200, { success: true }); }
   return json(404, { error: { message: 'unknown path ' + url.pathname, code: 100 } });
 });
 await new Promise(r => stub.listen(0, '127.0.0.1', r));
@@ -105,6 +113,8 @@ test('WhatsApp real-shape round trip: hi before connect is answered, reply shape
   const sent = await until(() => agentOf(TOK).sent.find(s => s.type === 'text' && /echo:/.test(s.text.body)), 8000, 'WhatsApp reply');
   assert.equal(sent.text.body, 'echo: hello whatsapp');
   assert.equal(sent.to, 'user:50972923564215', 'reply addressed to the creator id Meta gave us');
+  assert.equal(sent.messaging_product, 'whatsapp', '1.1.31: messaging_product on every send (live 131009)');
+  assert.ok(agentOf(TOK).sent.every(x => x.messaging_product === 'whatsapp'), 'confirmation + reply both carry it');
   assert.ok(agentOf(TOK).statuses.some(s => s.message_id === 'wamid.hi1' && s.status === 'read'), 'read tick, real shape');
   const st = (await c.get('/api/u/whatsapp')).data.whatsapp;
   assert.equal(st.state, 'connected');
@@ -242,7 +252,14 @@ test('browser: /admin choice, error popup design, custom drop-down open/select/k
         await p.keyboard.press('Escape');
         await p.waitForFunction(() => document.querySelector('.dd-list').classList.contains('hidden'));
         // broadcast popup drop-down (inside a modal) opens and selects
-        await p.click('#nav button[data-v="home"]');
+        await p.evaluate(() => window.scrollTo(0, 0)); await sleep(250);
+        await p.waitForFunction(() => {
+          const btn = document.querySelector('#nav button[data-v="home"]');
+          const r = btn.getBoundingClientRect();
+          const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return el && btn.contains(el);
+        }, null, { timeout: 10000 });
+        await p.evaluate(() => document.querySelector('#nav button[data-v="home"]').click());   // hit-test above proves it is tappable; Playwright scroll-into-view fights the fixed nav
         await p.waitForSelector('#v-home:not(.hidden)');
         await p.evaluate(() => document.querySelector('[data-tile="alert"]').scrollIntoView({ block: 'center' }));
         await sleep(250);
@@ -257,5 +274,95 @@ test('browser: /admin choice, error popup design, custom drop-down open/select/k
         await ctx.close();
       }
       assert.deepEqual(errors, []);
+    } finally { await b.close(); }
+  });
+
+// 1.1.31 (FLS): "when I press test connection nothing happened" — pressing it must
+// immediately show it is working, then pop the result up. Mobile card: full-width buttons.
+test('browser: WhatsApp Test connection shows working state, then result popup (ok + failure); mobile card',
+  { skip: canRun ? false : 'no Playwright/Chromium here', timeout: 180000 }, async () => {
+    // reconnect the good token (the bad-token test replaced it)
+    const c = client(base);
+    db.run('DELETE FROM user_codes'); db.run("DELETE FROM attempts WHERE kind LIKE 'u%'");
+    const before = ch.sent.length;
+    await c.post('/api/u/login/code', { phone: A, via: 'text' });
+    const t = await until(() => ch.sent.slice(before).find(s => /web chat code is \d{6}/.test(s.text || '')), 5000, 'PIN');
+    await c.post('/api/u/login/verify', { phone: A, code: /(\d{6})/.exec(t.text)[1] });
+    const TOK = 'wa-real-token-144';
+    assert.equal((await c.post('/api/u/whatsapp', { token: TOK })).data.whatsapp.test.ok, true);
+
+    const pw = await import(process.env.MSA_PLAYWRIGHT_PATH);
+    const b = await (pw.chromium ? pw : pw.default).chromium.launch({ executablePath: process.env.MSA_CHROMIUM, args: ['--no-sandbox'] });
+    const shots = path.join(HERE, '..', '..', '..', 'screenshots-1.1.31');
+    fs.mkdirSync(shots, { recursive: true });
+    try {
+      const ctx = await b.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+      const p = await ctx.newPage();
+      const errors = []; p.on('pageerror', e => errors.push(e.message));
+      await p.goto(base + '/me');
+      await p.waitForSelector('#lPhone');
+      db.run('DELETE FROM user_codes'); db.run("DELETE FROM attempts WHERE kind LIKE 'u%'");
+      const before2 = ch.sent.length;
+      await p.fill('#lPhone', A);
+      await p.click('#fPhone button[type=submit]');
+      // WhatsApp is connected, so login offers WhatsApp-or-text first — pick text
+      await p.waitForSelector('#pinChoose:not(.hidden)', { timeout: 8000 }).catch(() => {});
+      if (await p.evaluate(() => !document.querySelector('#pinChoose').classList.contains('hidden')))
+        await p.click('#pinText');
+      const t2 = await until(() => ch.sent.slice(before2).find(s => /web chat code is \d{6}/.test(s.text || '')), 8000, 'PIN2');
+      await p.waitForSelector('#fCode:not(.hidden)');
+      await p.fill('#lCode', /(\d{6})/.exec(t2.text)[1]);
+      await p.click('#fCode button[type=submit]');
+      await p.waitForSelector('#app:not(.hidden)');
+      // terms popup may show on login — agree if present
+      if (await p.evaluate(() => { const n = document.querySelector('#termsModal'); return n && !n.classList.contains('hidden'); }))
+        await p.click('#termsAgree');
+      await p.click('#meNav button[data-v="accounts"]');
+      await p.waitForSelector('#waCard');
+      await p.waitForFunction(() => !document.querySelector('#waTest').classList.contains('hidden'));
+      await p.evaluate(() => document.querySelector('#waCard').scrollIntoView());
+      await sleep(300);
+      const layout = await p.evaluate(() => {
+        const card = document.querySelector('#waCard').getBoundingClientRect();
+        const btn = document.querySelector('#waTest').getBoundingClientRect();
+        return { overflow: document.documentElement.scrollWidth - innerWidth,
+          btnFullWidth: btn.width > card.width * 0.8, btnTall: btn.height >= 44 };
+      });
+      assert.ok(layout.overflow <= 0, 'no sideways scrolling on mobile');
+      assert.equal(layout.btnFullWidth, true, 'Test connection full-width on mobile');
+      assert.equal(layout.btnTall, true, 'Test connection tappable height');
+      await p.screenshot({ path: path.join(shots, 'mobile-whatsapp-card.png') });
+
+      // slow Meta: working state must be visible right after the press
+      agentOf(TOK).delayMs = 900;
+      await p.click('#waTest');
+      await p.waitForFunction(() => {
+        const btn = document.querySelector('#waTest');
+        return btn.disabled && btn.classList.contains('busy') && /Testing/.test(btn.textContent);
+      }, null, { timeout: 3000 });
+      await p.screenshot({ path: path.join(shots, 'mobile-whatsapp-testing.png') });
+      await p.waitForSelector('#loginAlert:not(.hidden)', { timeout: 10000 });
+      let pop = await p.evaluate(() => ({ title: document.querySelector('#loginAlertTitle').textContent,
+        text: document.querySelector('#loginAlertText').textContent }));
+      assert.match(pop.title, /Connected/);
+      assert.match(pop.text, /Connected/);
+      await p.screenshot({ path: path.join(shots, 'mobile-whatsapp-connected-popup.png') });
+      await p.click('#loginAlertOk');
+      agentOf(TOK).delayMs = 0;
+
+      // Meta refuses: popup shows the FULL plain reason, not truncated
+      agentOf(TOK).failSend = "Your request has violated JSON schema constraint 'required' for the JSON field 'messaging_product', please check the JSON schema";
+      await p.click('#waTest');
+      await p.waitForSelector('#loginAlert:not(.hidden)', { timeout: 10000 });
+      pop = await p.evaluate(() => ({ title: document.querySelector('#loginAlertTitle').textContent,
+        text: document.querySelector('#loginAlertText').textContent }));
+      assert.match(pop.title, /failed/i);
+      assert.match(pop.text, /messaging_product/, 'full reason in the popup');
+      assert.match(pop.text, /please check the JSON schema/, 'reason not truncated');
+      await p.screenshot({ path: path.join(shots, 'mobile-whatsapp-failed-popup.png') });
+      await p.click('#loginAlertOk');
+      agentOf(TOK).failSend = null;
+      assert.deepEqual(errors, []);
+      await ctx.close();
     } finally { await b.close(); }
   });

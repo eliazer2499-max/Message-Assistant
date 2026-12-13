@@ -15,6 +15,7 @@ import { adminPhones } from './users.js';
 import { enqueueText } from './outbox.js';
 import * as SITES from './sites.js';
 import { startWhatsapp, stopWhatsapp } from './whatsapp.js';   // 1.1.24: WhatsApp agent poll loops
+import { startSimplesender, stopSimplesender } from './simplesender.js';   // 1.1.31: SimpleSender poll fallback + drain
 import './siteflow.js';
 
 export const STATE_WORDS = {
@@ -86,8 +87,9 @@ export async function startApp({ channel: given = null, env = process.env, start
   if (start && cfg.channel !== 'off') await channel.start();
   startOutbox(cfg.testMode ? 50 : 3000); startScheduler(cfg.testMode ? 100 : cfg.tickMs); pump();
   startWhatsapp();   // 1.1.24: one poll loop per person who connected WhatsApp (admin switch inside)
+  startSimplesender();   // 1.1.31: SimpleSender polling fallback (webhook is primary) + outbox drain
   // 1.0.2: a once-a-day update check (a badge + one text to the admin; it never installs), site request expiry
   if (!cfg.testMode) startDailyCheck((text) => { for (const p of adminPhones()) enqueueText({ toPhone: p, text, kind: 'admin' }); });
   const siteTimer = setInterval(() => { try { SITES.expire(); SITES.cleanMedia(); } catch (e) { log('sites', 'tidy failed:', e.message); } }, cfg.testMode ? 200 : 5 * 60000); siteTimer.unref?.();
-  return { channel, stop: async () => { stopOutbox(); stopScheduler(); stopDailyCheck(); stopWhatsapp(); clearInterval(siteTimer); await channel.stop().catch(() => {}); } };
+  return { channel, stop: async () => { stopOutbox(); stopScheduler(); stopDailyCheck(); stopWhatsapp(); stopSimplesender(); clearInterval(siteTimer); await channel.stop().catch(() => {}); } };
 }

@@ -23,15 +23,21 @@ export function attachChannel(ch, { onFailed } = {}) { channel = ch; onFail = on
 // its drain here — importing it would be a circle). Everything else is the Google Messages path, as before.
 let whatsappDrain = null;
 export function setWhatsappDrain(fn) { whatsappDrain = fn; }
-export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text', chatId = null }) {
+// 1.1.31: channel 'simplesender' rows go out through simplesender.js (registered the same way).
+let simplesenderDrain = null;
+export function setSimplesenderDrain(fn) { simplesenderDrain = fn; }
+export const CHANNELS = ['text', 'whatsapp', 'simplesender'];
+export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text', chatId = null, creditFree = false }) {
   if ((!text || !String(text).trim()) && !media) return null;
   const u = userId ? userById(userId) : null;
   // 1.1.27: every outgoing row belongs to a chat (the default — text & WhatsApp — unless
   // the job that produced it was in another chat), so the app shows it in the right place
   const cid = u ? resolveChatId(u.id, chatId) : null;
-  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel, chat_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-    userId, toPhone || (u && !u.phone.startsWith('conv:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, channel === 'whatsapp' ? 'whatsapp' : 'text', cid);
-  if (channel === 'whatsapp') { if (whatsappDrain) setImmediate(() => whatsappDrain().catch(() => {})); }
+  const ch = CHANNELS.includes(channel) ? channel : 'text';
+  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel, chat_id, credit_free) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    userId, toPhone || (u && !u.phone.startsWith('conv:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, ch, cid, creditFree ? 1 : 0);
+  if (ch === 'whatsapp') { if (whatsappDrain) setImmediate(() => whatsappDrain().catch(() => {})); }
+  else if (ch === 'simplesender') { if (simplesenderDrain) setImmediate(() => simplesenderDrain().catch(() => {})); }
   else setImmediate(drain);
   return Number(r.lastInsertRowid);
 }

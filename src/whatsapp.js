@@ -22,7 +22,13 @@
 //     be UPLOADED first (POST /media, multipart) then referenced by id, and a status is
 //     {message_id, status:'read', typing_indicator:{type:'text'}}. All fixed below; a one-time
 //     offset replay on upgrade re-reads retained messages (30 days, de-duped by message id) so the
-//     message that was dropped is answered. Still untested against live Meta — FLS's retest settles it.
+//     message that was dropped is answered.
+//   - 1.1.31 LIVE EVIDENCE (FLS, 2026-12-13, on 1.1.30): Test connection reached Meta and
+//     Meta answered 400 code 131009 — "violated JSON schema constraint 'required' for the
+//     JSON field 'messaging_product'". So auth/base URL are right and every POST /messages
+//     (and, defensively, POST /statuses) body must carry messaging_product:"whatsapp"
+//     (Cloud API style) alongside type. All send paths fixed below; the fake-API tests
+//     now REJECT sends without it, 131009-style, so this cannot regress silently.
 import fs from 'node:fs';
 import path from 'node:path';
 import { all, get, run, now, setting, setSetting, secret, setSecret, hasSecret, rememberSecret, audit, log, redact } from './db.js';
@@ -118,7 +124,7 @@ export async function testConnection(userId) {
     const reason = e.status === 401 || e.status === 403
       ? 'WhatsApp refused the token (' + e.status + '). Create a new agent token in WhatsApp and paste it here again.'
       : e.conflict ? 'Another program is already reading this WhatsApp agent (409). Turn that off, then press Test connection.'
-      : 'WhatsApp could not be reached: ' + redact(e.message).slice(0, 160);
+      : 'WhatsApp could not be reached: ' + redact(e.message);   // 1.1.31: full plain reason on the card, never truncated
     if (e.status === 401 || e.status === 403)
       run("UPDATE users SET whatsapp_status='error', whatsapp_error=? WHERE id=?", reason, Number(userId));
     else run('UPDATE users SET whatsapp_error=? WHERE id=?', reason, Number(userId));
@@ -196,7 +202,7 @@ export function sendText(userId, text) {
     for (const part of chunkText(text)) {
       await pace(sendTimes, k);
       const to = recipientOf(k);
-      await api(k, 'POST', '/messages', { ...(to ? { to } : {}), type: 'text', text: { body: part } });
+      await api(k, 'POST', '/messages', { messaging_product: 'whatsapp', ...(to ? { to } : {}), type: 'text', text: { body: part } });   // 1.1.31: messaging_product required (live 131009)
       run('UPDATE users SET whatsapp_last_sent_at=? WHERE id=?', now(), k);
     }
   };
@@ -228,13 +234,13 @@ export async function sendMedia(userId, file, name = '', caption = '') {
   const obj = { id: String(mediaId),
     ...(caption && caption.trim() && type !== 'audio' ? { caption: String(caption).slice(0, 1024) } : {}),
     ...(type === 'document' ? { filename: fname } : {}) };
-  await api(userId, 'POST', '/messages', { ...(to ? { to } : {}), type, [type]: obj }, 120000);
+  await api(userId, 'POST', '/messages', { messaging_product: 'whatsapp', ...(to ? { to } : {}), type, [type]: obj }, 120000);   // 1.1.31: same required field for media sends
   run('UPDATE users SET whatsapp_last_sent_at=? WHERE id=?', now(), Number(userId));
 }
 async function markRead(userId, messageId) {
   if (!messageId) return;
   try { await pace(statusTimes, Number(userId));
-    await api(userId, 'POST', '/statuses', { message_id: messageId, status: 'read' }, 15000);
+    await api(userId, 'POST', '/statuses', { messaging_product: 'whatsapp', status: 'read', message_id: messageId }, 15000);   // 1.1.31: Cloud-API style, defensively aligned
   } catch (e) { audit('system', 'whatsapp.status_failed', `#${userId}: ${redact(e.message).slice(0, 160)}`); }
 }
 

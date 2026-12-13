@@ -18,6 +18,9 @@ import { AuthError } from './adminauth.js';
 import * as terms from './terms.js';   // 1.1.26: agreement status on the account page
 import { resolveChatId, listChats } from './chats.js';   // 1.1.27: multiple chats
 import * as SITES from './sites.js';   // 1.1.27: My stuff (media + projects)
+import * as SS from './simplesender.js';   // 1.1.31: OTP source + SimpleSender status
+import * as MAIL from './mail.js';         // 1.1.31: outgoing email
+import * as CREDITS from './credits.js';   // 1.1.31: balance on the account page
 
 export const CODE_TTL = 10 * 60000;
 export const SESSION_TTL = 30 * 24 * 3600000;
@@ -33,11 +36,19 @@ export const passwordAllowed = () => setting('login_password_enabled') !== '0';
 // 1.1.26: people only see what the admin allows — create-account and the vault are switches too
 export const createAccountAllowed = () => setting('create_account_enabled') !== '0';
 export const vaultAllowed = () => setting('vault_enabled') !== '0';
+// 1.1.31: email sign-in exists only when the admin turned it on AND outgoing
+// mail is set up — otherwise no email fields anywhere. Sign in with Google is
+// offered when email is on + mail set up + the one-time Google key is saved.
+export const emailAllowed = () => setting('email_login_enabled') === '1' && MAIL.configured();
+export const emailPhoneVerifyRequired = () => setting('email_phone_verify_required') !== '0';
 export function loginMethods() {
+  const email = emailAllowed();
   return { otp: otpAllowed(), password: passwordAllowed(),
-    google: INTEG.googleLoginReady(), google_enabled: INTEG.googleLoginEnabled(), google_key_ready: INTEG.googleSetup().ready,
+    email, email_password: email && passwordAllowed(), email_code: email && otpAllowed(),
+    email_phone_verify_required: emailPhoneVerifyRequired(),
+    google: email && INTEG.googleLoginReady(), google_enabled: INTEG.googleLoginEnabled(), google_key_ready: INTEG.googleSetup().ready,
     create_account: createAccountAllowed(), vault: vaultAllowed(), admin_code: setting('admin_code_enabled') !== '0',
-    temp: true };
+    simplesender: SS.enabled(), temp: true };
 }
 const otpOff = () => new AuthError(403, 'PIN sign-in is turned off by the admin. Use another way to sign in below.');
 export function setEnabled(on, actor = 'admin') {
@@ -49,17 +60,26 @@ const count = (kind, k, since, ok = null) => get(`SELECT COUNT(*) AS n FROM atte
 const note = (kind, k, ok = 0) => run('INSERT INTO attempts(kind, k, ts, ok) VALUES(?,?,?,?)', kind, k, now(), ok ? 1 : 0);
 const off = () => new AuthError(403, 'The web chat is turned off by the admin.');
 
-/** Make a fresh 6-digit PIN for this person and send it on the channel (text or WhatsApp). */
-function sendPin(u, channel = 'text') {
+/** A fresh 6-digit code for one purpose (login PIN, phone verify, email…). */
+function makeCode(u, purpose = 'login', email = null) {
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   const salt = token(12);
-  run('UPDATE user_codes SET used=1 WHERE user_id=? AND used=0', u.id);
-  run('INSERT INTO user_codes(user_id, phone, code_hash, created, expires) VALUES(?,?,?,?,?)', u.id, u.phone, salt + '$' + sha256(salt + code), now(), now() + CODE_TTL);
-  enqueueText({ userId: u.id, channel, kind: 'code', text: channel === 'whatsapp'
-    ? `Your one-time PIN is ${code}. It works for 10 minutes. If you did not ask for it, ignore this message.`
-    : `Your web chat code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this text.` });
+  run('UPDATE user_codes SET used=1 WHERE user_id=? AND used=0 AND COALESCE(purpose,\'login\')=?', u.id, purpose);
+  run('INSERT INTO user_codes(user_id, phone, code_hash, created, expires, purpose, email) VALUES(?,?,?,?,?,?,?)',
+    u.id, u.phone, salt + '$' + sha256(salt + code), now(), now() + CODE_TTL, purpose, email);
+  return code;
 }
-export function requestCode(rawPhone, ip, via = null) {
+/** Make a fresh 6-digit PIN and send it: WhatsApp if picked, else by text via
+ *  the admin's OTP source (Google Messages or SimpleSender, with fallback). */
+async function sendPin(u, channel = 'text', purpose = 'login') {
+  const code = makeCode(u, purpose);
+  const text = channel === 'whatsapp'
+    ? `Your one-time PIN is ${code}. It works for 10 minutes. If you did not ask for it, ignore this message.`
+    : `Your web chat code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this text.`;
+  if (channel === 'whatsapp') { enqueueText({ userId: u.id, channel, kind: 'code', text }); return { channel }; }
+  return SS.sendOtpText({ userId: u.id, phone: u.phone, text });
+}
+export async function requestCode(rawPhone, ip, via = null) {
   if (!enabled()) throw off();
   if (!otpAllowed()) throw otpOff();
   const phone = normalizePhone(rawPhone);
@@ -82,8 +102,8 @@ export function requestCode(rawPhone, ip, via = null) {
     return { message: 'Receive one-time PIN on WhatsApp or text?', choose: ['whatsapp', 'text'] };
   const channel = wa && via === 'whatsapp' ? 'whatsapp' : 'text';
   note('ucode_phone', phone);
-  sendPin(u, channel);
-  audit('system', 'portal.code_sent', `#${u.id} by ${channel}`);
+  const sent = await sendPin(u, channel);
+  audit('system', 'portal.code_sent', `#${u.id} by ${sent.channel}`);
   // text-only: the SAME answer as for an unknown number (nobody learns who uses the assistant);
   // only after the person picked a channel does the answer name it
   return { message: channel === 'whatsapp' ? 'A 6-digit PIN is on its way on WhatsApp.'
@@ -100,7 +120,7 @@ export function adminUser(phone) {
 function checkPin(u, code, ip, { mustBeApproved = true } = {}) {
   const t = now();
   if (count('ulogin_ip', ip, t - LIMITS.failsWindow, false) >= LIMITS.failsMax) throw new AuthError(429, 'Too many wrong tries. Wait 15 minutes.');
-  const row = u && get('SELECT * FROM user_codes WHERE user_id=? AND used=0 ORDER BY id DESC LIMIT 1', u.id);
+  const row = u && get("SELECT * FROM user_codes WHERE user_id=? AND used=0 AND COALESCE(purpose,'login')='login' ORDER BY id DESC LIMIT 1", u.id);
   const c = String(code || '').replace(/\D/g, '');
   if (!u || (mustBeApproved && u.status !== 'approved') || !row || row.expires < t || row.tries >= LIMITS.tries || c.length !== 6) {
     note('ulogin_ip', ip, 0);
@@ -109,6 +129,7 @@ function checkPin(u, code, ip, { mustBeApproved = true } = {}) {
   const [salt, h] = row.code_hash.split('$');
   if (!safeEqual(sha256(salt + c), h)) { run('UPDATE user_codes SET tries=tries+1 WHERE id=?', row.id); note('ulogin_ip', ip, 0); throw new AuthError(401, "That code isn't right — try again."); }
   run('UPDATE user_codes SET used=1 WHERE id=?', row.id); note('ulogin_ip', ip, 1);
+  if (u) run('UPDATE users SET phone_verified_at=? WHERE id=?', now(), u.id);   // 1.1.31: the number was proven
 }
 export function verifyCode(rawPhone, code, ip, ua = '') {
   if (!enabled()) throw off();
@@ -205,6 +226,11 @@ export function me(s) {
     vault_enabled: vaultAllowed(), create_account: createAccountAllowed(),   // 1.1.26: only allowed options are shown
     terms: terms.status(s.user),   // 1.1.26: popup until agreed
     whatsapp: WA.status(s.user.id),   // 1.1.24: status only, never the token
+    // 1.1.31: credits + email on the account page — only when the admin allows them
+    credits: SS.enabled() ? CREDITS.statusFor(s.user) : null,
+    simplesender: SS.enabled() ? { number: SS.status().number } : null,
+    email: emailAllowed() ? { address: s.user.email || '', verified: !!s.user.email_verified_at,
+      phone_verified: !!s.user.phone_verified_at, phone_verify_required: emailPhoneVerifyRequired() } : null,
     login: { ...loginMethods(), password_set: hasUserPassword(s.user.id),
       google_linked: !!s.user.google_sub, google_email: s.user.google_email || '' } };   // 1.1.25
 }
@@ -365,6 +391,7 @@ const userByGoogleSub = (sub) => get('SELECT * FROM users WHERE google_sub=?', S
 export function googleLogin(identity, ip, ua = '') {
   if (!enabled()) throw off();
   if (!INTEG.googleLoginEnabled()) throw new AuthError(403, 'Google sign-in is turned off by the admin.');
+  if (!emailAllowed()) throw new AuthError(403, 'Google sign-in needs email sign-in turned on and outgoing email set up (Settings → Email).');
   const u = userByGoogleSub(identity.sub);
   if (u) {
     if (u.status === 'blocked') throw new AuthError(403, 'This number is blocked. Please contact the admin.');
@@ -399,7 +426,7 @@ function accountForPhone(phone, name = '') {
   return u;
 }
 /** Send the proof PIN for linking Google to this number (text, or WhatsApp if connected). */
-export function requestGoogleLinkCode(rawToken, rawPhone, ip, via = null) {
+export async function requestGoogleLinkCode(rawToken, rawPhone, ip, via = null) {
   if (!enabled()) throw off();
   if (!otpAllowed()) throw new AuthError(403, 'PIN sign-in is turned off by the admin. Prove your number with the temporary PIN at /admin (Sign in as user) instead.');
   pendingLink(rawToken);
@@ -418,8 +445,8 @@ export function requestGoogleLinkCode(rawToken, rawPhone, ip, via = null) {
     return { message: 'Receive one-time PIN on WhatsApp or text?', choose: ['whatsapp', 'text'] };
   const channel = wa && via === 'whatsapp' ? 'whatsapp' : 'text';
   note('ucode_phone', phone);
-  sendPin(u, channel);
-  audit('system', 'login.google_link_code', `#${u.id} by ${channel}`);
+  const sent = await sendPin(u, channel);
+  audit('system', 'login.google_link_code', `#${u.id} by ${sent.channel}`);
   return { message: channel === 'whatsapp' ? 'A 6-digit PIN is on its way on WhatsApp.' : 'A 6-digit PIN is on its way by text.', channel };
 }
 /** Prove the number (PIN or temporary password) and link this Google identity to it. */
@@ -452,4 +479,240 @@ export function linkGoogle(rawToken, { phone: rawPhone, code = '', temp_password
   if (fresh.status !== 'approved')
     return { pending: true, message: 'Google is linked to your number. Your account is waiting for the admin to approve it — you will get a text as soon as you are approved.' };
   return { ...makeSession(fresh, ip, ua, 'Google (first link)'), user: fresh };
+}
+
+// ---------- 1.1.31: email sign-in + create account with email ----------
+// Email is LINKED to the phone-number account — there are never phone-less
+// accounts. Email sign-in (password or emailed code) needs: email verified by
+// an emailed code, and — when the admin requires it — the phone proven by a
+// PIN (phone_verified_at). That stops someone who only knows a phone number
+// from attaching their email + password to it. Duplicate email = plain error.
+export const normalizeEmail = (raw) => {
+  const e = String(raw || '').trim().toLowerCase();
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length <= 200 ? e : '';
+};
+export const userByEmail = (email) => {
+  const e = normalizeEmail(email);
+  return e ? get('SELECT * FROM users WHERE email=?', e) || null : null;
+};
+function assertEmailAllowed() {
+  if (!enabled()) throw off();
+  if (!emailAllowed()) throw new AuthError(403, 'Email sign-in is turned off by the admin.');
+}
+async function sendEmailCode(u, email, purpose, subject, line) {
+  const code = makeCode(u, purpose, email);
+  await MAIL.sendMail({ to: email, subject,
+    body: `${line}\n\nYour code is ${code}. It works for 10 minutes.\n\nIf you did not ask for it, ignore this email.\n`,
+    code }, purpose);
+  return code;
+}
+function checkEmailCode(u, code, ip, purpose) {
+  const t = now();
+  if (count('ulogin_ip', ip, t - LIMITS.failsWindow, false) >= LIMITS.failsMax)
+    throw new AuthError(429, 'Too many wrong tries. Wait 15 minutes.');
+  const row = u && get('SELECT * FROM user_codes WHERE user_id=? AND used=0 AND purpose=? ORDER BY id DESC LIMIT 1', u.id, purpose);
+  const c = String(code || '').replace(/\D/g, '');
+  if (!u || !row || row.expires < t || row.tries >= LIMITS.tries || c.length !== 6) {
+    note('ulogin_ip', ip, 0);
+    throw new AuthError(401, "That code isn't right, or it expired — try again.");
+  }
+  const [salt, h] = row.code_hash.split('$');
+  if (!safeEqual(sha256(salt + c), h)) {
+    run('UPDATE user_codes SET tries=tries+1 WHERE id=?', row.id); note('ulogin_ip', ip, 0);
+    throw new AuthError(401, "That code isn't right — try again.");
+  }
+  run('UPDATE user_codes SET used=1 WHERE id=?', row.id); note('ulogin_ip', ip, 1);
+  return row;
+}
+const emailUsable = (u) => !!(u && u.email && u.email_verified_at
+  && (!emailPhoneVerifyRequired() || u.phone_verified_at));
+function assertEmailUsable(u) {
+  if (!u || u.status !== 'approved') throw new AuthError(401, 'Incorrect email or password — try again.');
+  if (!u.email_verified_at) throw new AuthError(403, 'That email is not verified yet. Use the code we emailed you, or ask for a new one.');
+  if (emailPhoneVerifyRequired() && !u.phone_verified_at)
+    throw new AuthError(403, 'Your phone number still needs to be verified before email sign-in works. Sign in with a one-time PIN once, or finish creating your account.');
+}
+
+/**
+ * Create account, optionally with email (+ password). The phone part is the
+ * 1.1.24 flow unchanged; email is linked unverified and a code is emailed;
+ * when the admin requires phone verification a PIN is texted too. Finish with
+ * verifyCreateAccount(). Returns what still needs proving.
+ */
+export async function createAccountWithEmail(rawPhone, rawName, ip, { email: rawEmail = '', password = '' } = {}) {
+  const email = rawEmail ? normalizeEmail(rawEmail) : '';
+  if (rawEmail && !email) throw new AuthError(400, 'That email address does not look right — check it and try again.');
+  if (email) {
+    assertEmailAllowed();
+    const other = userByEmail(email);
+    const phone = normalizePhone(rawPhone);
+    if (other && other.phone !== phone)
+      throw new AuthError(409, 'That email is already used by another account. Sign in with it, or use a different email.');
+  }
+  if (password && !passwordAllowed())
+    throw new AuthError(403, 'Password sign-in is turned off by the admin.');
+  if (password && String(password).length < 8)
+    throw new AuthError(400, 'Your password needs at least 8 characters.');
+  const r = createAccount(rawPhone, rawName, ip);
+  if (!email) return r;
+  const u = userByPhone(rawPhone);
+  if (u.email && u.email !== email)
+    throw new AuthError(409, 'This phone number already has a different email linked. Sign in and change it under Login.');
+  if (u.email !== email)
+    run('UPDATE users SET email=?, email_verified_at=NULL WHERE id=?', email, u.id);
+  const fresh = userById(u.id);
+  if (password && !hasUserPassword(u.id)) {
+    setSecret(PW_SEC(u.id), hashPassword(String(password))); rememberSecret(String(password));
+    audit('system', 'login.password_set', `#${u.id} set a password while creating the account`);
+  }
+  let needsEmail = !fresh.email_verified_at;
+  if (needsEmail)
+    await sendEmailCode(fresh, email, 'email_verify', 'Verify your email — Message Assistant',
+      'Welcome! Please verify this email for your Message Assistant account.');
+  let needsPhone = emailPhoneVerifyRequired() && !fresh.phone_verified_at;
+  if (needsPhone) await sendPin(fresh, 'text', 'phone_verify');
+  audit('anonymous', 'account.email_linked', `#${u.id} linked an email (verification ${needsEmail ? 'sent' : 'already done'}${needsPhone ? ', phone PIN sent' : ''})`);
+  return { ...r, email, needs_email_code: needsEmail, needs_phone_code: needsPhone,
+    message: needsEmail || needsPhone
+      ? `Almost done. ${needsEmail ? 'We emailed you a 6-digit code. ' : ''}${needsPhone ? 'We also texted a PIN to your phone. ' : ''}Type ${needsEmail && needsPhone ? 'both codes' : 'the code'} to finish.`
+      : r.message };
+}
+/** Finish create-account verification (email code and/or phone PIN). Signs in when ready + approved. */
+export function verifyCreateAccount({ phone: rawPhone, email_code = '', phone_code = '' } = {}, ip, ua = '') {
+  assertEmailAllowed();
+  const phone = normalizePhone(rawPhone);
+  const u = phone ? userByPhone(phone) : null;
+  if (!u) throw new AuthError(400, 'Create the account first, then type the code.');
+  if (email_code) {
+    checkEmailCode(u, email_code, ip, 'email_verify');
+    run('UPDATE users SET email_verified_at=? WHERE id=?', now(), u.id);
+    audit('user#' + u.id, 'account.email_verified', 'email verified at account creation');
+  }
+  if (phone_code) {
+    checkEmailCode(u, phone_code, ip, 'phone_verify');
+    run('UPDATE users SET phone_verified_at=? WHERE id=?', now(), u.id);
+    audit('user#' + u.id, 'account.phone_verified', 'phone verified at account creation');
+  }
+  const fresh = userById(u.id);
+  const needsEmail = !fresh.email_verified_at;
+  const needsPhone = emailPhoneVerifyRequired() && !fresh.phone_verified_at;
+  if (needsEmail || needsPhone)
+    return { ok: true, needs_email_code: needsEmail, needs_phone_code: needsPhone,
+      message: `Still needed: ${[needsEmail && 'the emailed code', needsPhone && 'the texted PIN'].filter(Boolean).join(' and ')}.` };
+  if (fresh.status !== 'approved')
+    return { ok: true, pending: true, message: 'Verified ✓ Your account is waiting for the admin to approve it. You will get a text as soon as you are approved.' };
+  return { ok: true, ...makeSession(fresh, ip, ua, 'email account creation'), user: fresh,
+    message: 'Verified ✓ You are signed in.' };
+}
+/** Signed-in: link/change email (verification code emailed), verify, remove. */
+export async function linkEmail(userId, rawEmail) {
+  assertEmailAllowed();
+  const email = normalizeEmail(rawEmail);
+  if (!email) throw new AuthError(400, 'That email address does not look right — check it and try again.');
+  const other = userByEmail(email);
+  if (other && other.id !== Number(userId))
+    throw new AuthError(409, 'That email is already used by another account. Use a different email.');
+  const u = userById(userId);
+  run('UPDATE users SET email=?, email_verified_at=NULL WHERE id=?', email, u.id);
+  await sendEmailCode(userById(u.id), email, 'email_verify', 'Verify your email — Message Assistant',
+    'Please verify this email for your Message Assistant account.');
+  audit('user#' + u.id, 'account.email_linked', 'linked an email from the account page; verification sent');
+  return { email, verified: false, message: 'We emailed you a 6-digit code. Type it here to verify this email.' };
+}
+export function verifyEmail(userId, code, ip) {
+  assertEmailAllowed();
+  const u = userById(userId);
+  checkEmailCode(u, code, ip, 'email_verify');
+  run('UPDATE users SET email_verified_at=? WHERE id=?', now(), u.id);
+  audit('user#' + u.id, 'account.email_verified', 'email verified from the account page');
+  return { email: u.email, verified: true, message: 'Email verified ✓ You can now sign in with it.' };
+}
+export function removeEmail(userId) {
+  const u = userById(userId);
+  run('UPDATE users SET email=NULL, email_verified_at=NULL WHERE id=?', u.id);
+  audit('user#' + u.id, 'account.email_removed', 'email unlinked');
+  return { email: '', verified: false };
+}
+/** Sign in with email + password (the password is the person's own, 1.1.25). */
+export function loginWithEmailPassword(rawEmail, pw, ip, ua = '') {
+  assertEmailAllowed();
+  if (!passwordAllowed()) throw new AuthError(403, 'Password sign-in is turned off by the admin. Use another way to sign in below.');
+  const email = normalizeEmail(rawEmail);
+  if (!email) throw new AuthError(400, 'Type your email address.');
+  if (count('upass_ip', ip, now() - LIMITS.failsWindow, false) >= LIMITS.failsMax)
+    throw new AuthError(429, 'Too many wrong tries. Wait 15 minutes.');
+  const u = userByEmail(email);
+  const ok = !!(u && emailUsable(u) && u.status === 'approved'
+    && hasUserPassword(u.id) && verifyPassword(String(pw || ''), secret(PW_SEC(u.id))));
+  if (!ok) {
+    note('upass_ip', ip, 0);
+    audit('anonymous', 'login.email_password_failed', `${MAIL.maskEmail(email)} from ${ip}`);
+    if (u && u.status === 'approved' && !emailUsable(u)) assertEmailUsable(u);   // plain reason (unverified)
+    throw new AuthError(401, 'Incorrect email or password — try again. If you never set a password, sign in with an emailed code or a one-time PIN first.');
+  }
+  note('upass_ip', ip, 1);
+  return { ...makeSession(u, ip, ua, 'email + password'), user: u };
+}
+export const SAME_EMAIL = 'If that email uses this assistant, a 6-digit code is on its way to it.';
+/** Ask for an emailed sign-in code (same answer for unknown emails). */
+export async function requestEmailCode(rawEmail, ip) {
+  assertEmailAllowed();
+  if (!otpAllowed()) throw otpOff();
+  const email = normalizeEmail(rawEmail);
+  if (!email) throw new AuthError(400, 'Type your email address.');
+  if (count('ucode_ip', ip, now() - 3600000) >= LIMITS.perIpHour)
+    throw new AuthError(429, 'Too many codes asked from here. Try again in an hour.');
+  note('ucode_ip', ip);
+  const u = userByEmail(email);
+  if (!u || u.status !== 'approved' || !emailUsable(u)) {
+    audit('anonymous', 'portal.email_code_unknown', `${MAIL.maskEmail(email)} from ${ip}`);
+    return { message: SAME_EMAIL };
+  }
+  const last = get("SELECT created FROM user_codes WHERE user_id=? AND purpose='email_login' ORDER BY id DESC LIMIT 1", u.id);
+  if (last && now() - last.created < LIMITS.gap) return { message: SAME_EMAIL };
+  await sendEmailCode(u, email, 'email_login', 'Your sign-in code — Message Assistant',
+    'Here is your one-time sign-in code.');
+  audit('system', 'portal.email_code_sent', `#${u.id} by email`);
+  return { message: SAME_EMAIL };
+}
+export function verifyEmailCode(rawEmail, code, ip, ua = '') {
+  assertEmailAllowed();
+  if (!otpAllowed()) throw otpOff();
+  const u = userByEmail(rawEmail);
+  if (!u || u.status !== 'approved' || !emailUsable(u)) {
+    note('ulogin_ip', ip, 0);
+    throw new AuthError(401, "That code isn't right, or it expired — try again.");
+  }
+  checkEmailCode(u, code, ip, 'email_login');
+  return { ...makeSession(u, ip, ua, 'email code'), user: u };
+}
+/** Password reset by email (only when email + password sign-in are on). */
+export async function requestPasswordReset(rawEmail, ip) {
+  assertEmailAllowed();
+  if (!passwordAllowed()) throw new AuthError(403, 'Password sign-in is turned off by the admin.');
+  const email = normalizeEmail(rawEmail);
+  if (!email) throw new AuthError(400, 'Type your email address.');
+  if (count('ucode_ip', ip, now() - 3600000) >= LIMITS.perIpHour)
+    throw new AuthError(429, 'Too many codes asked from here. Try again in an hour.');
+  note('ucode_ip', ip);
+  const u = userByEmail(email);
+  if (u && u.status === 'approved' && emailUsable(u)) {
+    await sendEmailCode(u, email, 'password_reset', 'Reset your password — Message Assistant',
+      'You asked to reset your Message Assistant password.');
+    audit('system', 'login.password_reset_sent', `#${u.id} by email`);
+  } else audit('anonymous', 'login.password_reset_unknown', `${MAIL.maskEmail(email)} from ${ip}`);
+  return { message: SAME_EMAIL };
+}
+export function confirmPasswordReset(rawEmail, code, newPassword, ip) {
+  assertEmailAllowed();
+  if (!passwordAllowed()) throw new AuthError(403, 'Password sign-in is turned off by the admin.');
+  const pw = String(newPassword || '');
+  if (pw.length < 8) throw new AuthError(400, 'Your password needs at least 8 characters.');
+  const u = userByEmail(rawEmail);
+  if (!u || !emailUsable(u)) { note('ulogin_ip', ip, 0); throw new AuthError(401, "That code isn't right, or it expired — try again."); }
+  checkEmailCode(u, code, ip, 'password_reset');
+  setSecret(PW_SEC(u.id), hashPassword(pw)); rememberSecret(pw);
+  endUserSessions(u.id);
+  audit('user#' + u.id, 'login.password_reset', 'password reset by emailed code; other sessions signed out');
+  return { ok: true, message: 'Password changed ✓ Sign in with your email (or phone number) and the new password.' };
 }

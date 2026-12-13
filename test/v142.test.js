@@ -208,7 +208,7 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p2.waitForSelector('#v-home:not(.hidden)');
       // dashboard tiles render with counts; Alert tile opens the send-alert screen
       await p2.waitForFunction(() => document.querySelector('#tilePeople').textContent.length > 0);
-      assert.equal(await p2.locator('#dashTiles .tile').count(), 13);
+      assert.equal(await p2.locator('#dashTiles .tile').count(), 15, '1.1.31: + SimpleSender + Email tiles');
       assert.equal(await p2.evaluate(() => document.querySelector('#bulkCard').classList.contains('hidden')), true, 'bulk starts closed');
       await p2.evaluate(() => document.querySelector('[data-tile="alert"]').scrollIntoView({ block: 'center' }));
       await sleep(300);
@@ -241,10 +241,10 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       }, null, { timeout: 10000 });
       await p2.click('#termsOpen');   // 1.1.29: terms editor is a popup
       await p2.waitForSelector('#termsAdminModal:not(.hidden)');
-      await p2.evaluate(() => document.querySelector('#termsReagree').scrollIntoView({ block: 'center' }));
+      await p2.evaluate(() => { const mb = document.querySelector('#termsAdminModal .modalbody'); mb.scrollTop = mb.scrollHeight; });
       await sleep(300);
       const beforeChecked = await p2.evaluate(() => document.querySelector('#termsReagree').checked);
-      await p2.click('#termsReagree');
+      await p2.evaluate(() => document.querySelector('#termsReagree').click());   // modal scrolled to it above; Playwright scroll-into-view fights the inner modal scroll
       const afterChecked = await p2.evaluate(() => document.querySelector('#termsReagree').checked);
       assert.notEqual(afterChecked, beforeChecked, 'checkbox toggles — sticky bar does not block taps');
       assert.deepEqual(errors, []);

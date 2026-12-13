@@ -38,7 +38,7 @@ const runningUsers = new Set();
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 export function enqueueJob(userId, text, media = null, channel = 'text', chatId = null) {
-  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel, chat_id) VALUES(?, 'queued', ?, ?, ?, ?, ?, ?)", Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null, now(), now(), channel === 'whatsapp' ? 'whatsapp' : channel === 'web' ? 'web' : 'text', chatId ? Number(chatId) : null);   // 1.1.26: web = app chat (analytics); the reply still goes by text. 1.1.27: chat_id = which conversation thinks
+  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel, chat_id) VALUES(?, 'queued', ?, ?, ?, ?, ?, ?)", Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null, now(), now(), ['whatsapp', 'web', 'simplesender'].includes(channel) ? channel : 'text', chatId ? Number(chatId) : null);   // 1.1.26: web = app chat (analytics); 1.1.31: simplesender replies by SimpleSender
   setImmediate(pump);
   return Number(r.lastInsertRowid);
 }
@@ -115,7 +115,7 @@ export async function runJob(j) {
   const u = userById(j.user_id);
   if (!u || u.status !== 'approved' || (accessEnded(u) && !isAdminPhone(u.phone))) { run("UPDATE jobs SET status='cancelled', updated=? WHERE id=?", now(), j.id); return; }
   // 1.1.24: the answer goes back where the message came from (text, or their WhatsApp agent)
-  const channel = j.channel === 'whatsapp' ? 'whatsapp' : 'text';
+  const channel = ['whatsapp', 'simplesender'].includes(j.channel) ? j.channel : 'text';   // web replies still go by text, as before
   const chatId = resolveChatId(u.id, j.chat_id);   // 1.1.27: this conversation's history + replies
   const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel, chatId });
   // 1.1.4: react to their message like a human would (🔍 for a search, 🎵 for a song…) — right away, before thinking.

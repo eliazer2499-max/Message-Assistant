@@ -587,3 +587,23 @@ label .dd, .setbar .dd, .modalbody .dd, .sheetbody .dd { margin-top:6px; }
   display:flex; align-items:center; justify-content:center; font-size:21px; }
 .adminchoice b { display:block; font-size:16px; }
 .adminchoice span.desc { display:block; color:var(--muted); font-size:13px; font-weight:400; line-height:1.4; margin-top:2px; }
+
+/* 1.1.31: button feedback — no button ever looks dead (FLS: Test connection seemed to do nothing) */
+button.busy { opacity:.75; cursor:wait; }
+button.busy::before { content:""; display:inline-block; width:13px; height:13px; margin-right:8px; vertical-align:-2px;
+  border:2px solid currentColor; border-top-color:transparent; border-radius:50%; animation:btnspin .7s linear infinite; }
+@keyframes btnspin { to { transform:rotate(360deg); } }
+.loginalerticon.ok { background:#1a7f37; }
+/* 1.1.31: WhatsApp card on mobile — full-width tappable buttons, readable status */
+#waState .accrow { align-items:flex-start; }
+#waState .grow { min-width:0; overflow-wrap:anywhere; }
+@media (max-width:640px) {
+  #waCard .row { display:grid; grid-template-columns:1fr; gap:10px; }
+  #waCard .row button { width:100%; min-height:48px; font-size:16px; }
+  #waCard input { font-size:16px; min-height:48px; }
+  #waCard p { line-height:1.55; }
+}
+/* 1.1.31: bottom/side nav must stay tappable above scrolling cards */
+nav { z-index:30; }
+/* 1.1.31: modal children must not shrink — the terms textareas were overlapping the re-agree toggle */
+.modalbody > * { flex:none; }

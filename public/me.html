@@ -31,6 +31,7 @@
     </form>
     <div id="loginAlt">
       <button type="button" class="link hidden" id="showPassword">Sign in with my password</button>
+      <button type="button" class="link hidden" id="showEmail">Sign in with email</button>
       <button type="button" class="link hidden" id="googleLogin">Sign in with Google</button>
       <button type="button" class="link" id="showCreate">Create new account</button>
     </div>
@@ -39,6 +40,21 @@
       <label>Your password<input id="pPass" type="password" autocomplete="current-password" placeholder="the password you set under Login" required></label>
       <button class="primary" type="submit">Sign in</button>
       <button type="button" class="link" id="passwordBack">Back to sign in</button>
+    </form>
+    <form id="fEmail" class="hidden">
+      <label>Your email<input id="eEmail" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+      <label id="ePassWrap">Your password<input id="ePass" type="password" autocomplete="current-password" placeholder="the password you set"></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link hidden" id="eCodeAsk">Email me a one-time code instead</button>
+      <button type="button" class="link hidden" id="eResetAsk">Forgot password?</button>
+      <button type="button" class="link" id="emailBack">Back to sign in</button>
+    </form>
+    <form id="fEmailCode" class="hidden">
+      <p class="muted small" id="eCodeWords">We emailed you a 6-digit code.</p>
+      <label>6-digit code<input id="eCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
+      <label class="hidden" id="eNewPassWrap">New password (at least 8 characters)<input id="eNewPass" type="password" autocomplete="new-password"></label>
+      <button class="primary" type="submit" id="eCodeSubmit">Sign in</button>
+      <button type="button" class="link" id="emailCodeBack">Back to sign in</button>
     </form>
     <form id="fGoogleLink" class="hidden">
       <p class="muted small"><b>One more step.</b> Your account is your phone number, so type it and prove it is yours. After this, Sign in with Google takes you straight in.</p>
@@ -55,8 +71,20 @@
     <form id="fCreate" class="hidden">
       <label>Your name<input id="cName" autocomplete="name" placeholder="Your name" required></label>
       <label>Your phone number<input id="cPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <div id="cEmailWrap" class="hidden">
+        <label>Your email<input id="cEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
+        <label id="cPassWrap">Choose a password (at least 8 characters)<input id="cPass" type="password" autocomplete="new-password" placeholder="optional — or sign in with a code"></label>
+        <p class="muted small">Your account is your phone number; email is linked to it so you can also sign in with email.</p>
+      </div>
       <button class="primary" type="submit">Create new account</button>
       <button type="button" class="link" id="createBack">Back to sign in</button>
+    </form>
+    <form id="fCreateVerify" class="hidden">
+      <p class="muted small" id="cvWords">Type the code(s) we sent to finish.</p>
+      <label id="cvEmailWrap" class="hidden">Code from your email<input id="cvEmailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+      <label id="cvPhoneWrap" class="hidden">PIN from your text<input id="cvPhoneCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+      <button class="primary" type="submit">Finish</button>
+      <button type="button" class="link" id="createVerifyBack">Back to sign in</button>
     </form>
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
@@ -73,7 +101,7 @@
     <button id="logout" class="link">Sign out</button></header>
   <div class="mewrap">
     <aside class="meside">
-      <div class="mecard" id="meWho"><div class="avatar" id="meAvatar">?</div><div><b id="meName">You</b><div class="muted small" id="mePhone"></div></div></div>
+      <div class="mecard" id="meWho"><div class="avatar" id="meAvatar">?</div><div><b id="meName">You</b><div class="muted small" id="mePhone"></div><div class="muted small hidden" id="meCredits"></div></div></div>
       <div id="meNav" class="menav" role="tablist">
         <button data-v="chats" class="on" type="button"><span class="ic">💬</span><span>Chat</span></button>
         <button data-v="stuff" type="button"><span class="ic">🖼</span><span>My stuff</span></button>
@@ -173,6 +201,22 @@
         <h1 class="h1">Login</h1>
         <p class="muted">How you sign in to this page. Your account is your phone number: <b id="loginPhone"></b></p>
         <p id="loginPageMsg" class="msg"></p>
+        <div class="card acc hidden" id="creditsCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">◉</span><div><b>Credits</b><div class="muted small" id="creditsSub">For texting the assistant's number</div></div></div>
+          <p class="state" id="creditsBalance"></p>
+          <p class="muted small" id="creditsWords"></p>
+          <div id="creditsRecent" class="muted small"></div>
+        </div>
+        <div class="card acc hidden" id="emailCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">@</span><div><b>Email</b><div class="muted small">Sign in with email, linked to your number</div></div></div>
+          <p class="muted small" id="emailState"></p>
+          <label>Your email<input id="myEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
+          <div class="row wrap"><button class="primary" id="emailLinkBtn" type="button">Link this email</button><button id="emailRemoveBtn" class="hidden" type="button">Remove email</button></div>
+          <div id="emailVerifyWrap" class="hidden">
+            <label>Code from your email<input id="myEmailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+            <div class="row"><button class="primary" id="emailVerifyBtn" type="button">Verify email</button></div>
+          </div>
+        </div>
         <div class="card acc" id="pwCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">🔑</span><div><b>Your password</b><div class="muted small">Sign in with your phone number + password</div></div></div>
           <p class="muted small" id="pwState"></p>

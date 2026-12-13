@@ -277,7 +277,7 @@ test('browser: empty chat shows the greeting ONCE through several polls; setting
         first: document.querySelector('#setJump option')?.textContent,
         sticky: getComputedStyle(document.querySelector('.setbar')).position,
       }));
-      assert.equal(nav.options, 9);
+      assert.equal(nav.options, 11, '1.1.31: + SimpleSender + Email sections');
       assert.match(nav.first, /People & accounts/);
       assert.equal(nav.sticky, 'sticky');
       assert.ok(nav.overflow <= 0, 'no sideways scrolling: ' + nav.overflow);

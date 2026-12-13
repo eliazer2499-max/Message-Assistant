@@ -7,6 +7,7 @@ import { get, run, now, setting, setSetting, secret, setSecret, audit } from './
 import { hashPassword, verifyPassword, token, sha256, safeEqual } from './crypto.js';
 import { normalizePhone, isAdminPhone } from './users.js';
 import { enqueueText } from './outbox.js';
+import * as SS from './simplesender.js';   // 1.1.31: admin PIN via the OTP source
 
 export const CODE_TTL = 10 * 60000;
 export const SESSION_TTL = 12 * 3600000;
@@ -29,7 +30,7 @@ export function cleanupAttempts() { run('DELETE FROM attempts WHERE ts<?', now()
 const SAME = 'If that number belongs to the admin, a 6-digit code is on its way by text. No code within a minute? Use username + password.';
 
 /** Step 1 of phone sign-in. channelState: the Messages connection state (a code can only go out when connected). */
-export function requestCode(rawPhone, ip, channelState = 'connected') {
+export async function requestCode(rawPhone, ip, channelState = 'connected') {
   const phone = normalizePhone(rawPhone);
   if (!phone) throw new AuthError(400, 'Type the phone number with area code, e.g. +1 646 555 0100');
   const t = now();
@@ -44,9 +45,11 @@ export function requestCode(rawPhone, ip, channelState = 'connected') {
   const salt = token(12);
   run('UPDATE admin_codes SET used=1 WHERE phone=? AND used=0', phone);          // only the newest code works
   run('INSERT INTO admin_codes(phone, code_hash, created, expires) VALUES(?,?,?,?)', phone, salt + '$' + sha256(salt + code), t, t + CODE_TTL);
-  enqueueText({ toPhone: phone, text: `Your Message Assistant admin code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this text.`, kind: 'code' });
-  audit('system', 'login.code_sent', phone + (channelState !== 'connected' ? ' (Messages is not connected; the code waits until it is)' : ''));
-  return { message: SAME, ...(channelState !== 'connected' ? { hint: 'Messages is not connected right now, so the code can\'t go out yet. Use username + password.' } : {}) };
+  const sent = await SS.sendOtpText({ phone,
+    text: `Your Message Assistant admin code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this text.` });
+  audit('system', 'login.code_sent', phone + ' by ' + sent.channel +
+    (sent.channel === 'text' && channelState !== 'connected' ? ' (Messages is not connected; the code waits until it is)' : ''));
+  return { message: SAME, ...(sent.channel === 'text' && channelState !== 'connected' ? { hint: 'Messages is not connected right now, so the code can\'t go out yet. Use username + password.' } : {}) };
 }
 
 /** Step 2: the code. Returns a new session. */

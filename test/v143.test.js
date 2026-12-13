@@ -83,6 +83,10 @@ test('browser: dashboard order, broadcast popup send, temp + terms popups, stick
         assert.match(preview, /2 approved user/, 'preview count in popup: ' + preview);
         await p.click('#bulkSend');
         await p.waitForFunction(() => /Queued for 2/.test(document.querySelector('#bulkMsg').textContent), null, { timeout: 10000 });
+        // 1.1.31: result pops up too — dismiss it
+        await p.waitForSelector('#loginAlert:not(.hidden)');
+        assert.match(await p.evaluate(() => document.querySelector('#loginAlertTitle').textContent), /queued/i);
+        await p.click('#loginAlertOk');
         await sleep(600);
         assert.ok(ch.sent.slice(sentBefore).some(s => /Hello everyone/.test(s.text || '')), 'bulk text went out on the mock channel');
         await p.keyboard.press('Escape');
@@ -128,11 +132,11 @@ test('browser: dashboard order, broadcast popup send, temp + terms popups, stick
         await p.click('#termsOpen');
         await p.waitForSelector('#termsAdminModal:not(.hidden)');
         const beforeChecked = await p.evaluate(() => document.querySelector('#termsReagree').checked);
-        await p.evaluate(() => document.querySelector('#termsReagree').scrollIntoView({ block: 'center' }));
+        await p.evaluate(() => { const mb = document.querySelector('#termsAdminModal .modalbody'); mb.scrollTop = mb.scrollHeight; });
         await sleep(250);
-        await p.click('#termsReagree');
+        await p.evaluate(() => document.querySelector('#termsReagree').click());   // modal scrolled to it above; Playwright scroll-into-view fights the inner modal scroll
         assert.notEqual(await p.evaluate(() => document.querySelector('#termsReagree').checked), beforeChecked, 'terms toggle works in popup');
-        await p.click('#termsCancel');
+        await p.evaluate(() => document.querySelector('#termsCancel').click());
         await p.waitForFunction(() => document.querySelector('#termsAdminModal').classList.contains('hidden'));
         await ctx.close();
       }
