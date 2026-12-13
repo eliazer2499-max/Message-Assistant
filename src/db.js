@@ -77,7 +77,24 @@ export function openDb(file) {
   db.exec(`CREATE TABLE IF NOT EXISTS vault_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'login', site TEXT, username TEXT, created INTEGER, updated INTEGER)`);
   add('outbox', 'parts_done', 'INTEGER DEFAULT 0'); add('outbox', 'check_at', 'INTEGER'); add('outbox', 'checks', 'INTEGER DEFAULT 0'); add('outbox', 'check_text', 'TEXT');
-  if (get('PRAGMA user_version').user_version < 2) db.exec('PRAGMA user_version=2');
+  // 1.1.24: user accounts + WhatsApp agent connect. The person's row is the account (same history,
+  // notes, reminders, vault, own keys — nothing is wiped or moved). The WhatsApp token itself is
+  // sealed in secrets ('whatsapp_token_<id>'); these columns hold only status + poll offset.
+  add('users', 'account', 'INTEGER DEFAULT 0');
+  add('users', 'whatsapp_status', 'TEXT'); add('users', 'whatsapp_offset', 'TEXT');
+  add('users', 'whatsapp_connected_at', 'INTEGER'); add('users', 'whatsapp_error', 'TEXT');
+  add('jobs', 'channel', "TEXT DEFAULT 'text'");       // where the answer goes: text | whatsapp | web
+  add('outbox', 'channel', "TEXT DEFAULT 'text'");     // whatsapp rows are sent by whatsapp.js, never gmweb
+  // 1.1.25: brain key policy per person (NULL/'default' = follow the admin default), Google sign-in
+  // linked to the phone-number account (google_sub is Google's stable id for that person; the
+  // person's own login password hash is sealed in secrets as 'user_password_hash_<id>').
+  add('users', 'key_policy', 'TEXT');
+  add('users', 'google_sub', 'TEXT'); add('users', 'google_email', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
+  // a Google sign-in that is not linked to a number yet waits here (hashed token, 15 minutes)
+  // until the person proves their phone number with a PIN or the temporary password
+  db.exec(`CREATE TABLE IF NOT EXISTS google_pending_links (id TEXT PRIMARY KEY, sub TEXT NOT NULL, email TEXT, name TEXT, created INTEGER, expires INTEGER)`);
+  if (get('PRAGMA user_version').user_version < 3) db.exec('PRAGMA user_version=3');
   return db;
 }
 
@@ -124,6 +141,12 @@ export const DEFAULTS = {
   sites_quota_mb: '50',                         // per person: workspace + published sites
   sites_max: '5',                               // published sites per person
  portal_enabled: '1',                          // 1.0.2: people can sign in to their own web chat
+  new_accounts_approval: '1',                   // 1.1.24: 1 = a new account (or first text) waits for admin approval; 0 = in right away
+  whatsapp_connect_enabled: '1',                // 1.1.24: people may connect WhatsApp (their own agent token) — admin switch, like Google connect
+  brain_key_policy: 'both',                     // 1.1.25: whose AI keys answer by default: system | own | both (own first, system backup = today's behavior)
+  login_otp_enabled: '1',                       // 1.1.25: people may sign in with a one-time PIN (text / WhatsApp) — today's way
+  login_password_enabled: '1',                  // 1.1.25: people may create their own password and sign in with phone + password
+  login_google_enabled: '0',                    // 1.1.25: "Sign in with Google" (needs the one-time Google key below before it can work)
   update_notify: '1',                           // 1.0.2: text the admin once when a new version is out
 };
 export function setting(k) {

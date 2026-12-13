@@ -250,7 +250,7 @@ body.me #app:not(.hidden) { display:flex; flex-direction:column; height:100vh; h
 .mewrap { flex:1; display:flex; flex-direction:column; min-height:0; }
 .meside { display:flex; align-items:center; gap:8px; padding:8px 12px; background:var(--card); border-bottom:1px solid var(--line); flex-wrap:wrap; }
 .mecard { display:none; }
-.menav { display:flex; gap:6px; }
+.menav { display:flex; gap:6px; flex-wrap:wrap; }  /* 1.1.25: Chat / Brain / Connected accounts / Login wrap on a phone */
 .menav button { display:flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--bg); color:var(--ink); border-radius:999px; padding:7px 14px; min-height:38px; font-size:14px; font-weight:600; }
 .menav button.on { background:var(--pri); color:var(--pri-ink); border-color:var(--pri); }
 .menav .ic { font-size:15px; line-height:1; }
@@ -264,7 +264,7 @@ body.me #app:not(.hidden) { display:flex; flex-direction:column; height:100vh; h
 #v-chats .chat { flex:1; }
 .daysep { align-self:center; font-size:12px; font-weight:600; color:var(--muted); background:var(--soft); border-radius:999px; padding:3px 12px; margin:10px 0 4px; }
 .earlier { align-self:center; margin:4px 0 8px; }
-#v-accounts { overflow-y:auto; }
+#v-accounts, #v-brain, #v-login { overflow-y:auto; }
 .accpage { width:100%; max-width:720px; margin:0 auto; padding:18px 14px 40px; }
 .accpage .h1 { font-size:22px; margin:4px 0 6px; }
 .card.acc { margin-top:14px; }
@@ -304,3 +304,9 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
   .accpage { padding:32px 32px 56px; }
   .accpage .h1 { font-size:28px; }
 }
+
+/* 1.1.25 redesign: settings sections + login alternatives */
+.setintro { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.setintro h2 { margin:0; }
+#loginAlt button.link { display:block; margin:10px auto 0; }
+.warnline { color:var(--warn); font-weight:600; }

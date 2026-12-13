@@ -33,5 +33,10 @@ export const cfg = {
   healthMs: int(env.MSA_HEALTH_MS, 30000),
   tickMs: int(env.MSA_TICK_MS, 20000),            // reminders
   countryCode: env.MSA_COUNTRY_CODE || '1',       // for numbers written without +
+  // 1.1.24: WhatsApp Agents (each person pastes their own agent token; see whatsapp.js)
+  whatsappBase: (env.MSA_WHATSAPP_BASE || 'https://api.whatsapp.com/agent/v1').replace(/\/+$/, ''),
+  whatsappPollSeconds: int(env.MSA_WHATSAPP_POLL_SECONDS, 25),   // long-poll hold asked of Meta
+  whatsappPollGapMs: int(env.MSA_WHATSAPP_POLL_GAP_MS, 4000),    // min gap between polls (limit ~15/min)
+  whatsappBackoffMs: int(env.MSA_WHATSAPP_BACKOFF_MS, 15000),    // wait after a failed poll
 };
 export function isHttps() { return cfg.publicUrl.startsWith('https://'); }

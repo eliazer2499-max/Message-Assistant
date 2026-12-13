@@ -28,7 +28,7 @@ test('sign-in pages and dashboard carry the 1.0.5 layout: brand panel, one sign-
   for (const p of ['/', '/me']) assert.match(await (await get(p)).text(), /name="theme-color" content="#0f172a"/, p);
   const me = await (await get('/me')).text();
   assert.match(me, /class="screen auth hidden"[\s\S]*class="authside"[\s\S]*id="lTitle"[\s\S]*class="card narrow authcard"/);
-  assert.match(me, /id="fPhone"[\s\S]*Text me a code[\s\S]*id="fCode"[\s\S]*6-digit code/);
+  assert.match(me, /id="fPhone"[\s\S]*Send me a one-time PIN[\s\S]*Create new account[\s\S]*id="fCode"[\s\S]*6-digit code/);   // 1.1.24: PIN wording + create-account
   const css = await (await get('/style.css')).text();
   assert.match(css, /@media \(min-width:900px\)/);
   assert.match(css, /grid-template-columns:240px minmax\(0,1fr\)/);

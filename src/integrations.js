@@ -50,6 +50,24 @@ export function setGoogleClient({ client_id, client_secret }, actor = 'admin') {
 // the admin's system client; per-person Google *client* keys (1.1.3) were a misunderstanding and are gone —
 // the "own keys" Abish asked for are the AI brain keys (see aikeys.js: allow_own_ai_keys).
 export const googleEnabled = () => setting('google_connect_enabled') !== '0';
+// 1.1.25: "Sign in with Google" is its own admin switch. It uses the same one-time Google key
+// (the app's ID card, not an account); without that key it cannot work and no button is shown.
+export const googleLoginEnabled = () => setting('login_google_enabled') === '1';
+export const googleLoginReady = () => googleLoginEnabled() && googleSetup().ready;
+
+/** Start a Google sign-in (identity only: who is this?). The account itself is a phone number —
+ *  portal.js links this Google identity to a number only after the number is proven. */
+export function startGoogleLogin() {
+  if (!googleLoginEnabled()) throw Object.assign(new Error('Google sign-in is turned off by the admin.'), { status: 409 });
+  const st = googleSetup();
+  if (!st.ready) throw Object.assign(new Error('Google sign-in is not set up yet. The admin adds the one-time Google key in Settings → Google.'), { status: 409 });
+  run('DELETE FROM oauth_states WHERE created<?', now() - 60 * 60000);
+  const state = crypto.randomBytes(24).toString('base64url');
+  run('INSERT INTO oauth_states(state, user_id, provider, created, back) VALUES(?,?,?,?,?)', state, 0, 'google_login', now(), '/me');
+  const q = new URLSearchParams({ client_id: st.client_id, redirect_uri: st.redirect_uri, response_type: 'code',
+    scope: 'openid email profile', access_type: 'online', prompt: 'select_account', state });
+  return { url: G.auth() + '?' + q.toString() };
+}
 
 // ---------- a person connects ----------
 export function list(userId) {
@@ -81,8 +99,16 @@ export async function finishGoogle({ code, state, error }) {
   if (!row || now() - row.created > 60 * 60000) throw Object.assign(new Error('This connect link is old. Go back and tap Connect Google again.'), { status: 400 });
   if (error) throw Object.assign(new Error(error === 'access_denied' ? 'You said no on the Google page, so nothing was connected.' : 'Google said: ' + String(error).slice(0, 80)), { status: 400, back: row.back });
   const tok = await postForm(G.token(), { code: String(code || ''), client_id: setting('google_client_id'), client_secret: secret(SEC_CLIENT) || '', redirect_uri: redirectUri(), grant_type: 'authorization_code' });
-  let account = '';
-  try { const r = await fetch(G.userinfo(), { headers: { Authorization: 'Bearer ' + tok.access_token }, signal: AbortSignal.timeout(15000) }); const j = await r.json(); if (r.ok) account = String(j.email || '').slice(0, 200) || (j.sub ? 'google:' + String(j.sub).slice(0, 24) : ''); } catch {}
+  let account = '', sub = '', gname = '';
+  try { const r = await fetch(G.userinfo(), { headers: { Authorization: 'Bearer ' + tok.access_token }, signal: AbortSignal.timeout(15000) }); const j = await r.json();
+    if (r.ok) { account = String(j.email || '').slice(0, 200); sub = String(j.sub || '').slice(0, 255); gname = String(j.name || '').slice(0, 80);
+      if (!account && sub) account = 'google:' + sub.slice(0, 24); } } catch {}
+  // 1.1.25: a sign-in, not a connect — hand the identity to portal.js, which links it to a
+  // phone-number account (after the number is proven) or signs that account straight in.
+  if (row.provider === 'google_login') {
+    if (!sub) throw Object.assign(new Error('Google did not tell us who that was, so nobody was signed in. Tap Sign in with Google and try again.'), { status: 502, back: '/me' });
+    return { back: '/me', login: true, sub, email: account.startsWith('google:') ? '' : account, name: gname };
+  }
   // 1.1.1: never save a connection with an empty account: the UNIQUE(user, provider, account) row then collided on
   // the NEXT connect and the whole connect failed with "Something went wrong". Say so plainly instead.
   if (!account) throw Object.assign(new Error('Google did not tell us which account that was, so nothing was saved. Tap Connect Google and try again.'), { status: 502, back: row.back });
@@ -94,6 +120,9 @@ export async function finishGoogle({ code, state, error }) {
   rememberSecret(tok.access_token); if (tok.refresh_token) rememberSecret(tok.refresh_token);
   run("UPDATE connections SET status='connected', scopes=?, updated=?, error=NULL WHERE id=?", tok.scope || '', t, id);
   audit('user#' + row.user_id, 'connect.google', account ? account.replace(/^(.).*(@.*)$/, '$1…$2') : 'connected');
+  // 1.1.25: connecting Google while signed in also proves this Google identity belongs to this
+  // number, so "Sign in with Google" can find the account later (only if not linked elsewhere).
+  if (sub) { try { run('UPDATE users SET google_sub=?, google_email=? WHERE id=? AND google_sub IS NULL', sub, account.startsWith('google:') ? '' : account, row.user_id); } catch {} }
   return { back: row.back, account };
 }
 export async function disconnect(userId, connId) {

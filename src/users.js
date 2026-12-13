@@ -48,10 +48,13 @@ export function arrive({ phone, convId = '', name = '', text = '' }) {
     let u = get('SELECT * FROM users WHERE phone=?', key) || (convId ? get('SELECT * FROM users WHERE conv_id=?', String(convId)) : null);
     let isNew = false;
     if (!u) {
-      const r = run('INSERT INTO users(phone, conv_id, name, status, created, last_seen, first_text) VALUES(?,?,?,?,?,?,?)',
-        key, convId ? String(convId) : null, String(name || '').slice(0, 80), 'pending', now(), now(), String(text || '').slice(0, 300));
+      // 1.1.24: the admin decides whether new people need approval (Settings). Default ON = invite-only,
+      // exactly as before. OFF = a new account / first text is in right away. Existing people never change.
+      const auto = setting('new_accounts_approval') === '0';
+      const r = run('INSERT INTO users(phone, conv_id, name, status, created, last_seen, first_text, approved_at) VALUES(?,?,?,?,?,?,?,?)',
+        key, convId ? String(convId) : null, String(name || '').slice(0, 80), auto ? 'approved' : 'pending', now(), now(), String(text || '').slice(0, 300), auto ? now() : null);
       u = userById(Number(r.lastInsertRowid)); isNew = true;
-      audit('system', 'user.new', `${key} is waiting for approval`);
+      audit('system', 'user.new', auto ? `${key} joined (approval off)` : `${key} is waiting for approval`);
     } else {
       run('UPDATE users SET last_seen=?, conv_id=COALESCE(?, conv_id), name=CASE WHEN COALESCE(name,\'\')=\'\' THEN ? ELSE name END WHERE id=?',
         now(), convId ? String(convId) : null, String(name || '').slice(0, 80), u.id);
@@ -77,7 +80,10 @@ export function publicUser(u) {
   let settings = {}; try { settings = JSON.parse(u.settings || '{}'); } catch {}
   return { id: u.id, phone: u.phone.startsWith('conv:') ? '' : u.phone, label: u.name || u.phone, name: u.name || '', status: u.status,
     created: u.created, approved_at: u.approved_at, last_seen: u.last_seen, paused: !!u.paused, daily_limit: u.daily_limit, settings,
-    first_text: u.first_text || '', access_until: u.access_until || null, access_ended: accessEnded(u) };
+    first_text: u.first_text || '', access_until: u.access_until || null, access_ended: accessEnded(u),
+    account: !!u.account, whatsapp: u.whatsapp_status || null,   // 1.1.24: status only — the token is never shown
+    key_policy: ['system', 'own', 'both'].includes(u.key_policy) ? u.key_policy : 'default',   // 1.1.25: Brain override
+    google_linked: !!u.google_sub };   // 1.1.25: status only — never the Google id itself
 }
 
 export function approve(id, actor = 'admin') {
@@ -132,6 +138,12 @@ export function updateUser(id, b = {}) {
   if (b.name !== undefined) run('UPDATE users SET name=? WHERE id=?', String(b.name).slice(0, 80), u.id);
   if (b.daily_limit !== undefined) run('UPDATE users SET daily_limit=? WHERE id=?', b.daily_limit === null || b.daily_limit === '' ? null : Math.max(0, parseInt(b.daily_limit, 10) || 0), u.id);
   if (b.paused !== undefined) run('UPDATE users SET paused=? WHERE id=?', b.paused ? 1 : 0, u.id);
+  if (b.key_policy !== undefined) {   // 1.1.25: per-person Brain override (People → person → Settings)
+    const v = String(b.key_policy);
+    if (!['default', 'system', 'own', 'both'].includes(v)) throw Object.assign(new Error('Unknown choice for whose AI keys answer'), { status: 400 });
+    run('UPDATE users SET key_policy=? WHERE id=?', v === 'default' ? null : v, u.id);
+    audit('admin', 'user.key_policy', `${u.phone}: ${v === 'default' ? 'follow the admin default' : v}`);
+  }
   if (b.settings && typeof b.settings === 'object') setUserSettings(u.id, b.settings);
   return userById(u.id);
 }

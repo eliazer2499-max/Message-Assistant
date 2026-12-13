@@ -26,8 +26,8 @@ export async function picture(userId, dir, opts = {}) {
   }
 }
 /** Queue a picture for someone (then the text, if any). */
-export function sendPicture({ userId = null, toPhone = null, media, text = '', kind = 'reply' }) {
-  return enqueueText({ userId, toPhone, text: text || ' ', kind, media: media.file, mediaUrl: media.url });
+export function sendPicture({ userId = null, toPhone = null, media, text = '', kind = 'reply', channel = 'text' }) {
+  return enqueueText({ userId, toPhone, text: text || ' ', kind, media: media.file, mediaUrl: media.url, channel });
 }
 
 // a picture of this project already reached the person and nothing changed since → the question goes without a second one
@@ -47,14 +47,14 @@ function recentPicture(r) {
 // ---------- the question to the person ----------
 const q = (r, many) => `Publish "${r.site}" at ${S.siteUrl(r.public_name)} ?\nReply YES${many ? ' S' + r.id : ''} to publish${many ? '' : ', or NO'}.`;
 /** Called by the agent after its answer, for each request the job filed. pic = a picture already sent this turn. */
-export async function askUser(r, { picSent = false } = {}) {
+export async function askUser(r, { picSent = false, channel = 'text' } = {}) {
   const many = S.waitingForUser(r.user_id).length > 1;
   const text = q(r, many);
   if (!picSent && !recentPicture(r)) {
     const p = await picture(r.user_id, S.inProject(r.user_id, r.project, r.folder || '.'));
-    if (p.media) { run('UPDATE site_requests SET shot_token=? WHERE id=?', p.media.token, r.id); sendPicture({ userId: r.user_id, media: p.media }); }
+    if (p.media) { run('UPDATE site_requests SET shot_token=? WHERE id=?', p.media.token, r.id); sendPicture({ userId: r.user_id, media: p.media, channel }); }
   }
-  enqueueText({ userId: r.user_id, text, kind: 'reply' });
+  enqueueText({ userId: r.user_id, text, kind: 'reply', channel });
   addMessage(r.user_id, 'assistant', text);
   return text;
 }
@@ -88,7 +88,7 @@ function pick(list, d) {
 }
 
 /** A text from an approved person. Returns true when it was a publish decision (then the AI does not run). */
-export async function handleUserText(user, text, { isAdmin = false } = {}) {
+export async function handleUserText(user, text, { isAdmin = false, channel = 'text' } = {}) {
   const d = parseDecision(text);
   if (!d) return false;
   const own = S.waitingForUser(user.id);
@@ -96,39 +96,39 @@ export async function handleUserText(user, text, { isAdmin = false } = {}) {
   if (!own.length && !adminQ.length) {
     if (/^(yes|y|no|n|approve|publish)$/i.test(String(text).trim().replace(/[.!]+$/, ''))) {
       const ex = get("SELECT * FROM site_requests WHERE user_id=? AND status='expired' AND updated>? ORDER BY id DESC LIMIT 1", user.id, now() - 2 * 3600 * 1000);
-      if (ex) { enqueueText({ userId: user.id, text: `That request ran out (30 min). Ask me again to publish "${ex.site}".`, kind: 'notice' }); return true; }
+      if (ex) { enqueueText({ userId: user.id, text: `That request ran out (30 min). Ask me again to publish "${ex.site}".`, kind: 'notice', channel }); return true; }
     }
     return false;
   }
   addMessage(user.id, 'user', text);
   const all2 = [...own.map(r => ({ ...r, kind: 'own' })), ...adminQ.map(r => ({ ...r, kind: 'admin' }))].sort((a, b) => a.id - b.id);
   const p = pick(all2, d);
-  if (p.ask) { say(user.id, p.ask); return true; }
-  if (!p.r) { say(user.id, `There is no waiting request S${d.id}.`); return true; }
+  if (p.ask) { say(user.id, p.ask, channel); return true; }
+  if (!p.r) { say(user.id, `There is no waiting request S${d.id}.`, channel); return true; }
   if (p.r.kind === 'admin') { await adminDecide(p.r.id, d.yes, 'admin (by text)', { replyTo: user.id }); return true; }
-  await userDecide(p.r, d.yes, user);
+  await userDecide(p.r, d.yes, user, channel);
   return true;
 }
-function say(userId, text) { enqueueText({ userId, text, kind: 'notice' }); addMessage(userId, 'assistant', text); }
+function say(userId, text, channel = 'text') { enqueueText({ userId, text, kind: 'notice', channel }); addMessage(userId, 'assistant', text); }
 
-export async function userDecide(r, yes, user) {
-  if (!yes) { S.setStatus(r.id, 'cancelled', 'user#' + user.id); audit('user#' + user.id, 'site.cancelled', `S${r.id} ${r.public_name}`); say(user.id, 'OK, not published.'); return 'cancelled'; }
-  if (!S.allowed(user)) { S.setStatus(r.id, 'cancelled', 'system'); say(user.id, 'Building sites is turned off here, so nothing was published.'); return 'off'; }
+export async function userDecide(r, yes, user, channel = 'text') {
+  if (!yes) { S.setStatus(r.id, 'cancelled', 'user#' + user.id); audit('user#' + user.id, 'site.cancelled', `S${r.id} ${r.public_name}`); say(user.id, 'OK, not published.', channel); return 'cancelled'; }
+  if (!S.allowed(user)) { S.setStatus(r.id, 'cancelled', 'system'); say(user.id, 'Building sites is turned off here, so nothing was published.', channel); return 'off'; }
   try {
     S.stage(r);
     if (S.approvalOn() && !S.isAdminUser(user)) {
       run("UPDATE site_requests SET status='ask_admin', updated=? WHERE id=?", now(), r.id);
       audit('user#' + user.id, 'site.to_admin', `S${r.id} ${r.public_name}`);
-      say(user.id, 'Waiting for admin approval. I\'ll text you when it\'s decided.');
+      say(user.id, channel === 'whatsapp' ? 'Waiting for admin approval. I will tell you here when it is decided.' : "Waiting for admin approval. I'll text you when it's decided.", channel);
       notifyAdmins(S.requestById(r.id)).catch(e => log('sites', 'admin notice failed:', e.message));
       return 'ask_admin';
     }
     const url = S.goLive(S.requestById(r.id), 'user#' + user.id);
-    say(user.id, `Live: ${url}`);
+    say(user.id, `Live: ${url}`, channel);
     return 'published';
   } catch (e) {
     S.setStatus(r.id, 'failed', 'system');
-    say(user.id, 'Not published: ' + String(e.message || e).slice(0, 200));
+    say(user.id, 'Not published: ' + String(e.message || e).slice(0, 200), channel);
     return 'failed';
   }
 }

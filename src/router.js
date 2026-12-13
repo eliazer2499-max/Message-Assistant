@@ -28,36 +28,53 @@ export function welcomeText() { return String(setting('welcome_text') || '').rep
 export function approveAndWelcome(id, actor = 'admin') {
   const before = userById(id);
   const u = approve(id, actor);
-  if (before && before.status !== 'approved') enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome' });
+  if (before && before.status !== 'approved') {
+    // 1.1.24: someone who only ever connected WhatsApp hears it there; everyone else by text, as before
+    const waOnly = u.whatsapp_status === 'connected' && !u.conv_id && setting('whatsapp_connect_enabled') !== '0';
+    enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: waOnly ? 'whatsapp' : 'text' });
+  }
   return u;
 }
 
 export async function handleIncoming(m) {
+  // 1.1.24: channel = where this came from and where the answer goes ('text' | 'whatsapp' | 'web').
+  // A WhatsApp message already knows its person (their own agent token), so it carries userId.
+  const channel = m.channel === 'whatsapp' ? 'whatsapp' : 'text';
+  const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel });
   const text = String(m.text || '').trim();
   // 1.1.11: a message can be ONLY media (a voice note, a picture) — it is not "empty"
   const media = Array.isArray(m.media) ? m.media.filter(x => x && x.data && x.kind) : [];
   if (!text && !media.length && !m.mediaFailed) return { action: 'empty' };
   if (m.extId && !seenOnce('in:' + m.extId)) return { action: 'duplicate' };
   const shownText = text || KIND_LABEL[media[0]?.kind || m.mediaFailed] || '[File]';   // what history / the waiting reply call this message
-  const phone = normalizePhone(m.phone) || normalizePhone(m.name);
+  const known = m.userId ? userById(m.userId) : null;
+  const phone = known ? known.phone : (normalizePhone(m.phone) || normalizePhone(m.name));
   const admin = phone && isAdminPhone(phone);
-  if (admin) {
+  if (admin && !known) {
     const ex = userByPhone(phone);
     if (!ex) { arrive({ phone, convId: m.convId, name: 'Admin', text: shownText }); }
     const u0 = userByPhone(phone);
     if (u0 && u0.status !== 'approved') approve(u0.id, 'system');
-    if (text) {
-      // 1.0.2: YES / NO for a site waiting for the admin (or the admin's own publish question)
-      const ua = userByPhone(phone);
-      if (ua && await siteDecision(ua, text, { isAdmin: true })) { arrive({ phone, convId: m.convId, name: m.name, text }); return { action: 'site_decision' }; }
-      const cmd = adminCommand(text);
-      if (cmd) { arrive({ phone, convId: m.convId, name: m.name, text }); enqueueText({ userId: userByPhone(phone).id, text: cmd, kind: 'admin' }); return { action: 'admin_command' }; }
-    }
   }
-  const { user, action, isNew } = arrive({ phone, convId: m.convId, name: m.name, text: shownText });
+  if (admin && text) {
+    // 1.0.2: YES / NO for a site waiting for the admin (or the admin's own publish question)
+    const ua = known || userByPhone(phone);
+    if (ua && await siteDecision(ua, text, { isAdmin: true, channel })) { if (!known) arrive({ phone, convId: m.convId, name: m.name, text }); return { action: 'site_decision' }; }
+    const cmd = adminCommand(text);
+    if (cmd) { if (!known) arrive({ phone, convId: m.convId, name: m.name, text }); reply(ua.id, cmd, 'admin'); return { action: 'admin_command' }; }
+  }
+  let user, action, isNew = false;
+  if (known) {
+    // 1.1.24: WhatsApp — the person is known by their token; same approval/paused rules as texting
+    run('UPDATE users SET last_seen=? WHERE id=?', now(), known.id);
+    user = userById(known.id);
+    action = user.status === 'approved' ? 'run' : 'quiet';
+  } else {
+    ({ user, action, isNew } = arrive({ phone, convId: m.convId, name: m.name, text: shownText }));
+  }
   if (!user) return { action: 'ignored' };
   if (action === 'wait') {
-    enqueueText({ userId: user.id, text: setting('waiting_text'), kind: 'waiting' });
+    reply(user.id, setting('waiting_text'), 'waiting');
     alert('info', `New person waiting for approval: ${publicUser(user).label} (#${user.id}). First message: "${shownText.slice(0, 120)}". Approve in the dashboard, or reply APPROVE ${user.id} / BLOCK ${user.id}.`, { key: 'new-user-' + user.id });
     return { action, user };
   }
@@ -66,7 +83,7 @@ export async function handleIncoming(m) {
   if (accessEnded(user) && !isAdminPhone(user.phone)) {
     if (!user.expired_notice_sent) {
       run('UPDATE users SET expired_notice_sent=1 WHERE id=?', user.id);
-      enqueueText({ userId: user.id, text: expiredText(), kind: 'notice' });
+      reply(user.id, expiredText());
       audit('system', 'user.access_ended', `#${user.id}: told once`);
     }
     return { action: 'access_ended', user };
@@ -74,25 +91,25 @@ export async function handleIncoming(m) {
   const word = text.toUpperCase().replace(/[^A-Z ]/g, '').trim();
   // 1.0.2: commands are kept for the person's web chat (not shown to the AI)
   if (['STOP', 'PAUSE', 'START', 'UNPAUSE', 'HELP', 'MENU', 'RESET', 'NEW CHAT', 'NOTES', 'MEMORY', 'FORGET ALL'].includes(word) || /^forget\s+#?\d+$/i.test(text)) addMessage(user.id, 'user_cmd', text, m.extId || null);
-  if (word === 'STOP' || word === 'PAUSE') { run('UPDATE users SET paused=1 WHERE id=?', user.id); enqueueText({ userId: user.id, text: 'Paused. I won\'t answer until you text START.', kind: 'notice' }); return { action: 'paused', user }; }
-  if (word === 'START' || word === 'UNPAUSE') { run('UPDATE users SET paused=0 WHERE id=?', user.id); enqueueText({ userId: user.id, text: 'I\'m back on. Ask me anything!', kind: 'notice' }); return { action: 'started', user }; }
+  if (word === 'STOP' || word === 'PAUSE') { run('UPDATE users SET paused=1 WHERE id=?', user.id); reply(user.id, 'Paused. I won\'t answer until you text START.'); return { action: 'paused', user }; }
+  if (word === 'START' || word === 'UNPAUSE') { run('UPDATE users SET paused=0 WHERE id=?', user.id); reply(user.id, 'I\'m back on. Ask me anything!'); return { action: 'started', user }; }
   if (user.paused) return { action: 'paused_quiet', user };
-  if (text && await siteDecision(user, text)) return { action: 'site_decision', user };      // 1.0.2: the one YES for a publish
-  if (word === 'HELP' || word === 'MENU') { enqueueText({ userId: user.id, text: HELP(setting('assistant_name') || PRODUCT), kind: 'notice' }); return { action: 'help', user }; }
-  if (word === 'RESET' || word === 'NEW CHAT') { clearHistory(user.id); enqueueText({ userId: user.id, text: 'Fresh start. Your notes and reminders are kept (text NOTES to see them).', kind: 'notice' }); return { action: 'reset', user }; }
+  if (text && await siteDecision(user, text, { channel })) return { action: 'site_decision', user };      // 1.0.2: the one YES for a publish
+  if (word === 'HELP' || word === 'MENU') { reply(user.id, HELP(setting('assistant_name') || PRODUCT)); return { action: 'help', user }; }
+  if (word === 'RESET' || word === 'NEW CHAT') { clearHistory(user.id); reply(user.id, 'Fresh start. Your notes and reminders are kept (text NOTES to see them).'); return { action: 'reset', user }; }
   if (word === 'NOTES' || word === 'MEMORY') {
     const notes = all('SELECT id, fact FROM memory WHERE user_id=? ORDER BY id LIMIT 30', user.id);
-    enqueueText({ userId: user.id, text: notes.length ? 'What I remember about you:\n' + notes.map(n => `${n.id}. ${n.fact}`).join('\n') + '\n\nText "forget 3" (any number) or FORGET ALL.' : 'I have no notes about you yet.', kind: 'notice' });
+    reply(user.id, notes.length ? 'What I remember about you:\n' + notes.map(n => `${n.id}. ${n.fact}`).join('\n') + '\n\nText "forget 3" (any number) or FORGET ALL.' : 'I have no notes about you yet.');
     return { action: 'notes', user };
   }
-  if (word === 'FORGET ALL') { const n = run('DELETE FROM memory WHERE user_id=?', user.id).changes; enqueueText({ userId: user.id, text: `Done, I deleted ${n} note(s) about you.`, kind: 'notice' }); return { action: 'forget_all', user }; }
+  if (word === 'FORGET ALL') { const n = run('DELETE FROM memory WHERE user_id=?', user.id).changes; reply(user.id, `Done, I deleted ${n} note(s) about you.`); return { action: 'forget_all', user }; }
   const f = /^forget\s+#?(\d+)$/i.exec(text);
-  if (f) { const n = run('DELETE FROM memory WHERE user_id=? AND id=?', user.id, Number(f[1])).changes; enqueueText({ userId: user.id, text: n ? 'Deleted that note.' : 'I could not find that note (text NOTES to see the numbers).', kind: 'notice' }); return { action: 'forget', user }; }
+  if (f) { const n = run('DELETE FROM memory WHERE user_id=? AND id=?', user.id, Number(f[1])).changes; reply(user.id, n ? 'Deleted that note.' : 'I could not find that note (text NOTES to see the numbers).'); return { action: 'forget', user }; }
 
   addUsage(user.id, 'messages');
   const lim = dailyLimit(user), used = usageOf(user.id).messages;
   if (lim > 0 && used > lim) {
-    if (used === lim + 1) enqueueText({ userId: user.id, text: `You've reached today's limit of ${lim} messages. It resets at midnight.`, kind: 'notice' });
+    if (used === lim + 1) reply(user.id, `You've reached today's limit of ${lim} messages. It resets at midnight.`);
     return { action: 'limit', user };
   }
   addMessage(user.id, 'user', shownText, m.extId || null);
@@ -123,7 +140,7 @@ export async function handleIncoming(m) {
     }
     if (!jobMedia.length) { jobMedia = null; jobText = shownText + couldNotOpen(media[0].kind); }
   } else if (m.mediaFailed) jobText = shownText + couldNotOpen(m.mediaFailed);
-  const jobId = enqueueJob(user.id, jobText, jobMedia);
+  const jobId = enqueueJob(user.id, jobText, jobMedia, channel);
   return { action: 'run', user, jobId };
 }
 

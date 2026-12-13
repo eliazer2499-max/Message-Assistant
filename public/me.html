@@ -20,10 +20,51 @@
   <div class="card narrow authcard">
     <img src="/icon.svg?v=__V__" class="logo big" width="72" height="72" alt="">
     <h1 class="authtitle">Sign in</h1>
-    <p class="muted authsub">We text a 6-digit code to your phone.</p>
+    <p class="muted authsub" id="loginSub">We send a 6-digit one-time PIN to your phone.</p>
     <form id="fPhone">
       <label>Your phone number<input id="lPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
-      <button class="primary" type="submit">Text me a code</button>
+      <button class="primary" type="submit">Send me a one-time PIN</button>
+      <div id="pinChoose" class="hidden">
+        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
+        <div class="row"><button type="button" id="pinWa">WhatsApp</button><button type="button" id="pinText">Text</button></div>
+      </div>
+    </form>
+    <div id="loginAlt">
+      <button type="button" class="link hidden" id="showPassword">Sign in with my password</button>
+      <button type="button" class="link hidden" id="googleLogin">Sign in with Google</button>
+      <button type="button" class="link" id="showCreate">Create new account</button>
+      <button type="button" class="link" id="showTemp">Use a temporary password</button>
+    </div>
+    <form id="fPassword" class="hidden">
+      <label>Your phone number<input id="pPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <label>Your password<input id="pPass" type="password" autocomplete="current-password" placeholder="the password you set under Login" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link" id="passwordBack">Back to sign in</button>
+    </form>
+    <form id="fGoogleLink" class="hidden">
+      <p class="muted small"><b>One more step.</b> Your account is your phone number, so type it and prove it is yours. After this, Sign in with Google takes you straight in.</p>
+      <label>Your phone number<input id="glPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <button type="button" id="glSendPin">Send me a one-time PIN</button>
+      <div id="glChoose" class="hidden">
+        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
+        <div class="row"><button type="button" id="glWa">WhatsApp</button><button type="button" id="glText">Text</button></div>
+      </div>
+      <label>6-digit code<input id="glCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+      <label>…or the temporary password from the admin<input id="glTemp" type="password" autocomplete="off" placeholder="only if the admin gave you one"></label>
+      <button class="primary" type="submit">Link Google to my number</button>
+      <button type="button" class="link" id="glBack">Back to sign in</button>
+    </form>
+    <form id="fCreate" class="hidden">
+      <label>Your name<input id="cName" autocomplete="name" placeholder="Your name" required></label>
+      <label>Your phone number<input id="cPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <button class="primary" type="submit">Create new account</button>
+      <button type="button" class="link" id="createBack">Back to sign in</button>
+    </form>
+    <form id="fTemp" class="hidden">
+      <label>Your phone number<input id="tPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <label>Temporary password<input id="tPass" type="password" autocomplete="off" placeholder="the password the admin gave you" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link" id="tempBack">Back to sign in</button>
     </form>
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
@@ -41,8 +82,10 @@
     <aside class="meside">
       <div class="mecard" id="meWho"><div class="avatar" id="meAvatar">?</div><div><b id="meName">You</b><div class="muted small" id="mePhone"></div></div></div>
       <div id="meNav" class="menav" role="tablist">
-        <button data-v="chats" class="on" type="button"><span class="ic">💬</span><span>Chats</span></button>
+        <button data-v="chats" class="on" type="button"><span class="ic">💬</span><span>Chat</span></button>
+        <button data-v="brain" type="button"><span class="ic">🧠</span><span>Brain</span></button>
         <button data-v="accounts" type="button"><span class="ic">🔗</span><span>Connected accounts</span><i class="badge2" id="accCount"></i></button>
+        <button data-v="login" type="button"><span class="ic">🔑</span><span>Login</span></button>
       </div>
       <p id="meAccess" class="access hidden"></p>
     </aside>
@@ -51,30 +94,48 @@
       <form id="compose" class="compose"><textarea id="text" rows="1" placeholder="Message" autocomplete="off"></textarea><button class="primary" type="submit" id="sendBtn">Send</button></form>
       <p id="sendMsg" class="msg center"></p>
     </section>
+    <section id="v-brain" class="meview hidden">
+      <div class="accpage">
+        <h1 class="h1">Brain</h1>
+        <p class="muted">The brain is the AI that answers you. It runs on AI keys — the system's keys, your own keys, or both. The admin decides which; this page says which one answers you.</p>
+        <p id="brainMsg" class="msg"></p>
+        <div class="card acc" id="aiCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">AI</span><div><b>Your AI keys</b><div class="muted small">Your own AI tokens, for your account only</div></div></div>
+          <p class="state" id="brainWords" style="font-size:16px"></p>
+          <div id="aiList"></div>
+          <div id="aiForm">
+            <p class="muted small">Add your own AI key (Gemini, Groq, OpenRouter…). Your keys are stored sealed on the server, used only for you, and never shown again — not even to you.</p>
+            <label>Provider<select id="aiPreset"></select></label>
+            <p class="muted small" id="aiHelp"></p>
+            <label class="hidden" id="aiAcctWrap">Account ID<input id="aiAcct" autocomplete="off"></label>
+            <label class="hidden" id="aiBaseWrap">API address (base URL)<input id="aiBase" placeholder="https://…/v1" autocomplete="off"></label>
+            <label class="hidden" id="aiModelWrap">Model<input id="aiModel" autocomplete="off"></label>
+            <label>Name (optional)<input id="aiName" placeholder="e.g. My Gemini" autocomplete="off"></label>
+            <label>Key<input id="aiKey" type="password" placeholder="paste your API key" autocomplete="off"></label>
+            <div class="row"><button class="primary" id="aiAdd" type="button">Add my key</button></div>
+          </div>
+        </div>
+      </div>
+    </section>
     <section id="v-accounts" class="meview hidden">
       <div class="accpage">
         <h1 class="h1">Connected accounts</h1>
-        <p class="muted">Connect your own accounts so the assistant can use them for you — only for you. It can read; it never sends, changes or deletes anything.</p>
+        <p class="muted">Connect your own accounts so the assistant can use them for you — only for you.</p>
         <p id="accMsg" class="msg"></p>
         <div class="card acc" id="accGoogle">
           <div class="acchead"><span class="gmark" aria-hidden="true">G</span><div><b>Google</b><div class="muted small">Gmail, Calendar and Drive · read only</div></div></div>
           <div id="gList"></div>
-          <p class="muted small" id="gHelp">Ask things like “what’s on my calendar tomorrow?” or “any new email from the school?”</p>
+          <p class="muted small" id="gHelp">Ask things like “what’s on my calendar tomorrow?” or “any new email from the school?” The assistant can read; it never sends, changes or deletes anything.</p>
           <button class="primary" id="gConnect" type="button">Connect Google</button>
-          <p class="muted small hidden" id="gNotReady">Google connect is not set up yet. The admin turns it on in Manage system → Settings → Connect accounts.</p>
+          <p class="muted small hidden" id="gNotReady">Google connect is not set up yet. The admin turns it on in Manage system → Settings → Google.</p>
         </div>
-        <div class="card acc hidden" id="aiCard">
-          <div class="acchead"><span class="gmark other" aria-hidden="true">AI</span><div><b>Your AI keys</b><div class="muted small">The assistant's brain, running on your keys</div></div></div>
-          <p class="muted small">Add your own AI key (Gemini, Groq, OpenRouter…) and the assistant will answer <b>you</b> with your keys first; the system keys stay as a backup. Your keys are stored sealed, used only for you, and never shown.</p>
-          <div id="aiList"></div>
-          <label>Provider<select id="aiPreset"></select></label>
-          <p class="muted small" id="aiHelp"></p>
-          <label class="hidden" id="aiAcctWrap">Account ID<input id="aiAcct" autocomplete="off"></label>
-          <label class="hidden" id="aiBaseWrap">API address (base URL)<input id="aiBase" placeholder="https://…/v1" autocomplete="off"></label>
-          <label class="hidden" id="aiModelWrap">Model<input id="aiModel" autocomplete="off"></label>
-          <label>Name (optional)<input id="aiName" placeholder="e.g. My Gemini" autocomplete="off"></label>
-          <label>Key<input id="aiKey" type="password" placeholder="paste your API key" autocomplete="off"></label>
-          <div class="row"><button class="primary" id="aiAdd" type="button">Add my key</button></div>
+        <div class="card acc" id="waCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">WA</span><div><b>WhatsApp</b><div class="muted small">Chat with the assistant on WhatsApp</div></div></div>
+          <div id="waState"></div>
+          <p class="muted small">In WhatsApp on your phone: <b>Settings → Agents → Create</b> (give it a name). WhatsApp opens a chat with your agent and gives you an API key. Tap <b>View API key</b>, copy the token, and paste it here. Then just talk in that WhatsApp chat — same assistant, same history as your texts and this page. Only you can talk to your agent. WhatsApp Agents is new and still rolling out country by country, so if you don't see <b>Agents</b> in WhatsApp settings yet, it hasn't reached your account yet — try again in a few weeks.</p>
+          <label>WhatsApp agent token<input id="waToken" type="password" placeholder="paste the token from WhatsApp" autocomplete="off"></label>
+          <div class="row"><button class="primary" id="waConnect" type="button">Connect WhatsApp</button><button id="waResume" class="hidden" type="button">Try again</button><button id="waDisconnect" class="hidden" type="button">Disconnect</button></div>
+          <p class="muted small">Your token is stored sealed on the server, used only for your WhatsApp chat, and never shown again — not even to you. Disconnect removes it from this server.</p>
         </div>
         <div class="card acc" id="vaultCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">🔒</span><div><b>Secure vault</b><div class="muted small">Your logins &amp; tokens, for any account</div></div></div>
@@ -86,6 +147,31 @@
           <label id="vUserWrap">Username / email (optional)<input id="vUser" autocomplete="off"></label>
           <label>Password / token / secret<input id="vSecret" type="password" placeholder="stored sealed — never shown again" autocomplete="off"></label>
           <div class="row"><button class="primary" id="vAdd" type="button">Save in my vault</button></div>
+        </div>
+      </div>
+    </section>
+    <section id="v-login" class="meview hidden">
+      <div class="accpage">
+        <h1 class="h1">Login</h1>
+        <p class="muted">How you sign in to this page. Your account is your phone number: <b id="loginPhone"></b></p>
+        <p id="loginPageMsg" class="msg"></p>
+        <div class="card acc" id="pwCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">🔑</span><div><b>Your password</b><div class="muted small">Sign in with your phone number + password</div></div></div>
+          <p class="muted small" id="pwState"></p>
+          <div id="pwForm">
+            <label class="hidden" id="pwCurrentWrap">Current password<input id="pwCurrent" type="password" autocomplete="current-password"></label>
+            <label>New password (at least 8 characters)<input id="pwNew" type="password" autocomplete="new-password" placeholder="choose a password"></label>
+            <div class="row"><button class="primary" id="pwSet" type="button">Set my password</button><button id="pwRemove" class="hidden" type="button">Remove my password</button></div>
+          </div>
+        </div>
+        <div class="card acc" id="pinCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">PIN</span><div><b>One-time PIN</b><div class="muted small">A 6-digit code sent to your phone</div></div></div>
+          <p class="muted small" id="pinState"></p>
+        </div>
+        <div class="card acc" id="googleLoginCard">
+          <div class="acchead"><span class="gmark" aria-hidden="true">G</span><div><b>Sign in with Google</b><div class="muted small">Google proves who you are; your account stays your number</div></div></div>
+          <p class="muted small" id="googleLoginState"></p>
+          <button class="primary hidden" id="googleLinkBtn" type="button">Link Google to my number</button>
         </div>
       </div>
     </section>

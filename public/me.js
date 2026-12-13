@@ -3,7 +3,7 @@
 import { renderMarkdown } from './markdown.js?v=__V__';
 'use strict';
 const $ = (s) => document.querySelector(s);
-let CSRF = '', last = 0, timer = null, items = new Map(), first = true, ME = null, firstTs = 0, oldest = 0;
+let CSRF = '', last = 0, timer = null, items = new Map(), first = true, ME = null, firstTs = 0, oldest = 0, LOGIN = { otp: true, password: true, google: false };
 const msg = (n, t, ok = false) => { n.textContent = t || ''; n.className = 'msg ' + (t ? (ok ? 'ok' : 'err') : '') + (n.id === 'sendMsg' ? ' center' : ''); };
 async function api(method, path, body) {
   const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', ...(CSRF ? { 'X-CSRF-Token': CSRF } : {}) }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
@@ -14,7 +14,7 @@ async function api(method, path, body) {
   return data;
 }
 function showLogin(text) { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(timer); timer = null; if (text) msg($('#loginMsg'), text); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); load(); timer = setInterval(load, 3000); view(location.hash === '#accounts' ? 'accounts' : 'chats'); }
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login' }[location.hash] || 'chats'); }
 // 1.0.8: who is signed in, access end, Manage system (admin), Connected accounts
 const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 function fillMe() {
@@ -27,13 +27,17 @@ function fillMe() {
   else if (ME.access_until) { a.textContent = 'Your access is until ' + new Date(ME.access_until).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }) + '.'; a.className = 'access'; }
   else a.className = 'access hidden';
   oldest = ME.oldest || 0;
+  if (ME.login) { LOGIN = ME.login; fillLoginPage(); }
   accounts(ME);
+  if (ME.whatsapp) showWhatsapp(ME.whatsapp);
 }
 function view(v) {
   for (const b of document.querySelectorAll('#meNav button')) b.classList.toggle('on', b.dataset.v === v);
-  $('#v-chats').classList.toggle('hidden', v !== 'chats'); $('#v-accounts').classList.toggle('hidden', v !== 'accounts');
+  for (const x of ['chats', 'brain', 'accounts', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
   document.body.dataset.view = v;
-  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadAiKeys(); loadVault(); }
+  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); }
+  else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); }
+  else if (v === 'login') { history.replaceState(null, '', '#login'); fillLoginPage(); }
   else { history.replaceState(null, '', location.pathname); const c = $('#chat'); c.scrollTop = c.scrollHeight; }
 }
 for (const b of document.querySelectorAll('#meNav button')) b.onclick = () => view(b.dataset.v);
@@ -52,14 +56,15 @@ $('#gConnect').onclick = async () => { try { const r = await api('POST', '/api/u
 let aiPresets = [];
 async function loadAiKeys() {
   let r; try { r = await api('GET', '/api/u/aikeys'); } catch { return; }
-  $('#aiCard').classList.toggle('hidden', !r.allowed);
-  if (!r.allowed) return;
+  $('#brainWords').textContent = (r.brain && r.brain.words) || '';
+  $('#aiForm').classList.toggle('hidden', !r.allowed);
+  if (!r.allowed) { $('#aiList').innerHTML = ''; return; }
   aiPresets = r.presets || [];
   const sel = $('#aiPreset');
   if (!sel.options.length) { sel.innerHTML = aiPresets.map(p => `<option value="${p.id}">${escapeText(p.label)}</option>`).join(''); sel.onchange = aiPresetUi; }
   aiPresetUi();
-  $('#aiList').innerHTML = (r.keys || []).map(k => `<div class="accrow"><span class="dot ${k.status === 'ok' ? 'ok' : 'bad'}"></span><div class="grow"><b>${escapeText(k.name)}</b><div class="muted small">${escapeText(k.kind_label)}${k.effective_model ? ' · ' + escapeText(k.effective_model) : ''} · ${escapeText(k.masked || 'saved')}</div></div><button class="ghost small" data-aikrm="${k.id}" type="button">Remove</button></div>`).join('') || '<p class="muted small">No keys of your own yet — you are using the system keys.</p>';
-  for (const b of document.querySelectorAll('[data-aikrm]')) b.onclick = async () => { if (!confirm('Remove this key?')) return; try { await api('POST', `/api/u/aikeys/${b.dataset.aikrm}/remove`); loadAiKeys(); } catch (er) { msg($('#accMsg'), er.message); } };
+  $('#aiList').innerHTML = (r.keys || []).map(k => `<div class="accrow"><span class="dot ${k.status === 'ok' ? 'ok' : 'bad'}"></span><div class="grow"><b>${escapeText(k.name)}</b><div class="muted small">${escapeText(k.kind_label)}${k.effective_model ? ' · ' + escapeText(k.effective_model) : ''} · ${escapeText(k.masked || 'saved')}</div></div><button class="ghost small" data-aikrm="${k.id}" type="button">Remove</button></div>`).join('') || '<p class="muted small">No keys of your own yet.</p>';
+  for (const b of document.querySelectorAll('[data-aikrm]')) b.onclick = async () => { if (!confirm('Remove this key?')) return; try { await api('POST', `/api/u/aikeys/${b.dataset.aikrm}/remove`); loadAiKeys(); } catch (er) { msg($('#brainMsg'), er.message); } };
 }
 function aiPresetUi() {
   const p = aiPresets.find(x => x.id === $('#aiPreset').value) || {};
@@ -72,8 +77,8 @@ function aiPresetUi() {
 $('#aiAdd').onclick = async () => {
   try {
     await api('POST', '/api/u/aikeys', { preset: $('#aiPreset').value, key: $('#aiKey').value, name: $('#aiName').value, account_id: $('#aiAcct').value, base_url: $('#aiBase').value, model: $('#aiModel').value });
-    $('#aiKey').value = ''; $('#aiName').value = ''; msg($('#accMsg'), 'Your key is saved. From now on the assistant answers you with your keys first.', true); loadAiKeys();
-  } catch (er) { msg($('#accMsg'), er.message); }
+    $('#aiKey').value = ''; $('#aiName').value = ''; msg($('#brainMsg'), 'Your key is saved.', true); loadAiKeys();
+  } catch (er) { msg($('#brainMsg'), er.message); }
 };
 // 1.1.4: the secure vault — logins & tokens for any account; values are never shown again
 async function loadVault() {
@@ -150,24 +155,164 @@ $('#compose').onsubmit = async (e) => {
   finally { $('#sendBtn').disabled = false; $('#text').focus(); }
 };
 $('#text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#compose').requestSubmit(); } });
-$('#fPhone').onsubmit = async (e) => {
+async function askPin(via) {
+  const r = await api('POST', '/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
+  if (r.choose) { $('#pinChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
+  $('#pinChoose').classList.add('hidden');
+  msg($('#loginMsg'), r.message, true); $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
+}
+$('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
+// 1.1.24: create new account + temporary-password login. 1.1.25: only the sign-in ways the
+// admin allows are shown (PIN / own password / Google); create + temporary always show.
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fTemp', '#fPassword', '#fGoogleLink'];
+const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
+  $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fPassword')); msg($('#loginMsg'), ''); };
+const mainLoginForm = () => LOGIN.otp ? '#fPhone' : '#fPassword';
+function applyLoginMethods(m) {
+  if (m) LOGIN = m;
+  $('#showPassword').classList.toggle('hidden', !LOGIN.password);
+  $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
+  $('#loginSub').textContent = LOGIN.otp ? 'We send a 6-digit one-time PIN to your phone.'
+    : LOGIN.password ? 'Sign in with your phone number and your password.' : 'Sign in with Google, or use a temporary password from the admin.';
+  loginForm(mainLoginForm());
+}
+$('#showPassword').onclick = () => { $('#pPhone').value = $('#lPhone').value; loginForm('#fPassword'); $('#pPass').focus(); };
+$('#passwordBack').onclick = () => loginForm(mainLoginForm());
+$('#fPassword').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await api('POST', '/api/u/login/code', { phone: $('#lPhone').value }); msg($('#loginMsg'), r.message, true); $('#fPhone').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus(); }
+  try { await api('POST', '/api/u/login/password', { phone: $('#pPhone').value, password: $('#pPass').value }); $('#pPass').value = '';
+    ME = await api('GET', '/api/u/me'); showApp(); }
   catch (er) { msg($('#loginMsg'), er.message); }
 };
-$('#codeBack').onclick = () => { $('#fCode').classList.add('hidden'); $('#fPhone').classList.remove('hidden'); };
-$('#fCode').onsubmit = async (e) => { e.preventDefault(); try { await api('POST', '/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; showApp(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#logout').onclick = async () => { await api('POST', '/api/u/logout').catch(() => {}); CSRF = ''; items.clear(); last = 0; first = true; $('#chat').querySelectorAll('.row,.daysep,.empty').forEach(n => n.remove()); firstTs = 0; showLogin(); };
+$('#googleLogin').onclick = async () => {
+  try { const r = await api('POST', '/api/u/login/google'); location.href = r.url; }
+  catch (er) { msg($('#loginMsg'), er.message); }
+};
+// first Google sign-in: prove the phone number, then Google is linked to it
+async function glAskPin(via) {
+  const r = await api('POST', '/api/u/login/google/link-code', { phone: $('#glPhone').value, ...(via ? { via } : {}) });
+  if (r.choose) { $('#glChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
+  $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, true); $('#glCode').focus();
+}
+$('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glBack').onclick = () => loginForm(mainLoginForm());
+$('#fGoogleLink').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('POST', '/api/u/login/google/link', { phone: $('#glPhone').value, code: $('#glCode').value, temp_password: $('#glTemp').value });
+    $('#glCode').value = ''; $('#glTemp').value = '';
+    if (r.pending) { loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); return; }
+    ME = await api('GET', '/api/u/me'); showApp();
+  } catch (er) { msg($('#loginMsg'), er.message); }
+};
+$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; loginForm('#fCreate'); $('#cName').focus(); };
+$('#showTemp').onclick = () => { $('#tPhone').value = $('#lPhone').value; loginForm('#fTemp'); $('#tPass').focus(); };
+$('#createBack').onclick = () => loginForm(mainLoginForm());
+$('#tempBack').onclick = () => loginForm(mainLoginForm());
+$('#fCreate').onsubmit = async (e) => {
+  e.preventDefault();
+  try { const r = await api('POST', '/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
+    $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
+  catch (er) { msg($('#loginMsg'), er.message); }
+};
+$('#fTemp').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api('POST', '/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = '';
+    ME = await api('GET', '/api/u/me'); showApp(); }
+  catch (er) { msg($('#loginMsg'), er.message); }
+};
+$('#codeBack').onclick = () => loginForm(mainLoginForm());
+$('#fCode').onsubmit = async (e) => { e.preventDefault(); try { await api('POST', '/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; ME = await api('GET', '/api/u/me'); showApp(); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#logout').onclick = async () => { await api('POST', '/api/u/logout').catch(() => {}); CSRF = ''; items.clear(); last = 0; first = true; $('#chat').querySelectorAll('.row,.daysep,.empty').forEach(n => n.remove()); firstTs = 0; showLogin(); applyLoginMethods(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && timer) load(); });
 (async () => {
   try {
     const me = await api('GET', '/api/u/me');
     if (me.product) { $('#lTitle').textContent = me.product; $('#brand').textContent = me.product; }
-    if (me.signed_in) { CSRF = me.csrf; ME = me; showApp(); }
-    else showLogin(me.enabled === false ? 'The web chat is turned off by the admin.' : '');
-    if (me.enabled === false) $('#fPhone').classList.add('hidden');
     const q = new URLSearchParams(location.search);
+    if (me.signed_in) { CSRF = me.csrf; ME = me; showApp(); }
+    else {
+      showLogin(me.enabled === false ? 'The web chat is turned off by the admin.' : '');
+      applyLoginMethods(me.login);
+      if (q.get('google') === 'link') { loginForm('#fGoogleLink'); history.replaceState(null, '', location.pathname); }
+      if (q.get('connect_error')) { msg($('#loginMsg'), q.get('connect_error')); history.replaceState(null, '', location.pathname); }
+    }
+    if (me.enabled === false) { $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); }
     if (q.get('connected') === 'google') { setTimeout(() => msg($('#accMsg'), 'Google is connected ✓', true), 300); history.replaceState(null, '', location.pathname + '#accounts'); }
     if (q.get('connect_error')) { setTimeout(() => msg($('#accMsg'), q.get('connect_error')), 300); history.replaceState(null, '', location.pathname + '#accounts'); }
   } catch (e) { console.error('start:', e && e.message); showLogin(); }
 })();
+
+// 1.1.24: connect WhatsApp with your own agent token (sealed, never shown back)
+function showWhatsapp(w) {
+  $('#waCard').classList.toggle('hidden', w.enabled === false);
+  const words = !w.connected ? 'Not connected yet.'
+    : w.state === 'connected' ? 'Connected ✓ Talk in your WhatsApp agent chat — the assistant answers there.'
+    : w.state === 'conflict' ? 'Stopped: another program is already reading this agent. WhatsApp allows only one. Turn that off, then press Try again.'
+    : 'Stopped: ' + (w.error || 'WhatsApp refused the token. Paste a new token below.');
+  $('#waState').innerHTML = `<div class="accrow"><span class="dot ${w.connected && w.state === 'connected' ? 'ok' : 'bad'}"></span><div class="grow"><b>${escapeText(words)}</b>${w.error && w.state === 'connected' ? `<div class="muted small">${escapeText(w.error)}</div>` : ''}</div></div>`;
+  $('#waConnect').textContent = w.connected ? 'Replace token' : 'Connect WhatsApp';
+  $('#waResume').classList.toggle('hidden', !(w.connected && w.state !== 'connected'));
+  $('#waDisconnect').classList.toggle('hidden', !w.connected);
+}
+async function loadWhatsapp() { try { showWhatsapp((await api('GET', '/api/u/whatsapp')).whatsapp); } catch {} }
+$('#waConnect').onclick = async () => {
+  try { const r = await api('POST', '/api/u/whatsapp', { token: $('#waToken').value }); $('#waToken').value = '';
+    showWhatsapp(r.whatsapp); msg($('#accMsg'), 'WhatsApp connected ✓ Say hi in your WhatsApp agent chat.', true); }
+  catch (er) { msg($('#accMsg'), er.message); }
+};
+$('#waResume').onclick = async () => {
+  try { const r = await api('POST', '/api/u/whatsapp/resume'); showWhatsapp(r.whatsapp); msg($('#accMsg'), 'Trying again — say hi in your WhatsApp agent chat.', true); }
+  catch (er) { msg($('#accMsg'), er.message); }
+};
+$('#waDisconnect').onclick = async () => {
+  if (!confirm('Disconnect WhatsApp? Your agent token is removed from this server.')) return;
+  try { const r = await api('POST', '/api/u/whatsapp/disconnect'); showWhatsapp(r.whatsapp); msg($('#accMsg'), 'WhatsApp disconnected.', true); }
+  catch (er) { msg($('#accMsg'), er.message); }
+};
+
+// 1.1.25: the Login section — own password, PIN state, Google link state
+function fillLoginPage() {
+  if (!ME) return;
+  const L = ME.login || LOGIN;
+  $('#loginPhone').textContent = ME.phone || '';
+  $('#pwState').textContent = !L.password ? 'Password sign-in is turned off by the admin.' + (L.password_set ? ' Your password is saved and will work again if the admin turns it back on.' : '')
+    : L.password_set ? 'You have a password. Sign in with your phone number + password — no PIN needed.'
+    : 'No password yet. Set one and you can sign in with your phone number + password, no PIN needed.';
+  $('#pwForm').classList.toggle('hidden', !L.password);
+  $('#pwCurrentWrap').classList.toggle('hidden', !L.password_set);
+  $('#pwSet').textContent = L.password_set ? 'Change my password' : 'Set my password';
+  $('#pwRemove').classList.toggle('hidden', !L.password_set);
+  $('#pinState').textContent = L.otp ? 'On: sign in with a 6-digit PIN sent by text' + (ME.whatsapp && ME.whatsapp.connected ? ' or on WhatsApp — you pick when you sign in.' : '.')
+    : 'Off: the admin turned PIN sign-in off.';
+  $('#googleLoginState').textContent = L.google_linked ? 'Linked ✓' + (L.google_email ? ' (' + L.google_email + ')' : '') + ' Sign in with Google takes you straight to this account.'
+    : !L.google_enabled ? 'Off: the admin turned Google sign-in off.'
+    : !L.google_key_ready ? 'Not ready yet: the admin still needs to save the one-time Google key.'
+    : 'Not linked yet. Link it once (you prove your number), then Sign in with Google takes you straight in.';
+  $('#googleLinkBtn').classList.toggle('hidden', !(!L.google_linked && L.google));
+}
+$('#pwSet').onclick = async () => {
+  try {
+    await api('POST', '/api/u/password', { password: $('#pwNew').value, current: $('#pwCurrent').value });
+    $('#pwNew').value = ''; $('#pwCurrent').value = '';
+    ME = await api('GET', '/api/u/me'); fillLoginPage();
+    msg($('#loginPageMsg'), 'Your password is set. Next time, sign in with your phone number + password.', true);
+  } catch (er) { msg($('#loginPageMsg'), er.message); }
+};
+$('#pwRemove').onclick = async () => {
+  if (!confirm('Remove your password? You will sign in with a one-time PIN instead.')) return;
+  try {
+    await api('POST', '/api/u/password/remove', { current: $('#pwCurrent').value });
+    $('#pwCurrent').value = '';
+    ME = await api('GET', '/api/u/me'); fillLoginPage();
+    msg($('#loginPageMsg'), 'Your password is removed.', true);
+  } catch (er) { msg($('#loginPageMsg'), er.message); }
+};
+$('#googleLinkBtn').onclick = async () => {
+  try { const r = await api('POST', '/api/u/login/google'); location.href = r.url; }
+  catch (er) { msg($('#loginPageMsg'), er.message); }
+};

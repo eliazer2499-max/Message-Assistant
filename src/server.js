@@ -23,6 +23,7 @@ import { adminDecide, adminUnpublish } from './siteflow.js';
 import * as portal from './portal.js';
 import * as INTEG from './integrations.js';
 import * as VAULT from './vault.js';
+import * as WA from './whatsapp.js';   // 1.1.24
 import { handleWebText } from './router.js';
 
 let CH = null;
@@ -30,7 +31,8 @@ const PUBLIC = path.join(APP_DIR, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 'busy_text', 'daily_limit', 'max_steps', 'job_minutes', 'history_messages', 'max_parallel',
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
-  'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions'];     // 1.0.8 (+ own keys toggle 1.1.3, reactions 1.1.4)
+  'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled',
+  'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled'];   // 1.1.25: Brain policy + login-method switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -90,7 +92,7 @@ const hideFirst = (u) => (u && u.status !== 'pending' ? { ...u, first_text: '' }
 on('GET', /^\/api\/users$/, async (req, { url }) => ({ users: users.listUsers(url.searchParams.get('status') || null).map(hideFirst) }));
 on('GET', /^\/api\/users\/(\d+)$/, async (req, { m }) => {
   const u = users.userById(m[1]); if (!u) throw Object.assign(new Error('Not found'), { status: 404 });
-  return { user: hideFirst(users.publicUser(u)), today: users.usageOf(u.id), total: users.usageTotals(u.id), limit: users.dailyLimit(u),
+  return { user: hideFirst(users.publicUser(u)), brain: aikeys.brainStatus(u.id), today: users.usageOf(u.id), total: users.usageTotals(u.id), limit: users.dailyLimit(u),
     notes: all('SELECT id, fact, ts FROM memory WHERE user_id=? ORDER BY id DESC', u.id),
     reminders: all('SELECT id, text, due, every_minutes FROM reminders WHERE user_id=? AND active=1 ORDER BY due', u.id) };     // 1.1.0: a person's chat is private: the admin does not read it here
 });
@@ -100,7 +102,8 @@ on('POST', /^\/api\/users\/(\d+)\/remove$/, async (req, { m }) => { B.forgetUser
 on('POST', /^\/api\/users\/(\d+)$/, async (req, { m, b }) => ({ user: users.publicUser(users.updateUser(Number(m[1]), b)) }));
 // 1.0.8: access until a date: { months: 1 } | { until: 'YYYY-MM-DD' } | { until: null } (no end)
 on('POST', /^\/api\/users\/(\d+)\/access$/, async (req, { m, b }) => ({ user: users.publicUser(users.setAccessUntil(Number(m[1]), b || {})) }));
-on('GET', /^\/api\/integrations$/, async () => ({ google: INTEG.googleSetup(), google_enabled: INTEG.googleEnabled() }));
+on('GET', /^\/api\/integrations$/, async () => ({ google: INTEG.googleSetup(), google_enabled: INTEG.googleEnabled(),
+  google_login_enabled: INTEG.googleLoginEnabled(), google_login_ready: INTEG.googleLoginReady() }));   // 1.1.25
 on('POST', /^\/api\/integrations\/google$/, async (req, { b }) => ({ google: INTEG.setGoogleClient(b || {}) }));
 // 1.1.0: no "My chats" from the dashboard. The admin's own chats are reached only by signing in with his phone number
 // (a code by text); the password sign-in opens the dashboard and nothing private.
@@ -114,7 +117,8 @@ on('GET', /^\/api\/speed$/, async () => {
 on('POST', /^\/api\/users\/(\d+)\/notes\/(\d+)\/delete$/, async (req, { m }) => ({ deleted: run('DELETE FROM memory WHERE id=? AND user_id=?', Number(m[2]), Number(m[1])).changes }));
 
 // ---------- AI keys ----------
-on('GET', /^\/api\/keys$/, async () => ({ keys: aikeys.listKeys(), presets: PRESETS, own_ai_allowed: aikeys.ownAiAllowed() }));
+on('GET', /^\/api\/keys$/, async () => ({ keys: aikeys.listKeys(), presets: PRESETS, own_ai_allowed: aikeys.ownAiAllowed(),
+  brain_key_policy: aikeys.defaultKeyPolicy() }));   // 1.1.25
 on('POST', /^\/api\/keys$/, async (req, { b }) => ({ key: aikeys.addKey(b) }));
 on('POST', /^\/api\/keys\/reorder$/, async (req, { b }) => ({ keys: aikeys.reorderKeys(b.ids) }));
 on('POST', /^\/api\/keys\/(\d+)$/, async (req, { m, b }) => ({ key: aikeys.updateKey(Number(m[1]), b) }));
@@ -130,11 +134,24 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
   // This handler only ever read flat keys, so a toggle showed "on/off" in green and saved NOTHING; on the
   // next visit it was back where it started ("I toggle it on and it's not getting saved"). Accept both shapes.
   if (b.settings && typeof b.settings === 'object') for (const k of Object.keys(b.settings)) if (b[k] === undefined) b[k] = b.settings[k];
+  // 1.1.25: validate before saving anything — a bad Brain policy, or turning off the last way
+  // people can sign in, must refuse with a clear message and change nothing.
+  if (b.brain_key_policy !== undefined && !['system', 'own', 'both'].includes(String(b.brain_key_policy)))
+    throw Object.assign(new Error('Unknown choice for whose AI keys answer'), { status: 400 });
+  if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled'].some(k => b[k] !== undefined)) {
+    const pick = (k) => b[k] !== undefined ? String(b[k]) === '1' : setting(k) === '1';
+    const googleWorks = pick('login_google_enabled') && INTEG.googleSetup().ready;
+    if (!pick('login_otp_enabled') && !pick('login_password_enabled') && !googleWorks)
+      throw Object.assign(new Error(pick('login_google_enabled')
+        ? 'Google sign-in is on, but it needs the one-time Google key below before anyone can use it — so keep PIN or password sign-in on until that key is saved.'
+        : 'Keep at least one way to sign in turned on (PIN, password, or Google), or nobody can get in.'), { status: 400 });
+  }
   for (const k of EDITABLE) if (b[k] !== undefined) {
     let v = String(b[k] ?? '').slice(0, 2000);
     if (k === 'alert_webhook' && v && !/^https:\/\/[^\s]+$/.test(v)) throw Object.assign(new Error('The alert address must start with https://'), { status: 400 });
     if (k === 'timezone') { try { new Date().toLocaleString('en-US', { timeZone: v }); } catch { throw Object.assign(new Error('Unknown timezone'), { status: 400 }); } }
     if (k === 'portal_enabled') { portal.setEnabled(v === '1', 'admin'); continue; }
+    if (k === 'whatsapp_connect_enabled') { WA.setEnabled(v === '1', 'admin'); continue; }   // 1.1.24: stops/starts the poll loops too
     if (k === 'connection_texts' && !['once', 'off', 'every'].includes(v)) throw Object.assign(new Error('Unknown choice for the connection texts'), { status: 400 });
     setSetting(k, v);
   }
@@ -151,6 +168,12 @@ on('POST', /^\/api\/password$/, async (req, { b }) => {
   auth.setPassword(b.password, b.username || null);
   return { ok: true, signed_out: true };
 });
+// 1.1.24: the admin's temporary login password (any number, a few minutes — for when Messages is down)
+on('GET', /^\/api\/temp-login$/, async () => ({ temp: portal.tempStatus() }));
+on('POST', /^\/api\/temp-login$/, async (req, { b }) => ({ temp: portal.setTempPassword(b.password, b.minutes, 'admin') }));
+on('POST', /^\/api\/temp-login\/cancel$/, async () => ({ temp: portal.cancelTempPassword('admin') }));
+// 1.1.24: who has WhatsApp connected (status only, never a token)
+on('GET', /^\/api\/whatsapp$/, async () => ({ enabled: WA.enabled(), people: WA.adminList() }));
 on('POST', /^\/api\/backup$/, async () => ({ file: path.basename(backup('manual')) }));
 // ---------- updates (1.0.1) ----------
 on('GET', /^\/api\/update$/, async () => upd.info());
@@ -168,8 +191,20 @@ on('POST', /^\/api\/update\/now$/, async () => { upd.requestNow(); audit('admin'
 // ---------- the person's own web chat (1.0.2): /me — its own cookie, never the admin's ----------
 const ucookie = () => `Path=/; HttpOnly; SameSite=Strict${isHttps() ? '; Secure' : ''}`;
 const U = (method, re, fn, o = {}) => on(method, re, fn, { user: true, ...o });
-U('GET', /^\/api\/u\/me$/, async (req, { usession }) => usession ? portal.me(usession) : { signed_in: false, enabled: portal.enabled(), product: setting('assistant_name') || PRODUCT }, { open: true });
-U('POST', /^\/api\/u\/login\/code$/, async (req, { b }) => portal.requestCode(b.phone, clientIp(req)), { open: true });
+U('GET', /^\/api\/u\/me$/, async (req, { usession }) => usession ? portal.me(usession)
+  : { signed_in: false, enabled: portal.enabled(), product: setting('assistant_name') || PRODUCT, login: portal.loginMethods() }, { open: true });   // 1.1.25: only the sign-in ways the admin allows are shown
+U('POST', /^\/api\/u\/login\/code$/, async (req, { b }) => portal.requestCode(b.phone, clientIp(req), b.via || null), { open: true });
+// 1.1.24: create new account (phone + name; approval per the admin switch) and temporary-password login
+U('POST', /^\/api\/u\/create-account$/, async (req, { b }) => portal.createAccount(b.phone, b.name, clientIp(req)), { open: true });
+U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
+  const s = portal.loginWithTemp(b.phone, b.password, clientIp(req), req.headers['user-agent']);
+  return { __headers: { 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` }, ok: true, csrf: s.csrf };
+}, { open: true });
+// 1.1.24: connect WhatsApp with the person's own agent token (sealed, never shown back)
+U('GET', /^\/api\/u\/whatsapp$/, async (req, { usession }) => ({ whatsapp: WA.status(usession.user_id) }));
+U('POST', /^\/api\/u\/whatsapp$/, async (req, { usession, b }) => ({ whatsapp: WA.connect(usession.user_id, b.token) }));
+U('POST', /^\/api\/u\/whatsapp\/resume$/, async (req, { usession }) => ({ whatsapp: WA.resume(usession.user_id) }));
+U('POST', /^\/api\/u\/whatsapp\/disconnect$/, async (req, { usession }) => ({ whatsapp: WA.disconnect(usession.user_id) }));
 U('POST', /^\/api\/u\/login\/verify$/, async (req, { b }) => {
   const s = portal.verifyCode(b.phone, b.code, clientIp(req), req.headers['user-agent']);
   return { __headers: { 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` }, ok: true, csrf: s.csrf };
@@ -180,8 +215,27 @@ U('GET', /^\/api\/u\/chat$/, async (req, { usession, url }) => ({ items: portal.
 U('GET', /^\/api\/u\/connections$/, async (req, { usession }) => ({ connections: INTEG.list(usession.user_id), google_ready: INTEG.googleEnabled() && INTEG.googleSetup().ready, google_enabled: INTEG.googleEnabled() }));
 U('POST', /^\/api\/u\/connect\/google$/, async (req, { usession }) => INTEG.startGoogle(usession.user_id, '/me'));
 U('POST', /^\/api\/u\/connections\/(\d+)\/remove$/, async (req, { usession, m }) => INTEG.disconnect(usession.user_id, m[1]));
+// 1.1.25: sign in with phone + own password; set/change/remove it in the Login section
+const uSessionCookie = (s) => ({ 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` });
+U('POST', /^\/api\/u\/login\/password$/, async (req, { b }) => {
+  const s = portal.loginWithPassword(b.phone, b.password, clientIp(req), req.headers['user-agent']);
+  return { __headers: uSessionCookie(s), ok: true, csrf: s.csrf };
+}, { open: true });
+U('POST', /^\/api\/u\/password$/, async (req, { usession, b }) => portal.setUserPassword(usession.user_id, b.password, b.current));
+U('POST', /^\/api\/u\/password\/remove$/, async (req, { usession, b }) => portal.clearUserPassword(usession.user_id, b.current));
+// 1.1.25: Sign in with Google (identity first, then linked to a proven phone number)
+U('POST', /^\/api\/u\/login\/google$/, async () => INTEG.startGoogleLogin(), { open: true });
+U('POST', /^\/api\/u\/login\/google\/link-code$/, async (req, { b, ck }) =>
+  portal.requestGoogleLinkCode(ck.msa_glink, b.phone, clientIp(req), b.via || null), { open: true });
+U('POST', /^\/api\/u\/login\/google\/link$/, async (req, { b, ck }) => {
+  const r = portal.linkGoogle(ck.msa_glink, b || {}, clientIp(req), req.headers['user-agent']);
+  const clear = `msa_glink=; Max-Age=0; ${ucookie()}`;
+  if (r.pending) return { __headers: { 'Set-Cookie': clear }, ok: true, pending: true, message: r.message };
+  return { __headers: { 'Set-Cookie': [`msa_uid=${r.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}`, clear] }, ok: true, csrf: r.csrf };
+}, { open: true });
 // 1.1.4: a person's own AI keys (the brain) + their secure vault
-U('GET', /^\/api\/u\/aikeys$/, async (req, { usession }) => ({ allowed: aikeys.ownAiAllowed(), keys: aikeys.listUserKeys(usession.user_id), presets: PRESETS.map(p => ({ id: p.id, label: p.label, help: p.help })) }));
+U('GET', /^\/api\/u\/aikeys$/, async (req, { usession }) => ({ allowed: aikeys.ownAiAllowed(), brain: aikeys.brainStatus(usession.user_id),
+  keys: aikeys.listUserKeys(usession.user_id), presets: PRESETS.map(p => ({ id: p.id, label: p.label, help: p.help })) }));
 U('POST', /^\/api\/u\/aikeys$/, async (req, { usession, b }) => ({ key: aikeys.addUserKey(usession.user_id, b || {}) }));
 U('POST', /^\/api\/u\/aikeys\/(\d+)\/remove$/, async (req, { usession, m }) => aikeys.removeUserKey(usession.user_id, m[1]));
 U('GET', /^\/api\/u\/vault$/, async (req, { usession }) => ({ entries: VAULT.listEntries(usession.user_id) }));
@@ -195,8 +249,19 @@ U('POST', /^\/api\/u\/manage$/, async (req, { usession }) => {
 });
 on('GET', /^\/oauth\/google\/callback$/, async (req, { url }) => {
   const q = Object.fromEntries(url.searchParams);
-  try { const r = await INTEG.finishGoogle(q); return { __raw: Buffer.from(''), __status: 302, __headers: { Location: r.back + '?connected=google#accounts' } }; }
-  catch (e) { log('google', 'connect failed:', redact(e.message)); return { __raw: Buffer.from(''), __status: 302, __headers: { Location: (e.back || '/me') + '?connect_error=' + encodeURIComponent(redact(e.message).slice(0, 160)) + '#accounts' } }; }
+  try {
+    const r = await INTEG.finishGoogle(q);
+    if (r.login) {   // 1.1.25: Sign in with Google — straight in if linked, else prove the number first
+      const s = portal.googleLogin(r, clientIp(req), req.headers['user-agent']);
+      if (s.needs_phone) return { __raw: Buffer.from(''), __status: 302, __headers: {
+        Location: '/me?google=link', 'Set-Cookie': `msa_glink=${s.link_token}; Max-Age=900; ${ucookie()}` } };
+      return { __raw: Buffer.from(''), __status: 302, __headers: {
+        Location: '/me', 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` } };
+    }
+    return { __raw: Buffer.from(''), __status: 302, __headers: { Location: r.back + '?connected=google#accounts' } };
+  }
+  catch (e) { log('google', 'connect/login failed:', redact(e.message));
+    return { __raw: Buffer.from(''), __status: 302, __headers: { Location: '/me?connect_error=' + encodeURIComponent(redact(e.message).slice(0, 160)) + '#accounts' } }; }
 }, { open: true });
 U('POST', /^\/api\/u\/send$/, async (req, { usession, b }) => {
   const text = String(b.text || '').trim().slice(0, 4000);
@@ -303,7 +368,7 @@ export function handler() {
         if (!r.open && req.headers['x-csrf-token'] !== who.csrf) return send(res, 403, { error: 'Please reload the page' });
       }
       const b = req.method === 'POST' ? await body(req) : {};
-      const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid });
+      const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid, ck });
       if (out && out.__raw) return send(res, out.__status || 200, out.__raw, { 'Content-Type': out.__type || 'application/octet-stream', ...(out.__headers || {}) });
       if (out && out.__status === 204) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
       const headers = (out && out.__headers) || {};

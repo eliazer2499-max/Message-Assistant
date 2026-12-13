@@ -35,8 +35,8 @@ let running = 0;
 const runningUsers = new Set();
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-export function enqueueJob(userId, text, media = null) {
-  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated) VALUES(?, 'queued', ?, ?, ?, ?)", Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null, now(), now());
+export function enqueueJob(userId, text, media = null, channel = 'text') {
+  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel) VALUES(?, 'queued', ?, ?, ?, ?, ?)", Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null, now(), now(), channel === 'whatsapp' ? 'whatsapp' : 'text');
   setImmediate(pump);
   return Number(r.lastInsertRowid);
 }
@@ -109,8 +109,13 @@ function toItems(rows) { return rows.filter(r => r.text && r.role !== 'user_cmd'
 export async function runJob(j) {
   const u = userById(j.user_id);
   if (!u || u.status !== 'approved' || (accessEnded(u) && !isAdminPhone(u.phone))) { run("UPDATE jobs SET status='cancelled', updated=? WHERE id=?", now(), j.id); return; }
-  // 1.1.4: react to their message like a human would (🔍 for a search, 🎵 for a song…) — right away, before thinking
-  if (setting('reactions') !== '0') { const emoji = reactionFor(j.text); if (emoji) enqueueReaction({ userId: u.id, emoji }); }
+  // 1.1.24: the answer goes back where the message came from (text, or their WhatsApp agent)
+  const channel = j.channel === 'whatsapp' ? 'whatsapp' : 'text';
+  const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel });
+  // 1.1.4: react to their message like a human would (🔍 for a search, 🎵 for a song…) — right away, before thinking.
+  // 1.1.24: reactions are a Google Messages thing; on WhatsApp there is no reaction route, and an
+  // emoji must never go as a separate message (standing rule), so WhatsApp jobs simply don't react.
+  if (channel === 'text' && setting('reactions') !== '0') { const emoji = reactionFor(j.text); if (emoji) enqueueReaction({ userId: u.id, emoji }); }
   // 1.0.8: where the time goes (written to the log and to jobs.timing): queue wait, each AI call, each tool, total
   const T = { queued_ms: now() - j.created, calls: [], tools: [], start: now() };
   const maxSteps = Math.max(2, Math.min(30, parseInt(setting('max_steps'), 10) || 12));
@@ -175,19 +180,20 @@ export async function runJob(j) {
       const age = now() - j.created;
       if (age > 30 * 60000) {
         run("UPDATE jobs SET status='failed', error=?, updated=? WHERE id=?", 'all AI keys busy for 30 min', now(), j.id);
-        enqueueText({ userId: u.id, text: 'Sorry, I am still too busy to answer. Please try again a bit later.', kind: 'reply' });
+        reply('Sorry, I am still too busy to answer. Please try again a bit later.');
         alert('warn', 'All AI keys have been busy for 30 minutes; a message was dropped. Add more keys in the dashboard.', { key: 'all-resting-30' });
         return;
       }
       const at = Math.max(e.retryAt || 0, now() + 5000);
       run("UPDATE jobs SET status='waiting', retry_at=?, updated=?, error=? WHERE id=?", at, now(), 'all AI keys resting', j.id);
-      if (!j.busy_sent) { run('UPDATE jobs SET busy_sent=1 WHERE id=?', j.id); enqueueText({ userId: u.id, text: setting('busy_text'), kind: 'busy' }); }
+      if (!j.busy_sent) { run('UPDATE jobs SET busy_sent=1 WHERE id=?', j.id); reply(setting('busy_text'), 'busy'); }
       setTimeout(pump, Math.min(at - now() + 50, 2147483000)).unref?.();
       return;
     }
     log('agent', 'job', j.id, 'failed:', e.message);
     run("UPDATE jobs SET status='failed', error=?, updated=? WHERE id=?", String(e.message).slice(0, 500), now(), j.id);
-    enqueueText({ userId: u.id, text: 'Sorry, I can\'t answer right now. The admin has been told.', kind: 'reply' });
+    // 1.1.25: 'own keys only' with no key added — the person themselves can fix it, so say so plainly
+    reply(e.ownKeysNeeded && e.userMessage ? e.userMessage : "Sorry, I can't answer right now. The admin has been told.");
     alert('error', 'A message could not be answered: ' + String(e.userMessage || e.message).slice(0, 400), { key: e.noKeys ? 'no-keys' : 'job-failed:' + String(e.message).slice(0, 60) });
     return;
   }
@@ -206,11 +212,11 @@ export async function runJob(j) {
   log('agent', `job ${j.id}: ${T.calls.length} AI call(s) ${ai} ms [${T.calls.map(c => c.ms).join(', ')}], ${T.tools.length} tool(s) ${tl} ms, waited ${T.queued_ms} ms in the queue, ${total} ms thinking${fast ? ' (plain chat: no tools)' : ''}`);
   run("UPDATE jobs SET status='done', result=?, updated=? WHERE id=?", (final || '(picture / question)').slice(0, 2000), now(), j.id);
   // order on the phone: the picture(s), the answer, the file(s), then the one publish question
-  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media }); notePicSent(u.id, p.project); }
-  if (final) enqueueText({ userId: u.id, text: final, kind: 'reply' });
-  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media });
+  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media, channel }); notePicSent(u.id, p.project); }
+  if (final) reply(final);
+  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media, channel });
   for (const a of ctx.asks) {
     const r = SITES.requestById(a.id);
-    if (r && r.status === 'ask_user') await askUser(r, { picSent: ctx.pics.some(p => p.project === r.project) }).catch(e => log('agent', 'publish question failed:', e.message));
+    if (r && r.status === 'ask_user') await askUser(r, { picSent: ctx.pics.some(p => p.project === r.project), channel }).catch(e => log('agent', 'publish question failed:', e.message));
   }
 }

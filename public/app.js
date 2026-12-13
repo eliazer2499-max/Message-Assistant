@@ -37,16 +37,79 @@ const GET = (p) => api('GET', p), POST = (p, b = {}) => api('POST', p, b);
 function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); stopTimers(); }
 function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); go(VIEW); overviewTimer = setInterval(refreshOverview, 10000); }
 function stopTimers() { clearInterval(overviewTimer); clearInterval(screenTimer); overviewTimer = screenTimer = null; }
+let LOGIN = { otp: true, password: true, google: false };
 $$('#loginTabs button').forEach(b => b.onclick = () => {
   $$('#loginTabs button').forEach(x => x.classList.toggle('on', x === b));
-  const t = b.dataset.t; $('#fPhone').classList.toggle('hidden', t !== 'phone'); $('#fCode').classList.add('hidden'); $('#fPass').classList.toggle('hidden', t !== 'password'); msg($('#loginMsg'), '');
+  const t = b.dataset.t;
+  if (t === 'phone') loginForm(mainLoginForm()); else { for (const f of LOGIN_FORMS) $(f).classList.add('hidden'); $('#loginAlt').classList.add('hidden'); }
+  $('#fPass').classList.toggle('hidden', t !== 'password'); msg($('#loginMsg'), '');
 });
-$('#fPhone').onsubmit = async (e) => {
+async function askPin(via) {
+  const r = await POST('/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
+  if (r.choose) { $('#pinChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
+  $('#pinChoose').classList.add('hidden');
+  msg($('#loginMsg'), r.hint || r.message, !r.hint); $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
+}
+$('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
+// 1.1.24: create new account + temporary-password login (works when Messages is down).
+// 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fTemp', '#fUserPassword', '#fGoogleLink'];
+const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
+  $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fUserPassword')); msg($('#loginMsg'), ''); };
+const mainLoginForm = () => LOGIN.otp ? '#fPhone' : '#fUserPassword';
+function applyLoginMethods(m) {
+  if (m) LOGIN = m;
+  $('#showUserPassword').classList.toggle('hidden', !LOGIN.password);
+  $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
+  loginForm(mainLoginForm());
+}
+$('#showUserPassword').onclick = () => { $('#pPhone').value = $('#lPhone').value; loginForm('#fUserPassword'); $('#pPass').focus(); };
+$('#userPasswordBack').onclick = () => loginForm(mainLoginForm());
+$('#fUserPassword').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await POST('/api/u/login/code', { phone: $('#lPhone').value }); msg($('#loginMsg'), r.hint || r.message, !r.hint); $('#fPhone').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus(); }
+  try { await POST('/api/u/login/password', { phone: $('#pPhone').value, password: $('#pPass').value }); $('#pPass').value = ''; location.href = '/me'; }
   catch (er) { msg($('#loginMsg'), er.message); }
 };
-$('#codeBack').onclick = () => { $('#fCode').classList.add('hidden'); $('#fPhone').classList.remove('hidden'); };
+$('#googleLogin').onclick = async () => {
+  try { const r = await POST('/api/u/login/google'); location.href = r.url; }
+  catch (er) { msg($('#loginMsg'), er.message); }
+};
+async function glAskPin(via) {
+  const r = await POST('/api/u/login/google/link-code', { phone: $('#glPhone').value, ...(via ? { via } : {}) });
+  if (r.choose) { $('#glChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
+  $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, true); $('#glCode').focus();
+}
+$('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { msg($('#loginMsg'), er.message); } };
+$('#glBack').onclick = () => loginForm(mainLoginForm());
+$('#fGoogleLink').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await POST('/api/u/login/google/link', { phone: $('#glPhone').value, code: $('#glCode').value, temp_password: $('#glTemp').value });
+    $('#glCode').value = ''; $('#glTemp').value = '';
+    if (r.pending) { loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); return; }
+    location.href = '/me';
+  } catch (er) { msg($('#loginMsg'), er.message); }
+};
+$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; loginForm('#fCreate'); $('#cName').focus(); };
+$('#showTemp').onclick = () => { $('#tPhone').value = $('#lPhone').value; loginForm('#fTemp'); $('#tPass').focus(); };
+$('#createBack').onclick = () => loginForm(mainLoginForm());
+$('#tempBack').onclick = () => loginForm(mainLoginForm());
+$('#fCreate').onsubmit = async (e) => {
+  e.preventDefault();
+  try { const r = await POST('/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
+    $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
+  catch (er) { msg($('#loginMsg'), er.message); }
+};
+$('#fTemp').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await POST('/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = ''; location.href = '/me'; }
+  catch (er) { msg($('#loginMsg'), er.message); }
+};
+$('#codeBack').onclick = () => loginForm(mainLoginForm());
 // 1.1.0: a phone number (anybody, the admin too) signs in to ITS OWN chat page; an admin number also gets "Manage system" there
 $('#fCode').onsubmit = async (e) => { e.preventDefault(); try { const r = await POST('/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; location.href = r.go || '/me'; } catch (er) { msg($('#loginMsg'), er.message); } };
 $('#fPass').onsubmit = async (e) => { e.preventDefault(); try { await POST('/api/login/password', { username: $('#lUser').value, password: $('#lPass').value }); $('#lPass').value = ''; showApp(); } catch (er) { msg($('#loginMsg'), er.message); } };
@@ -97,7 +160,7 @@ async function loadPeople() {
   if (!users.length) { box.innerHTML = `<div class="card muted">Nobody here.</div>`; return; }
   const card = el('<div class="card"></div>');
   for (const u of users) {
-    const it = el(`<div class="item"><div class="top"><span class="name">${esc(u.label)}</span><span class="chip ${u.status}">${u.status === 'pending' ? 'waiting' : u.status}${u.paused ? ' · paused' : ''}</span></div>
+    const it = el(`<div class="item"><div class="top"><span class="name">${esc(u.label)}</span><span class="chip ${u.status}">${u.status === 'pending' ? 'waiting' : u.status}${u.paused ? ' · paused' : ''}</span>${u.whatsapp && u.whatsapp !== 'disconnected' ? `<span class="chip ${u.whatsapp === 'connected' ? 'approved' : 'blocked'}">WhatsApp ${esc(u.whatsapp)}</span>` : ''}</div>
       <div class="sub">${u.phone && u.phone !== u.label ? esc(u.phone) + ' · ' : ''}last text ${ago(u.last_seen)} · today ${u.today.messages} msg${u.access_until ? ` · <span class="chip ${u.access_ended ? 'blocked' : 'until'}">${u.access_ended ? 'ended ' : 'until '}${dateOnly(u.access_until)}</span>` : ''}${u.status === 'pending' && u.first_text ? '<br>“' + esc(u.first_text) + '”' : ''}</div>
       <div class="acts"></div></div>`);
     const acts = $('.acts', it);
@@ -105,7 +168,7 @@ async function loadPeople() {
     if (u.status !== 'approved') add('Approve', 'primary', async () => { await POST(`/api/users/${u.id}/approve`); loadPeople(); refreshOverview(); });
     if (u.status !== 'blocked') add('Block', '', async () => { if (confirm(`Block ${u.label}? They get no more answers.`)) { await POST(`/api/users/${u.id}/block`); loadPeople(); } });
     add('Remove', 'danger', async () => { if (confirm(`Remove ${u.label} and ALL their data (history, notes, reminders)? If they text again they start as waiting.`)) { await POST(`/api/users/${u.id}/remove`); loadPeople(); } });
-    if (u.status === 'approved') add('Details', '', () => openUser(u.id));
+    if (u.status === 'approved') add('Settings', '', () => openUser(u.id));
     card.appendChild(it);
   }
   box.appendChild(card);
@@ -115,11 +178,21 @@ const isoDay = (t) => { const d = new Date(t); return `${d.getFullYear()}-${Stri
 async function openUser(id) {
   const d = await GET('/api/users/' + id);
   const u = d.user;
-  $('#sheetContent').innerHTML = `<h2>${esc(u.label)}</h2><p class="muted small">${esc(u.phone)} · approved ${when(u.approved_at)}</p>
+  $('#sheetContent').innerHTML = `<h2>${esc(u.label)}</h2><p class="muted small">${esc(u.phone)} · approved ${when(u.approved_at)}${u.google_linked ? ' · Google sign-in linked ✓' : ''}</p>
     <div class="kv"><span>Today</span><b>${d.today.messages} texts · ${d.today.model_calls} AI calls · ${Math.round(d.today.browser_ms / 1000)} s browser</b><span>All time</span><b>${d.total.messages} texts · ${d.total.searches} searches</b></div>
+    <h2>Settings for ${esc(u.label)}</h2>
     <label>Daily limit (blank = default, 0 = none)<input id="uLimit" inputmode="numeric" value="${u.daily_limit ?? ''}"></label>
-    <label class="check"><input type="checkbox" id="uPaused" ${u.paused ? 'checked' : ''}> Paused</label>
-    <button id="uSave">Save</button>
+    <label class="check"><input type="checkbox" id="uPaused" ${u.paused ? 'checked' : ''}> Paused — the assistant does not answer them</label>
+    <label>Brain — whose AI keys answer them
+      <select id="uKeyPolicy">
+        <option value="default">Follow the admin default (Settings → Brain)</option>
+        <option value="both">Both — their own keys first, system keys as backup</option>
+        <option value="system">System keys only</option>
+        <option value="own">Their own keys only — they must add a key under Brain</option>
+      </select></label>
+    <p class="muted small">${esc(d.brain ? d.brain.words : '')}${d.brain ? ` They have ${d.brain.own_keys} own key${d.brain.own_keys === 1 ? '' : 's'} saved.` : ''} The choice here wins over the admin default for this person only.</p>
+    <button id="uSave" class="primary">Save</button>
+    <p id="uSaveMsg" class="msg"></p>
     <h2>Access</h2>
     <p class="muted small" id="uAccess">${u.access_until ? (u.access_ended ? 'Ended on ' : 'Until ') + dateOnly(u.access_until) + (u.access_ended ? '. The assistant told them once and does not answer now.' : '. After that the assistant sends one polite “access ended” text and stops answering.') : 'No end date: they can use it until you change this.'}</p>
     <div class="row wrap accessrow"><button id="uMonth" type="button">1 month${u.access_until && !u.access_ended ? ' more' : ''}</button><label class="inline">or until<input id="uUntil" type="date" value="${u.access_until ? isoDay(u.access_until) : ''}"></label><button id="uUntilSave" type="button">Set date</button><button id="uNoEnd" class="link" type="button">No end date</button></div>
@@ -128,7 +201,12 @@ async function openUser(id) {
     <h2>Reminders</h2>${d.reminders.map(r => `<div class="sub">${when(r.due)} — ${esc(r.text)}${r.every_minutes ? ' (every ' + r.every_minutes + ' min)' : ''}</div>`).join('') || '<p class="muted small">None.</p>'}
     <p class="muted small">🔒 Chats are private: you can't read this person's texts here.</p>`;
   $('#sheet').classList.remove('hidden');
-  $('#uSave').onclick = async () => { await POST('/api/users/' + id, { daily_limit: $('#uLimit').value, paused: $('#uPaused').checked }); $('#sheet').classList.add('hidden'); loadPeople(); };
+  $('#uKeyPolicy').value = u.key_policy || 'default';
+  $('#uSave').onclick = async () => {
+    try { await POST('/api/users/' + id, { daily_limit: $('#uLimit').value, paused: $('#uPaused').checked, key_policy: $('#uKeyPolicy').value });
+      $('#sheet').classList.add('hidden'); loadPeople(); }
+    catch (er) { $('#uSaveMsg').textContent = er.message; $('#uSaveMsg').className = 'msg err'; }
+  };
   $$('[data-note]').forEach(b => b.onclick = async () => { await POST(`/api/users/${id}/notes/${b.dataset.note}/delete`); openUser(id); });
   // 1.0.8: access until a date
   const acc = async (body) => { try { await POST(`/api/users/${id}/access`, body); loadPeople(); openUser(id); } catch (er) { $('#uAccMsg').textContent = er.message; $('#uAccMsg').className = 'msg err'; } };
@@ -297,7 +375,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && VI
 // ---------------- AI keys ----------------
 async function loadKeys() {
   const d = await GET('/api/keys'); KEYS = d.keys; PRESETS = d.presets;
-  $('#ownAiKeys').checked = d.own_ai_allowed !== false;
+  $('#brainPolicyWords').innerHTML = 'Brain right now: ' + (d.own_ai_allowed === false
+    ? 'people may <b>not</b> add their own keys — the system keys above answer everyone.'
+    : { both: 'each person may add <b>their own</b> keys (Brain on their page); their chats run on their keys first, with the system keys above as backup.',
+        system: 'the <b>system keys</b> above answer everyone by default (a person can be set differently in People → Settings).',
+        own: 'each person must use <b>their own</b> keys by default — no key added, no answer, just a plain message telling them to add one.' }[d.brain_key_policy || 'both']);
   const box = $('#keys'); box.innerHTML = KEYS.length ? '' : '<p class="muted">No keys yet. Tap “+ Add key”. A free Gemini key: aistudio.google.com/apikey · Groq: console.groq.com/keys</p>';
   KEYS.forEach((k, i) => {
     const p = PRESETS.find(x => x.id === k.preset);
@@ -387,9 +469,10 @@ $('#sSave').onclick = async () => {
 let GOOGLE_HAS_SECRET = false;   // 1.1.5: Save must know whether a secret is already stored (the box is always shown empty)
 async function loadGoogle() {
   try {
-    const { google: g, google_enabled } = await GET('/api/integrations');
+    const { google: g, google_login_enabled } = await GET('/api/integrations');
     GOOGLE_HAS_SECRET = !!g.has_secret;
-    $('#gEnabled').checked = google_enabled !== false;
+    GOOGLE_KEY_READY = !!g.ready; GOOGLE_LOGIN_ON = !!google_login_enabled;
+    showGoogleLoginWarn();
     $('#gRedirect').textContent = g.redirect_uri; $('#gId').value = g.client_id || '';
     $('#gSecret').placeholder = g.has_secret ? '(saved — paste a new one to change)' : 'paste the Client secret';
     $('#gState').textContent = g.ready ? `Key saved ✓ · ${g.connected} Google account${g.connected === 1 ? '' : 's'} connected` : 'No key yet — paste the Client ID and secret below';
@@ -397,10 +480,13 @@ async function loadGoogle() {
     $('#gHttps').textContent = g.https ? '' : 'Note: Google only accepts a redirect address that starts with https:// (your dashboard address). Open the dashboard through its https address so this matches.';
   } catch {}
 }
-$('#gEnabled').onchange = async () => {
-  try { await POST('/api/settings', { google_connect_enabled: $('#gEnabled').checked ? '1' : '0' }); $('#gMsg').textContent = $('#gEnabled').checked ? 'Google connect: on.' : 'Google connect: off — the Google card leaves people’s pages.'; $('#gMsg').className = 'msg ok'; }
-  catch (er) { $('#gMsg').textContent = er.message; $('#gMsg').className = 'msg err'; }
-};
+let GOOGLE_KEY_READY = false, GOOGLE_LOGIN_ON = false;
+function showGoogleLoginWarn() {
+  const on = $('#loginGoogle') ? $('#loginGoogle').checked : GOOGLE_LOGIN_ON;
+  const show = on && !GOOGLE_KEY_READY;
+  for (const id of ['#googleLoginWarn', '#googleLoginWarn2']) { const n = $(id); if (n) n.classList.toggle('hidden', !show); }
+}
+$('#loginGoogle').onchange = showGoogleLoginWarn;
 $('#gSave').onclick = async () => {
   const say = (t, ok) => { $('#gMsg').textContent = t; $('#gMsg').className = 'msg ' + (ok ? 'ok' : 'err'); $('#gMsg').scrollIntoView({ block: 'nearest' }); };
   const id = $('#gId').value.trim(), sec = $('#gSecret').value;
@@ -409,7 +495,7 @@ $('#gSave').onclick = async () => {
   try {
     const r = await POST('/api/integrations/google', { client_id: id, ...(sec ? { client_secret: sec } : {}) });
     $('#gSecret').value = '';
-    say(r.google && r.google.ready ? 'Saved — Google connect is ON ✓ People can now connect their Google accounts.' : 'Saved.', true);
+    say(r.google && r.google.ready ? 'Saved — the one-time Google key is in ✓ Google connect and Google sign-in can now work.' : 'Saved.', true);
     loadGoogle();
   } catch (er) { say(er.message, false); }
 };
@@ -421,11 +507,11 @@ async function loadSpeed() {
   } catch {}
 }
 async function loadSettings() {
-  loadGoogle(); loadSpeed();
+  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp();
   checkUpdates(false);   // 1.0.3: first and on its own (before, a slow or failed part above it left "Checking…" forever)
   try {
     const d = await GET('/api/settings');
-    $$('[data-s]', $('#setForm')).forEach(i => { const v = d.settings[i.dataset.s] ?? ''; if (i.type === 'checkbox') i.checked = v === '1'; else { i.value = v; if (i.tagName === 'SELECT' && !i.value) i.selectedIndex = 0; } });
+    $$('#v-settings [data-s]').forEach(i => { const v = d.settings[i.dataset.s] ?? ''; if (i.type === 'checkbox') i.checked = v === '1'; else { i.value = v; if (i.tagName === 'SELECT' && !i.value) i.selectedIndex = 0; } });
     $('#adminPhones').value = d.admin_phones.join(', '); if (d.portal_url) $('#portalUrl').textContent = d.portal_url; $('#pwUser').value = d.admin_username || 'admin';
   } catch (er) { msg($('#setMsg'), er.message); }
   try {
@@ -497,11 +583,14 @@ $('#updNow').onclick = async () => {
   } catch (er) { msg($('#updMsg'), er.message); }
 };
 
-$('#saveSettings').onclick = async () => {
+async function saveSettings() {
   const b = { admin_phones: $('#adminPhones').value };
-  $$('[data-s]', $('#setForm')).forEach(i => { b[i.dataset.s] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
-  try { await POST('/api/settings', b); msg($('#setMsg'), 'Saved.', true); } catch (er) { msg($('#setMsg'), er.message); }
-};
+  $$('#v-settings [data-s]').forEach(i => { b[i.dataset.s] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
+  const say = (t, ok) => { msg($('#setMsg'), t, ok); $$('.setMsg2').forEach(n => msg(n, t, ok)); };
+  try { await POST('/api/settings', b); say('Saved.', true); loadWhatsapp(); loadGoogle(); }
+  catch (er) { say(er.message, false); }
+}
+$$('.saveSettingsBtn').forEach(b => b.onclick = saveSettings);
 $('#backupBtn').onclick = async () => { try { const r = await POST('/api/backup'); msg($('#setMsg'), 'Saved ' + r.file, true); } catch (er) { msg($('#setMsg'), er.message); } };
 $('#pwSave').onclick = async () => {
   try { await POST('/api/password', { username: $('#pwUser').value, current: $('#pwCur').value, password: $('#pwNew').value }); alert('Password changed. Sign in again.'); showLogin(); }
@@ -510,10 +599,39 @@ $('#pwSave').onclick = async () => {
 
 // ---------------- start ----------------
 (async () => {
-  try { const me = await GET('/api/me'); if (me.signed_in) { CSRF = me.csrf; showApp(); } else showLogin(); }
-  catch { showLogin(); }
+  try {
+    const me = await GET('/api/me');
+    if (me.signed_in) { CSRF = me.csrf; showApp(); return; }
+    showLogin();
+    try { const u = await GET('/api/u/me'); applyLoginMethods(u.login); } catch { applyLoginMethods(); }
+    const q = new URLSearchParams(location.search);
+    if (q.get('google') === 'link') { loginForm('#fGoogleLink'); history.replaceState(null, '', location.pathname); }
+    if (q.get('connect_error')) { msg($('#loginMsg'), q.get('connect_error')); history.replaceState(null, '', location.pathname); }
+  } catch { showLogin(); }
 })();
-$('#ownAiKeys').onchange = async () => {
-  try { await POST('/api/settings', { allow_own_ai_keys: $('#ownAiKeys').checked ? '1' : '0' }); }
-  catch (er) { alert(er.message); loadKeys(); }
+$('#toBrainSettings').onclick = () => { go('settings'); setTimeout(() => $('#brainCard').scrollIntoView({ behavior: 'smooth' }), 50); };
+
+// 1.1.24: temporary login password + WhatsApp connect (admin side)
+function showTemp(t) {
+  $('#tempState').textContent = t && t.active ? `A temporary password is ON — any number can sign in with it for about ${t.minutes_left} more minute${t.minutes_left === 1 ? '' : 's'}.` : 'No temporary password is set.';
+  $('#tempState').className = 'state ' + (t && t.active ? 'ok' : 'muted');
+}
+async function loadTemp() { try { showTemp((await GET('/api/temp-login')).temp); } catch {} }
+$('#tempSet').onclick = async () => {
+  try { const r = await POST('/api/temp-login', { password: $('#tempPass').value, minutes: Number($('#tempMins').value) });
+    $('#tempPass').value = ''; showTemp(r.temp); msg($('#tempMsg'), 'Set. Give the password to the person now — it stops working by itself.', true); }
+  catch (er) { msg($('#tempMsg'), er.message); }
 };
+$('#tempCancel').onclick = async () => {
+  try { const r = await POST('/api/temp-login/cancel'); showTemp(r.temp); msg($('#tempMsg'), 'Cancelled. The temporary password no longer works.', true); }
+  catch (er) { msg($('#tempMsg'), er.message); }
+};
+async function loadWhatsapp() {
+  try {
+    const r = await GET('/api/whatsapp');
+    $('#waPeople').innerHTML = r.people.length ? r.people.map(u =>
+      `<div class="accrow"><span class="dot ${u.state === 'connected' ? 'ok' : 'bad'}"></span><div class="grow"><b>${esc(u.label)}</b><div class="muted small">WhatsApp ${esc(u.state)}${u.error ? ' — ' + esc(u.error) : ''}</div></div></div>`).join('')
+      : '<p class="muted small">Nobody has connected WhatsApp yet.</p>';
+  } catch {}
+}
+// (the WhatsApp switch is a data-s setting now: it saves with the Save button, like every switch)

@@ -18,12 +18,17 @@ export const PRIORITY = { code: 0, admin: 1, reply: 5, busy: 4, waiting: 6, welc
 export function attachChannel(ch, { onFailed } = {}) { channel = ch; onFail = onFailed || null; }
 // 1.0.2: media = a picture/file on this server to attach (mediaUrl = its private link; 1.1.5: kept for the
 // record only — the Messages driver NEVER texts it instead of the file any more)
-export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null }) {
+// 1.1.24: channel 'whatsapp' rows go out through the person's WhatsApp agent (whatsapp.js registers
+// its drain here — importing it would be a circle). Everything else is the Google Messages path, as before.
+let whatsappDrain = null;
+export function setWhatsappDrain(fn) { whatsappDrain = fn; }
+export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text' }) {
   if ((!text || !String(text).trim()) && !media) return null;
   const u = userId ? userById(userId) : null;
-  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url) VALUES(?,?,?,?,?,?,?,?,?,?)',
-    userId, toPhone || (u && !u.phone.startsWith('conv:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl);
-  setImmediate(drain);
+  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+    userId, toPhone || (u && !u.phone.startsWith('conv:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, channel === 'whatsapp' ? 'whatsapp' : 'text');
+  if (channel === 'whatsapp') { if (whatsappDrain) setImmediate(() => whatsappDrain().catch(() => {})); }
+  else setImmediate(drain);
   return Number(r.lastInsertRowid);
 }
 export function startOutbox(ms = 3000) { if (!timer) { timer = setInterval(drain, ms); timer.unref?.(); } }
@@ -81,7 +86,7 @@ export async function drain() {
       await drainReactions();                              // 1.1.4: reactions first — they are quick and time-sensitive
       if (await checkUnconfirmed()) continue;
       const tnow = Date.now();
-      const m = all("SELECT * FROM outbox WHERE status='queued' ORDER BY priority, id LIMIT 50").find(r => (holdUntil.get(r.id) || 0) <= tnow);
+      const m = all("SELECT * FROM outbox WHERE status='queued' AND COALESCE(channel,'text')='text' ORDER BY priority, id LIMIT 50").find(r => (holdUntil.get(r.id) || 0) <= tnow);
       if (!m) return;
       run("UPDATE outbox SET status='sending', tries=tries+1 WHERE id=?", m.id);
       const t0 = Date.now();
@@ -145,7 +150,7 @@ function fail(m, e) {
 }
 /** One due 'unconfirmed' text: look at its chat. Returns true when it handled one. */
 async function checkUnconfirmed() {
-  const m = get("SELECT * FROM outbox WHERE status='unconfirmed' AND check_at<=? ORDER BY check_at LIMIT 1", now());
+  const m = get("SELECT * FROM outbox WHERE status='unconfirmed' AND COALESCE(channel,'text')='text' AND check_at<=? ORDER BY check_at LIMIT 1", now());
   if (!m || !channel.confirmSent) return false;
   let r;
   try { r = await channel.confirmSent({ convId: m.conv_id, text: m.check_text || m.text }); }

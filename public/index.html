@@ -24,7 +24,48 @@
     <div class="tabs seg" id="loginTabs"><button data-t="phone" class="on">My phone number</button><button data-t="password">Admin</button></div>
     <form id="fPhone">
       <label>Your phone number<input id="lPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
-      <button class="primary" type="submit">Text me a code</button>
+      <button class="primary" type="submit">Send me a one-time PIN</button>
+      <div id="pinChoose" class="hidden">
+        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
+        <div class="row"><button type="button" id="pinWa">WhatsApp</button><button type="button" id="pinText">Text</button></div>
+      </div>
+    </form>
+    <div id="loginAlt">
+      <button type="button" class="link hidden" id="showUserPassword">Sign in with my password</button>
+      <button type="button" class="link hidden" id="googleLogin">Sign in with Google</button>
+      <button type="button" class="link" id="showCreate">Create new account</button>
+      <button type="button" class="link" id="showTemp">Use a temporary password</button>
+    </div>
+    <form id="fUserPassword" class="hidden">
+      <label>Your phone number<input id="pPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <label>Your password<input id="pPass" type="password" autocomplete="current-password" placeholder="the password you set under Login" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link" id="userPasswordBack">Back to sign in</button>
+    </form>
+    <form id="fGoogleLink" class="hidden">
+      <p class="muted small"><b>One more step.</b> Your account is your phone number, so type it and prove it is yours. After this, Sign in with Google takes you straight in.</p>
+      <label>Your phone number<input id="glPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <button type="button" id="glSendPin">Send me a one-time PIN</button>
+      <div id="glChoose" class="hidden">
+        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
+        <div class="row"><button type="button" id="glWa">WhatsApp</button><button type="button" id="glText">Text</button></div>
+      </div>
+      <label>6-digit code<input id="glCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
+      <label>…or the temporary password from the admin<input id="glTemp" type="password" autocomplete="off" placeholder="only if the admin gave you one"></label>
+      <button class="primary" type="submit">Link Google to my number</button>
+      <button type="button" class="link" id="glBack">Back to sign in</button>
+    </form>
+    <form id="fCreate" class="hidden">
+      <label>Your name<input id="cName" autocomplete="name" placeholder="Your name" required></label>
+      <label>Your phone number<input id="cPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <button class="primary" type="submit">Create new account</button>
+      <button type="button" class="link" id="createBack">Back to sign in</button>
+    </form>
+    <form id="fTemp" class="hidden">
+      <label>Your phone number<input id="tPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <label>Temporary password<input id="tPass" type="password" autocomplete="off" placeholder="the password the admin gave you" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link" id="tempBack">Back to sign in</button>
     </form>
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
@@ -37,7 +78,7 @@
       <button class="primary" type="submit">Sign in</button>
     </form>
     <p id="loginMsg" class="msg"></p>
-    <p class="authalt muted small">Phone number: we text you a 6-digit code, then you see your own chat. The admin number also gets “Manage system” there. Admin: username and password, for the dashboard only.</p>
+    <p class="authalt muted small">Phone number: sign in the way the admin allows — a 6-digit one-time PIN (by text, or on WhatsApp if you connected it), your own password, or Google. Then you see your own chat and can chat in the app. New here? Create an account. The admin number also gets “Manage system” there. Admin: username and password, for the dashboard only.</p>
   </div>
 </div>
 
@@ -91,9 +132,9 @@
     <section id="v-keys" class="view hidden">
       <div class="card">
         <h2>AI keys <button class="link small" id="addKeyBtn">+ Add key</button></h2>
-        <p class="muted small">Tried top to bottom. A key that hits its limit rests and comes back by itself; the next key answers meanwhile. Add as many free keys as you like.</p>
-        <label class="check"><input type="checkbox" id="ownAiKeys"> People may use <b>their own</b> AI keys</label>
-        <p class="muted small">When this is on, each person can add their own AI keys on their page (Connected accounts → Your AI keys). Their chats then run on <b>their</b> keys first, with your system keys above as the backup. Turn it off and everyone uses only the system keys.</p>
+        <p class="muted small">These are the <b>system keys</b> — yours. They are tried top to bottom. A key that hits its limit rests and comes back by itself; the next key answers meanwhile. Add as many free keys as you like.</p>
+        <p class="muted small" id="brainPolicyWords"></p>
+        <div class="row"><button type="button" id="toBrainSettings">Brain settings — whose keys answer</button></div>
         <div id="keys"></div>
       </div>
       <div class="card hidden" id="keyForm">
@@ -127,8 +168,79 @@
     </section>
 
     <section id="v-settings" class="view hidden">
+      <div class="card setintro">
+        <div><h2>Settings</h2><p class="muted small">One place per thing, in plain words. Changes save when you press Save.</p></div>
+        <button class="primary saveSettingsBtn" id="saveSettings" type="button">Save</button>
+      </div>
+      <p id="setMsg" class="msg"></p>
+      <div class="card" id="accountsCard">
+        <h2>People &amp; accounts</h2>
+        <p class="muted small">Who can join, and how people sign in to their page. An account is a phone number.</p>
+        <label class="check"><input type="checkbox" data-s="new_accounts_approval"> New accounts need approval</label>
+        <p class="muted small">On: a new account (or a first text from a new number) waits until you approve it in People. Off: new people are in right away. People already approved stay approved either way. Saved with the Save button.</p>
+        <h3>How people sign in</h3>
+        <p class="muted small">People only see the ways you turn on. At least one must stay on — the page will not let you turn off the last one. The temporary password below always works, and your own admin sign-in never changes.</p>
+        <label class="check"><input type="checkbox" data-s="login_otp_enabled"> One-time PIN — a 6-digit code by text (or on WhatsApp if they connected it)</label>
+        <label class="check"><input type="checkbox" data-s="login_password_enabled"> Their own password — each person creates one under Login on their page, then signs in with phone + password</label>
+        <label class="check"><input type="checkbox" data-s="login_google_enabled" id="loginGoogle"> Sign in with Google — Google proves who they are; the account stays their phone number (first time, they prove the number once)</label>
+        <p class="muted small warnline hidden" id="googleLoginWarn">Google sign-in is on, but it needs the one-time Google key in the Google section below before anyone can use it. Until that key is saved, nobody sees a Google button.</p>
+        <h3>Temporary login password</h3>
+        <p class="muted small">For when Google Messages is down and no PIN can be texted: set a password for a few minutes, and <b>any number</b> can sign in with phone number + this password instead of a PIN. It stops working by itself when the time is up. Give it only to the person who needs it, right when they need it.</p>
+        <p id="tempState" class="state"></p>
+        <label>Temporary password<input id="tempPass" type="password" autocomplete="off" placeholder="at least 6 characters"></label>
+        <label>Works for<select id="tempMins"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option></select></label>
+        <div class="row"><button class="primary" id="tempSet" type="button">Set temporary password</button><button id="tempCancel" type="button">Cancel it now</button></div>
+        <p id="tempMsg" class="msg"></p>
+      </div>
+      <div class="card" id="brainCard">
+        <h2>Brain — whose AI keys answer</h2>
+        <p class="muted small">The brain is the AI that answers people. It runs on AI keys: your system keys (AI keys tab), each person's own keys (they add them under Brain on their page), or both.</p>
+        <label>For new accounts, the brain runs on
+          <select data-s="brain_key_policy">
+            <option value="both">Both — their own keys first, your system keys as backup</option>
+            <option value="system">System keys only — your keys answer everyone</option>
+            <option value="own">Their own keys only — each person must add a key under Brain, or the assistant tells them to</option>
+          </select></label>
+        <p class="muted small">This is the default. For one person, change it in <b>People → that person → Settings</b> — the per-person choice wins over this default. People already here keep working as they do today until you change something.</p>
+        <label class="check"><input type="checkbox" data-s="allow_own_ai_keys"> People may add their own AI keys</label>
+        <p class="muted small">The master switch for own keys. Turn it off and nobody's own keys are used — everyone runs on the system keys (a person set to “their own keys only” then has no brain until you turn this back on or change their setting).</p>
+      </div>
+      <div class="card" id="whatsappCard">
+        <h2>WhatsApp — connect</h2>
+        <p class="muted small">People can chat with the assistant on WhatsApp too. Each person creates an <b>agent</b> in their own WhatsApp (Settings → Agents → Create) and pastes the token WhatsApp gives them on their account page — like the secure vault, no setup for you. Only that person can talk to their agent. WhatsApp Agents is new and still rolling out, so some people will not see Agents in their WhatsApp settings yet.</p>
+        <label class="check"><input type="checkbox" id="waEnabled" data-s="whatsapp_connect_enabled"> WhatsApp connect is available to people</label>
+        <p class="muted small">Turn this off and the WhatsApp card leaves everyone's page and polling stops (saved tokens are kept). Saved with the Save button.</p>
+        <div id="waPeople"></div>
+        <p id="waMsg" class="msg"></p>
+      </div>
+      <div class="card" id="googleCard">
+        <h2>Google — connect + sign in</h2>
+        <p class="muted small">Two things use Google here: people <b>connecting</b> their Google account (so the assistant can read their Gmail, Calendar and Drive for them), and <b>signing in</b> with Google (the switch is in People &amp; accounts above). Both need the same one-time Google key below. The master switch for Google connect: <b>You do not connect your own account here</b> — each person connects <b>their own</b> Google account on their page, so the assistant can read their Gmail, Calendar and Drive for them (read only).</p>
+        <label class="check"><input type="checkbox" id="gEnabled" data-s="google_connect_enabled"> Google connect is available to people</label>
+        <p class="muted small">Turn this off and the Google card leaves everyone's page entirely. Saved with the Save button.</p>
+        <h3>The one-time Google key</h3>
+        <p class="muted small">Google will not let people connect at all until the app itself has a key (an “OAuth client”, free, made once in Google Cloud). It is <b>not</b> an account and not a password — it is the app's ID card. Paste it once, below, and the switch above can do its work.</p>
+        <p id="gState" class="state"></p>
+        <p class="muted small warnline hidden" id="googleLoginWarn2">Google sign-in is on, but it needs the one-time Google key below before anyone can use it.</p>
+        <details class="help"><summary>How to get the Client ID and secret (about 10 minutes)</summary>
+          <ol class="steps">
+            <li>On a computer, open <b>console.cloud.google.com</b> and sign in with your Google account. Make a new project (top left → New project → name it “Message Assistant”).</li>
+            <li>Menu → <b>APIs &amp; Services → Library</b>. Turn on (Enable): <b>Gmail API</b>, <b>Google Calendar API</b>, <b>Google Drive API</b>.</li>
+            <li>Menu → <b>APIs &amp; Services → OAuth consent screen</b> (Google Auth Platform). App name: Message Assistant. User type: <b>External</b>. Your email as support and contact email. Save.</li>
+            <li>On the consent screen, <b>Audience</b>: either add each person’s Gmail under <b>Test users</b> (up to 100; Google then asks them to connect again every 7 days), or press <b>Publish app</b> (no 7-day limit; people see a “Google hasn’t verified this app” page once and tap Advanced → Continue).</li>
+            <li><b>Credentials → Create credentials → OAuth client ID</b>. Type: <b>Web application</b>. Under <b>Authorized redirect URIs</b> add exactly: <code id="gRedirect">…</code></li>
+            <li>Press Create. Copy the <b>Client ID</b> and the <b>Client secret</b> into the boxes below and press Save.</li>
+          </ol>
+          <p class="muted small" id="gHttps"></p>
+        </details>
+        <label>Client ID<input id="gId" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off"></label>
+        <label>Client secret<input id="gSecret" type="password" placeholder="(saved — paste a new one to change)" autocomplete="off"></label>
+        <div class="row"><button class="primary" id="gSave">Save the key</button></div>
+        <p id="gMsg" class="msg"></p>
+      </div>
       <div class="card" id="setForm">
-        <h2>Settings</h2>
+        <h2>Assistant</h2>
+        <p class="muted small">The assistant itself: its name, its texts, and its limits.</p>
         <label>Assistant name<input data-s="assistant_name"></label>
         <label>Admin phone number(s), comma separated<input id="adminPhones" placeholder="+1 646 555 0100"></label>
         <label>Timezone<input data-s="timezone" placeholder="America/New_York"></label>
@@ -150,32 +262,7 @@
         <label>Alert address (optional, free: https://ntfy.sh/your-secret-topic)<input data-s="alert_webhook" placeholder="https://ntfy.sh/…"></label>
         <label>Texts to me when Google Messages disconnects
           <select data-s="connection_texts"><option value="once">Once: a single text per outage, when it is back for good (recommended)</option><option value="off">Never: only the dashboard banner and the alert address</option><option value="every">Every time it drops or comes back</option></select></label>
-        <div class="row"><button class="primary" id="saveSettings">Save</button><button id="backupBtn">Back up now</button></div>
-        <p id="setMsg" class="msg"></p>
-      </div>
-      <div class="card" id="googleCard">
-        <h2>Connect accounts (Google)</h2>
-        <p class="muted small">The master switch for Google connect. <b>You do not connect your own account here</b> — each person connects <b>their own</b> Google account on their page, so the assistant can read their Gmail, Calendar and Drive for them (read only).</p>
-        <label class="check"><input type="checkbox" id="gEnabled"> Google connect is available to people</label>
-        <p class="muted small">Turn this off and the Google card leaves everyone's page entirely. The switch saves the moment you flip it — there is nothing else to press.</p>
-        <h3>The one-time Google key</h3>
-        <p class="muted small">Google will not let people connect at all until the app itself has a key (an “OAuth client”, free, made once in Google Cloud). It is <b>not</b> an account and not a password — it is the app's ID card. Paste it once, below, and the switch above can do its work.</p>
-        <p id="gState" class="state"></p>
-        <details class="help"><summary>How to get the Client ID and secret (about 10 minutes)</summary>
-          <ol class="steps">
-            <li>On a computer, open <b>console.cloud.google.com</b> and sign in with your Google account. Make a new project (top left → New project → name it “Message Assistant”).</li>
-            <li>Menu → <b>APIs &amp; Services → Library</b>. Turn on (Enable): <b>Gmail API</b>, <b>Google Calendar API</b>, <b>Google Drive API</b>.</li>
-            <li>Menu → <b>APIs &amp; Services → OAuth consent screen</b> (Google Auth Platform). App name: Message Assistant. User type: <b>External</b>. Your email as support and contact email. Save.</li>
-            <li>On the consent screen, <b>Audience</b>: either add each person’s Gmail under <b>Test users</b> (up to 100; Google then asks them to connect again every 7 days), or press <b>Publish app</b> (no 7-day limit; people see a “Google hasn’t verified this app” page once and tap Advanced → Continue).</li>
-            <li><b>Credentials → Create credentials → OAuth client ID</b>. Type: <b>Web application</b>. Under <b>Authorized redirect URIs</b> add exactly: <code id="gRedirect">…</code></li>
-            <li>Press Create. Copy the <b>Client ID</b> and the <b>Client secret</b> into the boxes below and press Save.</li>
-          </ol>
-          <p class="muted small" id="gHttps"></p>
-        </details>
-        <label>Client ID<input id="gId" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off"></label>
-        <label>Client secret<input id="gSecret" type="password" placeholder="(saved — paste a new one to change)" autocomplete="off"></label>
-        <div class="row"><button class="primary" id="gSave">Save the key</button></div>
-        <p id="gMsg" class="msg"></p>
+        <div class="row"><button id="backupBtn" type="button">Back up now</button></div>
       </div>
       <div class="card" id="speedCard">
         <h2>Speed</h2>
@@ -212,7 +299,12 @@
         <p id="pwMsg" class="msg"></p>
       </div>
       <div class="card"><h2>Activity</h2><div id="activity" class="activity"></div></div>
-      <p class="muted small center" id="ver"></p>
+      <div class="card setintro">
+        <div><b>Done changing settings?</b><p class="muted small">Nothing above is saved until you press Save.</p></div>
+        <button class="primary saveSettingsBtn" type="button">Save</button>
+      </div>
+      <p class="msg setMsg2"></p>
+            <p class="muted small center" id="ver"></p>
       <p class="muted small center" id="diagBrowser"></p>
     </section>
   </main>

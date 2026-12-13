@@ -405,6 +405,12 @@ export async function callModel(args, opts = {}) {
   const use = opts.use && aikeys.USES.includes(opts.use) ? opts.use : null;
   let keys = aikeys.usableKeys({ withMedia, use, mediaKinds: mediaKindsOf(args.items || []), userId: Number(opts.userId) || 0 });   // 1.1.4: this person's own keys first, when they have any
   if (!keys.length) {
+    // 1.1.25: an 'own keys only' account with no key added gets told plainly, in the chat itself —
+    // never a silent answer on the system keys, and no link (people may have no internet).
+    if (Number(opts.userId) && aikeys.keyPolicyFor(Number(opts.userId)) === 'own') {
+      const e = userError('I can\'t answer yet — your account uses your own AI keys, and none is added. Open your page, go to Brain, and add an AI key (for example a free Gemini key). Then text me again.');
+      e.noKeys = true; e.ownKeysNeeded = true; throw e;
+    }
     const any = aikeys.listRows().length;
     const e = userError(any ? 'All AI keys are switched off (or have no key saved). Open the dashboard → AI keys and switch one on.'
       : 'No AI key yet. Open the dashboard → AI keys → Add key (a free Gemini key comes from aistudio.google.com/apikey).');

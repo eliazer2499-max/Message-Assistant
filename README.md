@@ -104,13 +104,29 @@ sudo messageassistant uninstall       # keeps data; add --purge to delete it
 
 ## Your page: chats and connected accounts (1.0.8)
 Everyone (people and the admin) signs in at `/me` with their phone number and a 6-digit code by text. They see all their chats with the assistant (day by day, "Show earlier messages" goes back to the start) and can chat from there.
-**Connected accounts → Connect Google** lets each person connect their own Google account, read only (Gmail, Calendar, Drive file names). The admin turns it on once: Settings → Connect accounts (Google) → paste a Client ID and secret from console.cloud.google.com (free; the steps are on that card; the redirect address shown there must be added exactly). Tokens are sealed in the database like the AI keys. Disconnect removes them and tells Google.
+**Connected accounts → Connect Google** lets each person connect their own Google account, read only (Gmail, Calendar, Drive file names). The admin turns it on once: Settings → Google → paste a Client ID and secret from console.cloud.google.com (free; the steps are on that card; the redirect address shown there must be added exactly). Tokens are sealed in the database like the AI keys. Disconnect removes them and tells Google.
 The admin's page has **Manage system** (opens the dashboard); the dashboard has **My chats**.
-**Access until a date:** People → Details → Access: 1 month, a date, or no end date. After it, one polite "access ended" text, then no answers.
+**Access until a date:** People → Settings → Access: 1 month, a date, or no end date. After it, one polite "access ended" text, then no answers.
 
 ## Web chat for each person (1.0.2)
 
 Approved people can open `https://<this address>/me`, type their phone number and the 6-digit code that is texted to them, and see their own chat (texts, pictures, site links) and chat from there. What they type there is answered there **and** texted to their phone; what they text from the phone shows up there. Only their own chat, ever; the sign-in never opens the admin dashboard. 30-day sign-in, one code a minute, 5 an hour. Turn it off in Settings or with `sudo messageassistant portal off` (everyone is signed out).
+
+## User accounts, WhatsApp, temporary password (1.1.24)
+
+**Create new account** (phone number + name) is on the sign-in page. An account is the person's existing record — history, notes, reminders, vault and own AI keys carry over unchanged. Settings → People & accounts → **New accounts need approval**: on (default) a new account or first text waits for the admin; off, new people are in right away. Account users chat in the app at `/me`, same conversation as their texts.
+
+**Connect WhatsApp**: each person creates an agent in their own WhatsApp (Settings → Agents → Create), pastes the token WhatsApp gives them on their page (Connected accounts → WhatsApp), and then talks to the assistant in that WhatsApp chat — same brain, same history, voice notes and pictures included. The token is stored sealed, never shown again; Disconnect removes it. The admin switch is Settings → WhatsApp — connect. WhatsApp Agents is new and still rolling out country by country, so some people won't see Agents in WhatsApp settings yet; only the agent's creator can talk to it, and that chat is not end-to-end encrypted. If a number has both text and WhatsApp connected, sign-in asks: receive the one-time PIN on WhatsApp or text?
+
+**Temporary login password**: Settings → People & accounts. For when Google Messages is down and no PIN can be texted, the admin sets a password for 5/10/15 minutes; while it lives, any number can sign in with phone number + that password. It expires by itself and every use is in Activity.
+
+## Redesign, Brain policy, login methods (1.1.25)
+
+A person's page has four sections: **Chat**, **Brain** (their own AI keys + which brain answers them, in plain words), **Connected accounts** (WhatsApp, Google, secure vault), **Login** (own password, PIN and Google sign-in state). Admin Settings is reorganized into **People & accounts**, **Brain — whose AI keys answer**, **WhatsApp — connect**, **Google — connect + sign in**, **Assistant**, and system cards; every switch explains itself and everything saves with the Save button.
+
+**Brain policy**: Settings → Brain picks the default for new accounts — system keys only, their own keys only (no key added = a plain message telling them to add one under Brain, never a silent system-key answer), or both (own first, system backup; the default, so nothing changes until the admin chooses). **People → a person → Settings** overrides it for that one person. The "people may add their own AI keys" master switch still caps everything.
+
+**Login methods**: Settings → People & accounts → How people sign in — one-time PIN, their own password (created under Login on their page; sealed hash, rate-limited, turning it off keeps the password saved), and Sign in with Google. Only allowed ways are shown, the last way in cannot be turned off, the temporary password always works, and there is no email login (the account is the phone number). Google sign-in needs the one-time Google key in Settings → Google first — until it is saved nobody sees a Google button and the admin page says so. First Google sign-in proves the phone number once (PIN or temporary password) and links Google to that number; after that it goes straight in. Approval rules still apply.
 
 ## Websites (1.0.2)
 

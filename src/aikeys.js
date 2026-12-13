@@ -561,16 +561,55 @@ function pickUsable(rows, { withMedia = false, use = null, mediaKinds = [] } = {
  * exactly what Abish asked for: "instead of using our APIs they can set their own".
  */
 export function usableKeys(opts = {}) {
-  const sys = pickUsable(listRows(), opts);
   const uid = Number(opts.userId) || 0;
-  if (!uid || !ownAiAllowed()) return sys;
+  if (!uid) return pickUsable(listRows(), opts);          // background / pictures: system keys, unchanged
+  const policy = keyPolicyFor(uid);
+  if (policy === 'system') return pickUsable(listRows(), opts);
   const own = pickUsable(listRows({ userId: uid }), opts);
+  if (policy === 'own') return ownAiAllowed() ? own : [];  // never silently fall back to the system keys
+  const sys = pickUsable(listRows(), opts);
   if (!own.length) return sys;
   const seen = new Set(own.map(k => k.id));
   return [...own, ...sys.filter(k => !seen.has(k.id))];
 }
 // ---------- 1.1.4: a person's own AI keys (the switch + their page) ----------
 export const ownAiAllowed = () => setting('allow_own_ai_keys') !== '0';
+// ---------- 1.1.25: whose AI keys answer (the Brain policy) ----------
+// The admin sets the default for new accounts (Settings → Brain): 'system' (only the system keys),
+// 'own' (the person must bring their own keys), or 'both' (their keys first, system as backup —
+// the behavior since 1.1.4, and the default, so installing 1.1.25 changes nothing by itself).
+// In People → a person → Settings, the admin can override it for that one person
+// ('system' | 'own' | 'both' | 'default' = follow the admin default). The old master switch
+// (allow_own_ai_keys) still caps everything: off means nobody's own keys are used, as before.
+export const KEY_POLICIES = ['system', 'own', 'both'];
+export const defaultKeyPolicy = () => KEY_POLICIES.includes(setting('brain_key_policy')) ? setting('brain_key_policy') : 'both';
+export function userKeyPolicy(userId) {
+  const r = get('SELECT key_policy FROM users WHERE id=?', Number(userId));
+  return r && KEY_POLICIES.includes(r.key_policy) ? r.key_policy : 'default';
+}
+export function keyPolicyFor(userId) {
+  const uid = Number(userId) || 0;
+  if (!uid) return 'system';
+  const mine = userKeyPolicy(uid);
+  const policy = mine === 'default' ? defaultKeyPolicy() : mine;
+  if (!ownAiAllowed()) return policy === 'own' ? 'own' : 'system';   // master off: own keys ignored (1.1.4);
+  // policy 'own' + master off = no brain at all, said plainly — never a silent system-key answer
+  return policy;
+}
+/** What the person's Brain section shows: the policy and, in plain words, which brain answers them. */
+export function brainStatus(userId) {
+  const uid = Number(userId);
+  const policy = keyPolicyFor(uid);
+  const own = listRows({ userId: uid }).filter(r => r.active).length;
+  const allowed = ownAiAllowed();
+  const words = !allowed && policy !== 'own' ? 'The system keys answer you. Adding your own keys is turned off by the admin.'
+    : policy === 'system' ? 'The system keys answer you. Your own keys below are saved but not used.'
+    : policy === 'own' ? (own ? 'Your own keys answer you — only yours, never the system keys.'
+        : 'Your account uses your own AI keys, and none is added yet. Add a key below and the assistant can answer you.')
+    : own ? 'Your own keys answer you first; the system keys are the backup.'
+    : 'The system keys answer you. Add your own key below and your chats will run on your keys first.';
+  return { policy, default_policy: defaultKeyPolicy(), own_allowed: allowed, own_keys: own, words };
+}
 export function listUserKeys(userId) { return listRows({ userId }).map(publicKey); }
 /** Add a key from the person's simple form: a provider preset + the pasted key (+ account id / base / model where the preset needs them). */
 export function addUserKey(userId, b = {}) {
