@@ -20,8 +20,7 @@
   <div class="card narrow authcard">
     <img src="icon.svg?v=__V__" class="logo big" width="72" height="72" alt="">
     <h1 class="sr">Message Assistant</h1>
-    <p class="authtitle">Sign in</p>
-    <div class="tabs seg" id="loginTabs"><button data-t="phone" class="on">My phone number</button><button data-t="password">Admin</button></div>
+    <p class="authtitle" id="loginTitle">Sign in</p>
     <form id="fPhone">
       <label>Your phone number<input id="lPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
       <button class="primary" type="submit">Send me a one-time PIN</button>
@@ -72,13 +71,23 @@
       <button class="primary" type="submit">Sign in</button>
       <button type="button" class="link" id="codeBack">Use another number</button>
     </form>
-    <form id="fPass" class="hidden">
-      <label>Username<input id="lUser" autocomplete="username" value="admin" required></label>
-      <label>Password<input id="lPass" type="password" autocomplete="current-password" required></label>
-      <button class="primary" type="submit">Sign in</button>
-    </form>
+    <div id="adminLogin" class="hidden">
+      <form id="fPass">
+        <label>Username<input id="lUser" autocomplete="username" value="admin" required></label>
+        <label>Password<input id="lPass" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit">Sign in</button>
+      </form>
+      <p class="authalt muted small">…or sign in with the temporary code. It signs you in as that number — and if the number is an admin number, it opens the admin settings.</p>
+      <form id="fAdminTemp">
+        <label>Your phone number<input id="atPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+        <label>Temporary code<input id="atPass" type="password" autocomplete="off" placeholder="the temporary password from Settings" required></label>
+        <button class="primary" type="submit">Sign in with temporary code</button>
+      </form>
+      <button type="button" class="link" id="adminBack">Back to sign in</button>
+    </div>
     <p id="loginMsg" class="msg"></p>
-    <p class="authalt muted small">Phone number: sign in the way the admin allows — a 6-digit one-time PIN (by text, or on WhatsApp if you connected it), your own password, or Google. Then you see your own chat and can chat in the app. New here? Create an account. The admin number also gets “Manage system” there. Admin: username and password, for the dashboard only.</p>
+    <p class="authalt muted small" id="loginHelp">Sign in the way the admin allows — a 6-digit one-time PIN (by text, or on WhatsApp if you connected it), your own password, or Google. Then you see your own chat and can chat in the app.</p>
+    <p class="adminword"><button type="button" class="link small" id="adminWord">Admin</button></p>
   </div>
 </div>
 
@@ -92,6 +101,38 @@
       <div class="grid3" id="homeCounts"></div>
       <div class="card"><h2>AI keys</h2><div id="homeKeys" class="chips"></div></div>
       <div class="card"><h2>Right now</h2><div id="homeQueue"></div></div>
+      <div class="card" id="bulkCard">
+        <h2>Message all users</h2>
+        <p class="muted small">One message to every approved user — by WhatsApp if they connected it, otherwise by text. It also shows in their app chat. Live replies always go first.</p>
+        <label>Message<textarea id="bulkText" rows="3" placeholder="e.g. The assistant will be down for a short update tonight at 10pm."></textarea></label>
+        <label>Send by
+          <select id="bulkChannel">
+            <option value="connected">Their connected channel (WhatsApp if connected, else text)</option>
+            <option value="text">Text only</option>
+            <option value="whatsapp">WhatsApp only</option>
+          </select></label>
+        <div class="row wrap"><button id="bulkPreview" type="button">Preview who gets it</button></div>
+        <div id="bulkPreviewBox" class="hidden">
+          <p id="bulkPreviewWords" class="small"></p>
+          <div class="row wrap"><button id="bulkSend" class="primary" type="button">Send to everyone above</button><button id="bulkCancel" type="button">Cancel</button></div>
+        </div>
+        <p id="bulkMsg" class="msg"></p>
+        <div id="bulkRecent"></div>
+      </div>
+    </section>
+
+    <section id="v-analytics" class="view hidden">
+      <div class="card">
+        <h2>Analytics</h2>
+        <div class="tabs" id="anTabs"><button data-r="today">Today</button><button data-r="7" class="on">7 days</button><button data-r="30">30 days</button></div>
+        <div class="grid3" id="anTotals"></div>
+      </div>
+      <div class="card"><h2>AI calls by key</h2><div id="anKeys"></div></div>
+      <div class="card"><h2>Messages by channel</h2><div id="anChannel"></div></div>
+      <div class="card"><h2>Top users</h2><div id="anUsers"></div></div>
+      <div class="card"><h2>Messages per day</h2><div id="anDays"></div></div>
+      <div class="card"><h2>Pictures &amp; files</h2><div id="anMedia"></div></div>
+      <div class="card"><h2>Problems</h2><div id="anErrors"></div></div>
     </section>
 
     <section id="v-people" class="view hidden">
@@ -173,9 +214,18 @@
         <button class="primary saveSettingsBtn" id="saveSettings" type="button">Save</button>
       </div>
       <p id="setMsg" class="msg"></p>
+      <div class="setnav" aria-label="Settings sections">
+        <a href="#accountsCard">People &amp; accounts</a><a href="#brainCard">Brain</a><a href="#whatsappCard">WhatsApp</a><a href="#googleCard">Google</a><a href="#setForm">Assistant</a><a href="#updCard">Updates</a><a href="#adminPwCard">Admin password</a><a href="#termsCard">Terms</a><a href="#activityCard">Activity</a>
+      </div>
       <div class="card" id="accountsCard">
         <h2>People &amp; accounts</h2>
         <p class="muted small">Who can join, and how people sign in to their page. An account is a phone number.</p>
+        <h3>Admin phone number(s)</h3>
+        <label>Admin phone number(s), comma separated<input id="adminPhones" placeholder="+1 646 555 0100"></label>
+        <p class="muted small">Your number(s). Signing in with an admin number — one-time PIN, your password, Google, or the temporary code below — also opens this admin dashboard. The temporary code signs in as the number typed: an admin number gets the admin settings, any other number gets only that person's page. Leave empty and no number gets admin this way. Saved with the Save button.</p>
+        <h3>Who can join</h3>
+        <label class="check"><input type="checkbox" data-s="create_account_enabled"> Create new account is offered on the sign-in page</label>
+        <p class="muted small">Off: only people already here can sign in; the “Create new account” option leaves the sign-in page. Saved with the Save button.</p>
         <label class="check"><input type="checkbox" data-s="new_accounts_approval"> New accounts need approval</label>
         <p class="muted small">On: a new account (or a first text from a new number) waits until you approve it in People. Off: new people are in right away. People already approved stay approved either way. Saved with the Save button.</p>
         <h3>How people sign in</h3>
@@ -191,6 +241,9 @@
         <label>Works for<select id="tempMins"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="15">15 minutes</option></select></label>
         <div class="row"><button class="primary" id="tempSet" type="button">Set temporary password</button><button id="tempCancel" type="button">Cancel it now</button></div>
         <p id="tempMsg" class="msg"></p>
+        <h3>What people can use</h3>
+        <label class="check"><input type="checkbox" data-s="vault_enabled"> Secure vault — people keep logins &amp; tokens for the assistant to use</label>
+        <p class="muted small">On: each person has a Secure vault under Connected accounts, and when the assistant needs a login it does not have, it sends a one-time secure link to enter it there (never by text). Off: the vault card and those tools leave; saved entries stay sealed on the server. Saved with the Save button.</p>
       </div>
       <div class="card" id="brainCard">
         <h2>Brain — whose AI keys answer</h2>
@@ -241,12 +294,13 @@
       <div class="card" id="setForm">
         <h2>Assistant</h2>
         <p class="muted small">The assistant itself: its name, its texts, and its limits.</p>
+        <h3>The assistant</h3>
         <label>Assistant name<input data-s="assistant_name"></label>
-        <label>Admin phone number(s), comma separated<input id="adminPhones" placeholder="+1 646 555 0100"></label>
         <label>Timezone<input data-s="timezone" placeholder="America/New_York"></label>
         <label>"Waiting for approval" reply<textarea data-s="waiting_text" rows="3"></textarea></label>
         <label>Welcome text (after approval; {name} = assistant name)<textarea data-s="welcome_text" rows="3"></textarea></label>
         <label>"Busy" text (all AI keys resting)<input data-s="busy_text"></label>
+        <h3>Limits &amp; thinking</h3>
         <label>Messages per person per day (0 = no limit)<input data-s="daily_limit" inputmode="numeric"></label>
         <label>Messages thinking at the same time<input data-s="max_parallel" inputmode="numeric"></label>
         <label>AI steps per message<input data-s="max_steps" inputmode="numeric"></label>
@@ -255,6 +309,7 @@
         <label class="check"><input type="checkbox" data-s="reactions"> Reactions: react to a person's message with the emoji that fits (🔍 for a search, 🎵 for a song, 👍 for a task)</label>
         <label>"Access ended" text (sent once after a person’s end date; {name} = assistant name)<textarea data-s="expired_text" rows="2"></textarea></label>
         <label>Gemini model (blank = default)<input data-s="model"></label>
+        <h3>Browser, web chat &amp; alerts</h3>
         <label class="check"><input type="checkbox" data-s="browser_enabled"> Web browser for the assistant</label>
         <label>Browser time per message (seconds)<input data-s="browser_job_seconds" inputmode="numeric"></label>
         <label class="check"><input type="checkbox" data-s="portal_enabled"> People can sign in to their own web chat with their phone number (<span id="portalUrl">/me</span>)</label>
@@ -290,7 +345,7 @@
         <div class="row"><button class="primary" id="usrcSave">Save</button><button id="usrcReset">Reset to default</button></div>
         <p id="usrcMsg" class="msg"></p>
       </div>
-      <div class="card">
+      <div class="card" id="adminPwCard">
         <h2>Admin password</h2>
         <label>Username<input id="pwUser" autocomplete="username"></label>
         <label>Current password<input id="pwCur" type="password" autocomplete="current-password"></label>
@@ -298,7 +353,16 @@
         <button id="pwSave">Change password</button>
         <p id="pwMsg" class="msg"></p>
       </div>
-      <div class="card"><h2>Activity</h2><div id="activity" class="activity"></div></div>
+      <div class="card" id="termsCard">
+        <h2>Terms &amp; privacy</h2>
+        <p class="muted small">Every user must agree before using the assistant — a popup in the app, or replying AGREE by text/WhatsApp. Edit the text here and publish a new version. <span id="termsVersionWords"></span> This is a plain-language draft — review the wording yourself; it is not legal advice.</p>
+        <label>Terms of Use<textarea id="termsText" rows="10"></textarea></label>
+        <label>Privacy Policy<textarea id="privacyText" rows="10"></textarea></label>
+        <label class="check"><input type="checkbox" id="termsReagree" checked> Everyone must agree again to the new version (off = only new accounts)</label>
+        <div class="row wrap"><button id="termsPublish" class="primary" type="button">Publish new version</button></div>
+        <p id="termsMsg" class="msg"></p>
+      </div>
+      <div class="card" id="activityCard"><h2>Activity</h2><div id="activity" class="activity"></div></div>
       <div class="card setintro">
         <div><b>Done changing settings?</b><p class="muted small">Nothing above is saved until you press Save.</p></div>
         <button class="primary saveSettingsBtn" type="button">Save</button>
@@ -310,6 +374,7 @@
   </main>
   <nav id="nav">
     <button data-v="home" class="on"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
+    <button data-v="analytics"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></svg><span>Analytics</span></button>
     <button data-v="people"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M15.5 4.8a3.3 3.3 0 0 1 0 6.4M17.5 14.8c2 .7 3.4 2.4 4 5.2"/></svg><span>People</span><b id="pendBadge" class="badge hidden"></b></button>
     <button data-v="connect"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><span>Connect</span></button>
     <button data-v="sites"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/></svg><span>Sites</span><b id="sitesBadge" class="badge hidden"></b></button>
@@ -319,6 +384,16 @@
 </div>
 
 <div id="sheet" class="sheet hidden"><div class="sheetbody"><button class="link close" id="sheetClose" aria-label="Close">Close ✕</button><div id="sheetContent"></div></div></div>
+
+<div id="termsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="termsTitle">
+  <div class="modalbody">
+    <h2 id="termsTitle">Terms of Use &amp; Privacy Policy</h2>
+    <p class="muted small">Please read and agree before using the assistant. <span id="termsModalVersion"></span></p>
+    <div id="termsModalText" class="termstext"></div>
+    <div class="row wrap"><button id="termsAgree" class="primary" type="button">I agree</button><button id="termsDecline" type="button">Not now</button></div>
+    <p id="termsModalMsg" class="msg"></p>
+  </div>
+</div>
 <script src="app.js?v=__V__"></script>
 </body>
 </html>

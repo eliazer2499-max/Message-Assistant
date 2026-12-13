@@ -35,15 +35,23 @@ const GET = (p) => api('GET', p), POST = (p, b = {}) => api('POST', p, b);
 
 // ---------------- sign-in ----------------
 function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); stopTimers(); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); go(VIEW); overviewTimer = setInterval(refreshOverview, 10000); }
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); go(location.hash === '#settings' ? 'settings' : VIEW); overviewTimer = setInterval(refreshOverview, 10000); }
 function stopTimers() { clearInterval(overviewTimer); clearInterval(screenTimer); overviewTimer = screenTimer = null; }
-let LOGIN = { otp: true, password: true, google: false };
-$$('#loginTabs button').forEach(b => b.onclick = () => {
-  $$('#loginTabs button').forEach(x => x.classList.toggle('on', x === b));
-  const t = b.dataset.t;
-  if (t === 'phone') loginForm(mainLoginForm()); else { for (const f of LOGIN_FORMS) $(f).classList.add('hidden'); $('#loginAlt').classList.add('hidden'); }
-  $('#fPass').classList.toggle('hidden', t !== 'password'); msg($('#loginMsg'), '');
-});
+let LOGIN = { otp: true, password: true, google: false, create_account: true };
+// 1.1.26: no Admin tab. The home page is the people's sign-in; a small "Admin" word at the
+// bottom opens the admin login (username + password, or the temporary code).
+let ADMIN_VIEW = false;
+function showAdminLogin(on) {
+  ADMIN_VIEW = on;
+  $('#adminLogin').classList.toggle('hidden', !on);
+  $('#loginHelp').classList.toggle('hidden', on);
+  $('#adminWord').classList.toggle('hidden', on);
+  $('#loginTitle').textContent = on ? 'Admin sign in' : 'Sign in';
+  if (on) { for (const f of LOGIN_FORMS) $(f).classList.add('hidden'); $('#loginAlt').classList.add('hidden'); msg($('#loginMsg'), ''); $('#lPass').focus(); }
+  else loginForm(mainLoginForm());
+}
+$('#adminWord').onclick = () => showAdminLogin(true);
+$('#adminBack').onclick = () => showAdminLogin(false);
 async function askPin(via) {
   const r = await POST('/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
   if (r.choose) { $('#pinChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
@@ -59,11 +67,18 @@ const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fTemp', '#fUserPassword'
 const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
   $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fUserPassword')); msg($('#loginMsg'), ''); };
 const mainLoginForm = () => LOGIN.otp ? '#fPhone' : '#fUserPassword';
-function applyLoginMethods(m) {
+function applyLoginMethods(m, enabled = true) {
   if (m) LOGIN = m;
+  // 1.1.26: only the options the admin allows are shown
   $('#showUserPassword').classList.toggle('hidden', !LOGIN.password);
   $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
-  loginForm(mainLoginForm());
+  $('#showCreate').classList.toggle('hidden', LOGIN.create_account === false);
+  if (enabled === false) {   // web chat off: people's sign-in leaves entirely; Admin stays
+    for (const f of LOGIN_FORMS) $(f).classList.add('hidden');
+    $('#loginAlt').classList.add('hidden'); $('#loginHelp').classList.add('hidden');
+    return;
+  }
+  if (!ADMIN_VIEW) loginForm(mainLoginForm());
 }
 $('#showUserPassword').onclick = () => { $('#pPhone').value = $('#lPhone').value; loginForm('#fUserPassword'); $('#pPass').focus(); };
 $('#userPasswordBack').onclick = () => loginForm(mainLoginForm());
@@ -94,33 +109,44 @@ $('#fGoogleLink').onsubmit = async (e) => {
     location.href = '/me';
   } catch (er) { msg($('#loginMsg'), er.message); }
 };
-$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; loginForm('#fCreate'); $('#cName').focus(); };
+$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; termsPopup(() => { loginForm('#fCreate'); $('#cName').focus(); }); };   // 1.1.26: agree popup at account creation
 $('#showTemp').onclick = () => { $('#tPhone').value = $('#lPhone').value; loginForm('#fTemp'); $('#tPass').focus(); };
 $('#createBack').onclick = () => loginForm(mainLoginForm());
 $('#tempBack').onclick = () => loginForm(mainLoginForm());
 $('#fCreate').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await POST('/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
+  try { const r = await POST('/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value, terms_agree: termsAgreedInPopup });
     $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
   catch (er) { msg($('#loginMsg'), er.message); }
 };
 $('#fTemp').onsubmit = async (e) => {
   e.preventDefault();
-  try { await POST('/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = ''; location.href = '/me'; }
+  try { const r = await POST('/api/u/login/temp', { phone: $('#tPhone').value, password: $('#tPass').value }); $('#tPass').value = ''; location.href = '/me'; void r; }
   catch (er) { msg($('#loginMsg'), er.message); }
+};
+// 1.1.26: temporary code on the admin login — signs in as that number; an admin number
+// lands on the admin settings page, any other number on their own page.
+$('#fAdminTemp').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await POST('/api/u/login/temp', { phone: $('#atPhone').value, password: $('#atPass').value });
+    $('#atPass').value = '';
+    if (r.is_admin) { location.hash = '#settings'; showApp(); }
+    else location.href = '/me';
+  } catch (er) { msg($('#loginMsg'), er.message); }
 };
 $('#codeBack').onclick = () => loginForm(mainLoginForm());
 // 1.1.0: a phone number (anybody, the admin too) signs in to ITS OWN chat page; an admin number also gets "Manage system" there
 $('#fCode').onsubmit = async (e) => { e.preventDefault(); try { const r = await POST('/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; location.href = r.go || '/me'; } catch (er) { msg($('#loginMsg'), er.message); } };
 $('#fPass').onsubmit = async (e) => { e.preventDefault(); try { await POST('/api/login/password', { username: $('#lUser').value, password: $('#lPass').value }); $('#lPass').value = ''; showApp(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#logout').onclick = async () => { await POST('/api/logout').catch(() => {}); CSRF = ''; showLogin(); };
+$('#logout').onclick = async () => { await POST('/api/logout').catch(() => {}); CSRF = ''; showLogin(); showAdminLogin(false); };
 
 // ---------------- navigation ----------------
 $$('#nav button').forEach(b => b.onclick = () => go(b.dataset.v));
 function go(v) {
   VIEW = v; $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); $$('.view').forEach(s => s.classList.toggle('hidden', s.id !== 'v-' + v));
   clearInterval(screenTimer); screenTimer = null;
-  if (v === 'home') refreshOverview(); if (v === 'people') loadPeople(); if (v === 'keys') loadKeys(); if (v === 'settings') loadSettings(); if (v === 'sites') loadSites();
+  if (v === 'home') { refreshOverview(); loadBulkRecent(); } if (v === 'analytics') loadAnalytics(); if (v === 'people') loadPeople(); if (v === 'keys') loadKeys(); if (v === 'settings') loadSettings(); if (v === 'sites') loadSites();
   if (v === 'connect') { loadConnect(); screenTimer = setInterval(loadConnect, 1500); }
 }
 const STATE_CLASS = { connected: 'ok', phone_offline: 'warn', pairing: 'warn', signed_out: 'warn', signin_blocked: 'bad', error: 'bad', other_tab: 'warn' };
@@ -179,6 +205,7 @@ async function openUser(id) {
   const d = await GET('/api/users/' + id);
   const u = d.user;
   $('#sheetContent').innerHTML = `<h2>${esc(u.label)}</h2><p class="muted small">${esc(u.phone)} · approved ${when(u.approved_at)}${u.google_linked ? ' · Google sign-in linked ✓' : ''}</p>
+    <p class="muted small">Terms &amp; privacy: ${u.terms && u.terms.agreed_version ? 'agreed to version ' + u.terms.agreed_version + (u.terms.agreed_at ? ' on ' + dateOnly(u.terms.agreed_at) : '') + ' ✓' : 'not agreed yet — they are asked before using the assistant'}</p>
     <div class="kv"><span>Today</span><b>${d.today.messages} texts · ${d.today.model_calls} AI calls · ${Math.round(d.today.browser_ms / 1000)} s browser</b><span>All time</span><b>${d.total.messages} texts · ${d.total.searches} searches</b></div>
     <h2>Settings for ${esc(u.label)}</h2>
     <label>Daily limit (blank = default, 0 = none)<input id="uLimit" inputmode="numeric" value="${u.daily_limit ?? ''}"></label>
@@ -507,7 +534,7 @@ async function loadSpeed() {
   } catch {}
 }
 async function loadSettings() {
-  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp();
+  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadTerms();
   checkUpdates(false);   // 1.0.3: first and on its own (before, a slow or failed part above it left "Checking…" forever)
   try {
     const d = await GET('/api/settings');
@@ -603,7 +630,8 @@ $('#pwSave').onclick = async () => {
     const me = await GET('/api/me');
     if (me.signed_in) { CSRF = me.csrf; showApp(); return; }
     showLogin();
-    try { const u = await GET('/api/u/me'); applyLoginMethods(u.login); } catch { applyLoginMethods(); }
+    try { const u = await GET('/api/u/me'); applyLoginMethods(u.login, u.enabled); } catch { applyLoginMethods(); }
+    if (location.hash === '#admin') showAdminLogin(true);
     const q = new URLSearchParams(location.search);
     if (q.get('google') === 'link') { loginForm('#fGoogleLink'); history.replaceState(null, '', location.pathname); }
     if (q.get('connect_error')) { msg($('#loginMsg'), q.get('connect_error')); history.replaceState(null, '', location.pathname); }
@@ -635,3 +663,115 @@ async function loadWhatsapp() {
   } catch {}
 }
 // (the WhatsApp switch is a data-s setting now: it saves with the Save button, like every switch)
+
+
+// ---------------- 1.1.26: message all users ----------------
+function bulkStatusWords(b) {
+  const c = b.counts;
+  let w = `${when(b.created)} · to ${b.total} user(s) by ${b.channel === 'connected' ? 'their connected channel' : b.channel} — ${c.sent} sent, ${c.queued} waiting, ${c.failed} failed. “${esc(b.text.slice(0, 80))}”`;
+  if (b.failures && b.failures.length) w += '<br>Failed: ' + b.failures.map(f => esc(f.label || 'user') + ' (' + esc(f.channel) + ': ' + esc(String(f.error || '').slice(0, 80)) + ')').join('; ');
+  return w;
+}
+async function loadBulkRecent() {
+  try { const { recent } = await GET('/api/bulk');
+    $('#bulkRecent').innerHTML = recent.length ? '<h3>Recent messages to everyone</h3>' + recent.map(b => `<p class="muted small">${bulkStatusWords(b)}</p>`).join('') : '';
+  } catch {}
+}
+$('#bulkPreview').onclick = async () => {
+  const text = $('#bulkText').value.trim();
+  if (!text) { msg($('#bulkMsg'), 'Type the message first.'); return; }
+  try {
+    const p = await POST('/api/bulk/preview', { text, channel: $('#bulkChannel').value });
+    $('#bulkPreviewWords').innerHTML = p.count
+      ? `This goes to <b>${p.count} approved user(s)</b> — ${p.by_channel.text} by text, ${p.by_channel.whatsapp} by WhatsApp:<br>` +
+        p.recipients.map(r => esc(r.label) + ' (' + r.channel + ')').join(', ') +
+        `<br><br>Message: “${esc(p.text)}”`
+      : 'Nobody would receive it with that channel choice.';
+    $('#bulkSend').disabled = !p.count;
+    $('#bulkPreviewBox').classList.remove('hidden');
+    msg($('#bulkMsg'), '');
+  } catch (er) { msg($('#bulkMsg'), er.message); }
+};
+$('#bulkCancel').onclick = () => $('#bulkPreviewBox').classList.add('hidden');
+$('#bulkSend').onclick = async () => {
+  if (!confirm('Send this message to everyone in the preview now?')) return;
+  try {
+    const b = await POST('/api/bulk/send', { text: $('#bulkText').value.trim(), channel: $('#bulkChannel').value, confirm: true });
+    $('#bulkPreviewBox').classList.add('hidden'); $('#bulkText').value = '';
+    msg($('#bulkMsg'), `Queued for ${b.total} user(s). Live replies go first; this follows.`, true);
+    loadBulkRecent();
+  } catch (er) { msg($('#bulkMsg'), er.message); }
+};
+
+// ---------------- 1.1.26: analytics (inline SVG pies/bars — no CDN, works offline) ----------------
+const PIE_COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#9333ea', '#ea580c'];
+function pieChart(data) {
+  const rows = (data || []).filter(d => d.value > 0);
+  if (!rows.length) return '<p class="muted small">Nothing recorded in this period yet.</p>';
+  const total = rows.reduce((a, d) => a + d.value, 0);
+  let angle = -Math.PI / 2, paths = '';
+  rows.forEach((d, i) => {
+    const sweep = d.value / total * Math.PI * 2;
+    if (rows.length === 1) paths += `<circle cx="60" cy="60" r="54" fill="${PIE_COLORS[0]}"></circle>`;
+    else {
+      const x1 = 60 + 54 * Math.cos(angle), y1 = 60 + 54 * Math.sin(angle);
+      const x2 = 60 + 54 * Math.cos(angle + sweep), y2 = 60 + 54 * Math.sin(angle + sweep);
+      paths += `<path d="M60 60 L${x1.toFixed(1)} ${y1.toFixed(1)} A54 54 0 ${sweep > Math.PI ? 1 : 0} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z" fill="${PIE_COLORS[i % PIE_COLORS.length]}"></path>`;
+    }
+    angle += sweep;
+  });
+  const legend = rows.map((d, i) => `<div class="legendrow"><span class="swatch" style="background:${PIE_COLORS[i % PIE_COLORS.length]}"></span><span>${esc(d.label)}</span><b>${d.value} (${Math.round(d.value / total * 100)}%)</b></div>`).join('');
+  return `<div class="piebox"><svg viewBox="0 0 120 120" class="pie" role="img" aria-label="pie chart">${paths}</svg><div class="legend">${legend}</div></div>`;
+}
+function barChart(rows) {
+  if (!rows || !rows.length) return '<p class="muted small">Nothing recorded in this period yet.</p>';
+  const max = Math.max(1, ...rows.map(r => r.value));
+  return rows.map(r => `<div class="barrow"><span class="barlabel">${esc(r.label)}</span><span class="bartrack"><span class="barfill" style="width:${Math.round(r.value / max * 100)}%"></span></span><b>${r.value}</b></div>`).join('');
+}
+let anRange = '7';
+$$('#anTabs button').forEach(b => b.onclick = () => { anRange = b.dataset.r; $$('#anTabs button').forEach(x => x.classList.toggle('on', x === b)); loadAnalytics(); });
+async function loadAnalytics() {
+  let a; try { a = await GET('/api/analytics?range=' + anRange); } catch { return; }
+  const t = a.totals;
+  $('#anTotals').innerHTML =
+    `<div class="stat"><b>${t.messages}</b><span>messages</span></div><div class="stat"><b>${t.model_calls}</b><span>AI calls</span></div><div class="stat"><b>${t.replies}</b><span>replies</span></div>` +
+    `<div class="stat"><b>${t.new_accounts}</b><span>new accounts</span></div><div class="stat"><b>${t.approvals}</b><span>approvals</span></div><div class="stat"><b>${t.orders_placed}</b><span>orders placed</span></div>`;
+  $('#anKeys').innerHTML = pieChart(a.ai_by_key);
+  $('#anChannel').innerHTML = pieChart(a.by_channel);
+  $('#anUsers').innerHTML = barChart(a.top_users.map(u => ({ label: u.label, value: u.messages })));
+  $('#anDays').innerHTML = barChart(a.per_day.map(d => ({ label: d.label, value: d.messages })));
+  $('#anMedia').innerHTML = pieChart(a.media);
+  $('#anErrors').innerHTML = a.errors.length ? barChart(a.errors) : '<p class="muted small">No problems recorded in this period. ✓</p>';
+}
+
+// ---------------- 1.1.26: terms & privacy editor ----------------
+async function loadTerms() {
+  try {
+    const t = await GET('/api/terms');
+    $('#termsText').value = t.terms_text; $('#privacyText').value = t.privacy_text;
+    $('#termsReagree').checked = !!t.require_reagree;
+    $('#termsVersionWords').textContent = `Current version ${t.version}${t.require_reagree ? ' (everyone must agree)' : ' (only new accounts must agree)'}.`;
+  } catch {}
+}
+$('#termsPublish').onclick = async () => {
+  if (!confirm('Publish this as a new Terms/Privacy version?' + ($('#termsReagree').checked ? ' Everyone will have to agree again before using the assistant.' : ' Only new accounts will have to agree.'))) return;
+  try {
+    const t = await POST('/api/terms', { terms_text: $('#termsText').value, privacy_text: $('#privacyText').value, require_reagree: $('#termsReagree').checked });
+    msg($('#termsMsg'), `Published version ${t.version} ✓`, true); loadTerms();
+  } catch (er) { msg($('#termsMsg'), er.message); }
+};
+
+
+// ---------------- 1.1.26: terms popup (account creation) ----------------
+let termsAgreedInPopup = false, termsPopupDone = null;
+async function termsPopup(done) {
+  try {
+    const t = await GET('/api/u/terms');
+    $('#termsModalVersion').textContent = 'Version ' + t.version + '.';
+    $('#termsModalText').textContent = t.terms_text + '\n\n' + t.privacy_text;
+    termsPopupDone = done;
+    $('#termsModal').classList.remove('hidden');
+  } catch { done(); }   // never block creating an account on a failed read; the gate asks again at first use
+}
+$('#termsAgree').onclick = () => { termsAgreedInPopup = true; $('#termsModal').classList.add('hidden'); if (termsPopupDone) termsPopupDone(); };
+$('#termsDecline').onclick = () => { $('#termsModal').classList.add('hidden'); msg($('#loginMsg'), 'You need to agree to the Terms and Privacy Policy to create an account.'); };

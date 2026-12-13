@@ -4,8 +4,16 @@
 //  - a secret is NEVER shown again (not on the page, not in a chat, not to the assistant's brain);
 //  - the assistant can list the NAMES (so it knows what it can use) and can have a login FILLED IN by
 //    browser_login, which reads the sealed value server-side and types it straight into the page.
-import { all, get, run, now, secret, setSecret, audit } from './db.js';
+import { all, get, run, now, secret, setSecret, audit, setting } from './db.js';
+import { token, sha256 } from './crypto.js';
 import { whenRemoved } from './users.js';
+
+// 1.1.26: the admin's switch. Off = the vault card leaves the person's page and the assistant
+// is not offered the vault tools at all (people only see what the admin allows).
+export const vaultEnabled = () => setting('vault_enabled') !== '0';
+export function assertVaultEnabled() {
+  if (!vaultEnabled()) throw Object.assign(new Error('The secure vault is turned off by the admin.'), { status: 403 });
+}
 
 const SEC = (id) => 'vault_' + id;
 export const KINDS = ['login', 'token', 'secret'];
@@ -52,5 +60,50 @@ export function removeEntry(userId, id) {
 export function forgetUser(userId) {
   for (const r of all('SELECT id FROM vault_entries WHERE user_id=?', Number(userId))) setSecret(SEC(r.id), '');
   run('DELETE FROM vault_entries WHERE user_id=?', Number(userId));
+  run('DELETE FROM vault_entry_links WHERE user_id=?', Number(userId));
+}
+
+// ---------- 1.1.26: the secure entry link ----------
+// When a person asks the assistant to sign in somewhere and the login is NOT in the vault,
+// the assistant must never ask for the password in chat. Instead it sends a one-time secure
+// link (FLS's explicit exception to the no-links rule — it is this system's own page): the
+// person opens it, types username + password/PIN there, and it is saved sealed in their
+// vault. The token is single-use, expires in 30 minutes, and is bound to that person and
+// that label/site; only its hash is stored. Entering a secret there signs nobody in to
+// Message Assistant, and the secret never reaches the chat, the model, or the logs.
+export const ENTRY_LINK_TTL = 30 * 60000;
+export function createEntryLink(userId, b = {}) {
+  assertVaultEnabled();
+  const kind = KINDS.includes(b.kind) ? b.kind : 'login';
+  const label = clean(b.label, 80);
+  if (!label) throw Object.assign(new Error('Which account is it for? Give a label, e.g. "Chase bank".'), { status: 400 });
+  const site = clean(b.site, 200) || null;
+  run('DELETE FROM vault_entry_links WHERE expires<? OR (user_id=? AND used_at IS NULL)', now(), Number(userId));   // one live link per person
+  const raw = token(32);
+  run('INSERT INTO vault_entry_links(id, user_id, label, kind, site, created, expires) VALUES(?,?,?,?,?,?,?)',
+    sha256(raw), Number(userId), label, kind, site, now(), now() + ENTRY_LINK_TTL);
+  audit('user#' + userId, 'vault.link_created', `secure entry link for "${label}" (${kind})`);
+  return { token: raw, label, kind, site, expires: now() + ENTRY_LINK_TTL };
+}
+function linkRow(raw) {
+  if (!raw || String(raw).length < 20) return null;
+  return get('SELECT * FROM vault_entry_links WHERE id=?', sha256(String(raw))) || null;
+}
+/** What the entry page may show before anything is typed: the label/site only. */
+export function entryLinkInfo(raw) {
+  const r = linkRow(raw);
+  if (!r || r.used_at || r.expires < now())
+    throw Object.assign(new Error('This secure link is old or was already used. Ask the assistant for a new one.'), { status: 410 });
+  return { label: r.label, kind: r.kind, site: r.site, expires: r.expires };
+}
+/** Save what the person typed on the entry page, sealed, and burn the link. */
+export function redeemEntryLink(raw, b = {}) {
+  const info = entryLinkInfo(raw);                       // throws 410 when old/used
+  const r = linkRow(raw);
+  const entry = addEntry(r.user_id, { kind: info.kind, label: info.label, site: info.site,
+    username: b.username, secret: b.secret });
+  run('UPDATE vault_entry_links SET used_at=? WHERE id=?', now(), r.id);
+  audit('user#' + r.user_id, 'vault.link_used', `login for "${info.label}" saved from the secure link`);
+  return { ok: true, label: info.label, entry_id: entry.id };
 }
 whenRemoved((uid) => forgetUser(uid));

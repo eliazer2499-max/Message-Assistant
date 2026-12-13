@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 export function setupEnv(name, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msa-' + name + '-'));
-  Object.assign(process.env, { MSA_TEST_MODE: '1', MSA_DATA_DIR: dir, MSA_CHANNEL: 'mock', MSA_TICK_MS: '100', MSA_DROP_ALERT_MS: '150' }, extra);
+  Object.assign(process.env, { MSA_TEST_MODE: '1', MSA_DATA_DIR: dir, MSA_CHANNEL: 'mock', MSA_TICK_MS: '100', MSA_DROP_ALERT_MS: '150', MSA_TERMS_GATE: '0' }, extra);   // 1.1.26: legacy tests predate the terms gate; v140 turns it on
   process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} });
   return dir;
 }

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>Secure entry — Message Assistant</title>
+<link rel="icon" type="image/svg+xml" href="/icon.svg?v=__V__">
+<link rel="stylesheet" href="/style.css?v=__V__">
+</head>
+<body>
+<div class="screen auth">
+  <div class="authside">
+    <div class="authbrand"><img src="/icon.svg?v=__V__" class="logo hero" width="88" height="88" alt=""><b class="authname">Message Assistant</b><span>Secure entry for your vault.</span></div>
+    <div class="authdeco" aria-hidden="true"><i class="bl"></i><i class="am"></i><i class="bl short"></i></div>
+  </div>
+  <div class="card narrow authcard">
+    <img src="/icon.svg?v=__V__" class="logo big" width="72" height="72" alt="">
+    <h1 class="authtitle">🔒 Secure entry</h1>
+    <div id="vaultEntryMain">
+      <p class="muted" id="vaultEntryWhat">Loading…</p>
+      <p class="muted small">Type it here — <b>never send your password or PIN by text</b>. What you enter is saved sealed in your secure vault. The assistant can use it to sign in for you, but never sees it and never shows it — not even to you. This link works once and then stops working.</p>
+      <form id="fVaultEntry">
+        <label id="veUserWrap">Username / email<input id="veUser" autocomplete="username" placeholder="your username for this account"></label>
+        <label>Password / PIN<input id="veSecret" type="password" autocomplete="current-password" placeholder="stored sealed — never shown again" required></label>
+        <button class="primary" type="submit" id="veSave">Save in my secure vault</button>
+      </form>
+    </div>
+    <p id="vaultEntryMsg" class="msg"></p>
+  </div>
+</div>
+<script src="/vault.js?v=__V__"></script>
+</body>
+</html>

@@ -28,7 +28,7 @@ test('Settings → Updates in a phone-size browser: a hanging source ends in a c
     const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
     const errors = []; p.on('pageerror', e => errors.push(e.message));
     await p.goto(`http://127.0.0.1:${s.port}/`);
-    await p.click('#loginTabs button[data-t="password"]');
+    await p.click('#adminWord');   // 1.1.26: small Admin word at the bottom
     await p.fill('#lUser', 'admin'); await p.fill('#lPass', 'correct horse battery');
     await p.click('#fPass button[type=submit]'); await p.waitForSelector('#app:not(.hidden)');
     await p.click('#nav button[data-v="settings"]');

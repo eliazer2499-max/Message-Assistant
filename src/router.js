@@ -9,7 +9,9 @@ import { enqueueText } from './outbox.js';
 import { enqueueJob } from './agent.js';
 import { alert } from './alerts.js';
 import { PRODUCT } from './config.js';
-import { handleUserText as siteDecision } from './siteflow.js';
+import { handleUserText as siteDecision, parseDecision } from './siteflow.js';
+import * as terms from './terms.js';        // 1.1.26: must agree before use
+import * as orders from './orders.js';      // 1.1.26: order YES/NO gate
 import { audioToMp3, lastConvertError } from './audioconv.js';
 import * as S from './sites.js';
 
@@ -39,7 +41,7 @@ export function approveAndWelcome(id, actor = 'admin') {
 export async function handleIncoming(m) {
   // 1.1.24: channel = where this came from and where the answer goes ('text' | 'whatsapp' | 'web').
   // A WhatsApp message already knows its person (their own agent token), so it carries userId.
-  const channel = m.channel === 'whatsapp' ? 'whatsapp' : 'text';
+  const channel = m.channel === 'whatsapp' ? 'whatsapp' : m.channel === 'web' ? 'web' : 'text';   // 1.1.26: web = app chat (replies still go by text)
   const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel });
   const text = String(m.text || '').trim();
   // 1.1.11: a message can be ONLY media (a voice note, a picture) — it is not "empty"
@@ -94,6 +96,44 @@ export async function handleIncoming(m) {
   if (word === 'STOP' || word === 'PAUSE') { run('UPDATE users SET paused=1 WHERE id=?', user.id); reply(user.id, 'Paused. I won\'t answer until you text START.'); return { action: 'paused', user }; }
   if (word === 'START' || word === 'UNPAUSE') { run('UPDATE users SET paused=0 WHERE id=?', user.id); reply(user.id, 'I\'m back on. Ask me anything!'); return { action: 'started', user }; }
   if (user.paused) return { action: 'paused_quiet', user };
+  // 1.1.26: Terms/Privacy — until agreed, the assistant does not serve them beyond the
+  // agreement prompt. Text/WhatsApp users reply AGREE (full text: reply TERMS); app users
+  // get the popup, and AGREE works there too. The admin's own number is exempt.
+  if (terms.needsAgree(user)) {
+    addMessage(user.id, 'user_cmd', text || shownText, m.extId || null);
+    if (/^agree\b/i.test(text)) {
+      terms.recordAgree(user.id, channel === 'whatsapp' ? 'whatsapp' : 'text');
+      reply(user.id, 'Thank you — you agreed to the Terms of Use and Privacy Policy. Ask me anything!', 'welcome');
+      return { action: 'terms_agreed', user };
+    }
+    if (/^(terms|privacy)\b/i.test(text)) { reply(user.id, terms.fullText()); return { action: 'terms_text', user }; }
+    reply(user.id, terms.promptText(setting('assistant_name') || PRODUCT));
+    return { action: 'terms_prompt', user };
+  }
+  // 1.1.26: an order waiting for YES/NO. A bare YES is the order's unless a site publish
+  // question is also waiting — then YES ORDER / YES S<id> says which.
+  if (text) {
+    const pendingOrder = orders.pendingFor(user.id);
+    if (pendingOrder) {
+      const d = parseDecision(text);
+      const explicit = /\border\b/i.test(text) && d;
+      if (d && (explicit || !S.waitingForUser(user.id).length)) {
+        addMessage(user.id, 'user_cmd', text, m.extId || null);
+        const o = orders.decide(user, d.yes);
+        if (d.yes) {
+          reply(user.id, 'Thank you — placing your order now.');
+          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place this order now in the browser, exactly as confirmed, using their saved login/payment. If the price, item, or total has changed, do NOT order: call order_confirm again with the new details. When checkout is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel);
+          return { action: 'order_confirmed', user, order: o };
+        }
+        reply(user.id, 'Okay, cancelled — nothing was ordered.');
+        return { action: 'order_cancelled', user, order: o };
+      }
+      if (d && S.waitingForUser(user.id).length && !explicit) {
+        reply(user.id, `Two things are waiting: reply YES ORDER to place the order (${pendingOrder.summary}, total ${pendingOrder.total_text}), or YES S${S.waitingForUser(user.id)[0].id} to publish your site. NO ORDER cancels the order.`);
+        return { action: 'order_which', user };
+      }
+    }
+  }
   if (text && await siteDecision(user, text, { channel })) return { action: 'site_decision', user };      // 1.0.2: the one YES for a publish
   if (word === 'HELP' || word === 'MENU') { reply(user.id, HELP(setting('assistant_name') || PRODUCT)); return { action: 'help', user }; }
   if (word === 'RESET' || word === 'NEW CHAT') { clearHistory(user.id); reply(user.id, 'Fresh start. Your notes and reminders are kept (text NOTES to see them).'); return { action: 'reset', user }; }
@@ -146,7 +186,7 @@ export async function handleIncoming(m) {
 
 /** 1.0.2: a text typed in the person's web chat: exactly like a text from their phone (the answer is texted too). */
 export function handleWebText(user, text) {
-  return handleIncoming({ phone: user.phone.startsWith('conv:') ? '' : user.phone, convId: user.conv_id || '', name: user.name || '', text, extId: 'web:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) });
+  return handleIncoming({ phone: user.phone.startsWith('conv:') ? '' : user.phone, convId: user.conv_id || '', name: user.name || '', text, channel: 'web', extId: 'web:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) });
 }
 
 function adminCommand(text) {

@@ -17,6 +17,7 @@ export const cfg = {
   host: env.MSA_HOST || '127.0.0.1',
   publicUrl: (env.MSA_PUBLIC_URL || 'http://127.0.0.1:8788').replace(/\/+$/, ''),
   testMode: env.MSA_TEST_MODE === '1',
+  termsGate: env.MSA_TERMS_GATE !== '0',   // 1.1.26: terms agreement gate (env off only for legacy tests; production always on)
   mockModule: env.MSA_MOCK_MODULE || '',
   geminiBase: env.MSA_GEMINI_BASE || '',          // test override
   cloudflareBase: env.MSA_CLOUDFLARE_BASE || '',  // test override (ends in /client/v4)

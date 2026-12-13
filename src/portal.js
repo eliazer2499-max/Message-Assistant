@@ -15,6 +15,7 @@ import { enqueueText } from './outbox.js';
 import * as WA from './whatsapp.js';
 import { alert } from './alerts.js';
 import { AuthError } from './adminauth.js';
+import * as terms from './terms.js';   // 1.1.26: agreement status on the account page
 
 export const CODE_TTL = 10 * 60000;
 export const SESSION_TTL = 30 * 24 * 3600000;
@@ -27,9 +28,13 @@ export function enabled() { return setting('portal_enabled') !== '0'; }
 // The temporary password always works; the admin's own dashboard sign-in is separate and unchanged.
 export const otpAllowed = () => setting('login_otp_enabled') !== '0';
 export const passwordAllowed = () => setting('login_password_enabled') !== '0';
+// 1.1.26: people only see what the admin allows — create-account and the vault are switches too
+export const createAccountAllowed = () => setting('create_account_enabled') !== '0';
+export const vaultAllowed = () => setting('vault_enabled') !== '0';
 export function loginMethods() {
   return { otp: otpAllowed(), password: passwordAllowed(),
     google: INTEG.googleLoginReady(), google_enabled: INTEG.googleLoginEnabled(), google_key_ready: INTEG.googleSetup().ready,
+    create_account: createAccountAllowed(), vault: vaultAllowed(),
     temp: true };
 }
 const otpOff = () => new AuthError(403, 'PIN sign-in is turned off by the admin. Use another way to sign in below.');
@@ -170,6 +175,8 @@ export function me(s) {
     is_admin: isAdminPhone(s.user.phone),                                   // 1.0.8: shows "Manage system"
     access_until: s.user.access_until || null, access_ended: accessEnded(s.user),
     connections: INTEG.list(s.user.id), google_ready: genabled && g.ready, google_enabled: genabled, oldest: oldestTs(s.user.id),
+    vault_enabled: vaultAllowed(), create_account: createAccountAllowed(),   // 1.1.26: only allowed options are shown
+    terms: terms.status(s.user),   // 1.1.26: popup until agreed
     whatsapp: WA.status(s.user.id),   // 1.1.24: status only, never the token
     login: { ...loginMethods(), password_set: hasUserPassword(s.user.id),
       google_linked: !!s.user.google_sub, google_email: s.user.google_email || '' } };   // 1.1.25
@@ -180,8 +187,9 @@ export function me(s) {
 // vault, own AI keys and sites all keep working unchanged — creating an account links to that
 // row, it never wipes or duplicates it. Creating an account does not by itself prove the number:
 // signing in still needs the PIN sent to that number (or the admin's temporary password).
-export function createAccount(rawPhone, rawName, ip) {
+export function createAccount(rawPhone, rawName, ip, termsAgree = false) {
   if (!enabled()) throw off();
+  if (!createAccountAllowed()) throw new AuthError(403, 'New accounts are turned off by the admin.');
   const phone = normalizePhone(rawPhone);
   if (!phone) throw new AuthError(400, 'Type your phone number with area code, e.g. +1 646 555 0100');
   const name = String(rawName || '').trim().slice(0, 80);
@@ -206,6 +214,7 @@ export function createAccount(rawPhone, rawName, ip) {
     if (status === 'pending')
       alert('info', `New account waiting for approval: ${name} (#${u.id}, ${phone}). Approve in the dashboard, or reply APPROVE ${u.id} / BLOCK ${u.id}.`, { key: 'new-account-' + u.id });
   }
+  if (termsAgree) terms.recordAgree(u.id, 'app');   // 1.1.26: agreed in the create-account popup
   return { status: u.status, message: u.status === 'approved'
     ? 'Your account is ready. Sign in with your phone number — we send you a one-time PIN.'
     : 'Your account is created and waiting for the admin to approve it. You will get a text as soon as you are approved.' };

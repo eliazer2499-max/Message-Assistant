@@ -56,7 +56,7 @@ test('Settings in a phone-size browser: no picture wider than 96 px except the i
     .filter(i => (i.w > 96 || i.h > 96) && !allowed.includes(i.id) && !/\bshot\b/.test(i.cls)), ALLOWED_BIG);
   const signIn = async (p) => {
     await p.goto(`http://127.0.0.1:${s.port}/`);
-    await p.click('#loginTabs button[data-t="password"]');
+    await p.click('#adminWord');   // 1.1.26: small Admin word at the bottom
     await p.fill('#lUser', 'admin'); await p.fill('#lPass', 'correct horse battery');
     await p.click('#fPass button[type=submit]'); await p.waitForSelector('#app:not(.hidden)');
   };

@@ -72,6 +72,7 @@
       <button type="button" class="link" id="codeBack">Use another number</button>
     </form>
     <p id="loginMsg" class="msg"></p>
+    <p class="adminword"><a class="link small" href="/#admin">Admin</a></p>
   </div>
 </div>
 <div id="app" class="screen hidden">
@@ -99,6 +100,7 @@
         <h1 class="h1">Brain</h1>
         <p class="muted">The brain is the AI that answers you. It runs on AI keys — the system's keys, your own keys, or both. The admin decides which; this page says which one answers you.</p>
         <p id="brainMsg" class="msg"></p>
+        <p class="state hidden" id="brainWordsTop" style="font-size:16px"></p>
         <div class="card acc" id="aiCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">AI</span><div><b>Your AI keys</b><div class="muted small">Your own AI tokens, for your account only</div></div></div>
           <p class="state" id="brainWords" style="font-size:16px"></p>
@@ -127,7 +129,6 @@
           <div id="gList"></div>
           <p class="muted small" id="gHelp">Ask things like “what’s on my calendar tomorrow?” or “any new email from the school?” The assistant can read; it never sends, changes or deletes anything.</p>
           <button class="primary" id="gConnect" type="button">Connect Google</button>
-          <p class="muted small hidden" id="gNotReady">Google connect is not set up yet. The admin turns it on in Manage system → Settings → Google.</p>
         </div>
         <div class="card acc" id="waCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">WA</span><div><b>WhatsApp</b><div class="muted small">Chat with the assistant on WhatsApp</div></div></div>
@@ -141,6 +142,8 @@
           <div class="acchead"><span class="gmark other" aria-hidden="true">🔒</span><div><b>Secure vault</b><div class="muted small">Your logins &amp; tokens, for any account</div></div></div>
           <p class="muted small">Save a login, an API token or any secret here — Cloudflare, a bank, anything. It is stored <b>sealed</b> on the server. The assistant can use it to sign in and do tasks for you, but it <b>never</b> shows it in a chat — not even to you. Ask things like “sign into my Cloudflare and check my domains”.</p>
           <div id="vList"></div>
+          <h3>Add a login</h3>
+          <p class="muted small">Add a login here yourself, any time — or when the assistant needs one it does not have, it sends you a one-time secure link to enter it there. Never send a password or PIN by text.</p>
           <label>What is it?<select id="vKind"><option value="login">Login (site + username + password)</option><option value="token">API token / key</option><option value="secret">Secret / keyword</option></select></label>
           <label>Label<input id="vLabel" placeholder="e.g. Cloudflare, Chase bank" autocomplete="off"></label>
           <label id="vSiteWrap">Site (optional)<input id="vSite" placeholder="e.g. dash.cloudflare.com" autocomplete="off"></label>
@@ -175,6 +178,16 @@
         </div>
       </div>
     </section>
+  </div>
+</div>
+
+<div id="termsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="termsTitle">
+  <div class="modalbody">
+    <h2 id="termsTitle">Terms of Use &amp; Privacy Policy</h2>
+    <p class="muted small">Please read and agree before using the assistant. <span id="termsModalVersion"></span></p>
+    <div id="termsModalText" class="termstext"></div>
+    <div class="row wrap"><button id="termsAgree" class="primary" type="button">I agree</button><button id="termsDecline" type="button">Not now</button></div>
+    <p id="termsModalMsg" class="msg"></p>
   </div>
 </div>
 <script type="module" src="/me.js?v=__V__"></script>

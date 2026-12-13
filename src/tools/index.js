@@ -11,7 +11,9 @@ import { MEDIA_TOOLS } from './media.js';
 import * as VAULT from '../vault.js';
 import { allowed as sitesAllowed } from '../sites.js';
 import { userById } from '../users.js';
+import * as orders from '../orders.js';   // 1.1.26: order confirmation gate
 import * as INTEG from '../integrations.js';
+import { enqueueText } from '../outbox.js';   // 1.1.26: the secure vault entry link is sent by the server itself
 
 const S = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const N = (description) => ({ type: 'number', description });
@@ -277,10 +279,10 @@ TOOLS.push(...SITE_TOOLS);     // 1.0.2
 TOOLS.push(...MEDIA_TOOLS);    // 1.1.1: extract audio from a video, media info (ffmpeg on the server)
 // 1.1.4: the secure vault — names only for the brain; browser_login fills the password in server-side.
 TOOLS.push(
-  { name: 'vault_list', description: 'List what THIS person keeps in their secure vault (their own page → Secure vault): logins, API tokens and secrets for any accounts (e.g. Cloudflare). You see labels only — never the secrets themselves.', params: {},
+  { name: 'vault_list', vault: true, description: 'List what THIS person keeps in their secure vault (their own page → Secure vault): logins, API tokens and secrets for any accounts (e.g. Cloudflare). You see labels only — never the secrets themselves.', params: {},
     run: async (a, ctx) => ({ entries: VAULT.listEntries(ctx.userId).map(e => ({ id: e.id, label: e.label, kind: e.kind, ...(e.site ? { site: e.site } : {}), ...(e.username ? { username: e.username } : {}) })), note: 'To sign into a site, use browser_login with the entry label. To use an API token (e.g. their GitHub token), use vault_api with the entry label and the API address. Tokens/secrets cannot be read out — if a task needs one typed somewhere public, explain the vault keeps it sealed.' }) },
   // 1.1.12: use a saved token against a service's API — the server attaches it; the brain never sees it.
-  { name: 'vault_api', description: 'Call a web API using a TOKEN (or login) from this person\u2019s secure vault (see vault_list) — for example their GitHub token against https://api.github.com/user/repos lists their own repositories, and /search/repositories?q=... searches. The server attaches the secret as the Authorization header; you never see it, and it is theirs alone. auth "bearer" (default) suits API tokens; "basic" suits a username+password entry. Before a call that changes or deletes something, make sure the person asked for exactly that.',
+  { name: 'vault_api', vault: true, description: 'Call a web API using a TOKEN (or login) from this person\u2019s secure vault (see vault_list) — for example their GitHub token against https://api.github.com/user/repos lists their own repositories, and /search/repositories?q=... searches. The server attaches the secret as the Authorization header; you never see it, and it is theirs alone. auth "bearer" (default) suits API tokens; "basic" suits a username+password entry. Before a call that changes or deletes something, make sure the person asked for exactly that.',
     params: { entry: S('Vault entry label or id, e.g. "GitHub"'), url: S('The full API address, e.g. https://api.github.com/user/repos'), method: S('GET (default), POST, PUT, PATCH or DELETE'), body: S('Optional: a JSON body for POST/PUT/PATCH, as one JSON string'), auth: S('"bearer" (default) or "basic"') }, required: ['entry', 'url'],
     run: async ({ entry, url, method, body, auth }, ctx) => {
       const e = VAULT.findEntry(ctx.userId, entry);
@@ -303,12 +305,12 @@ TOOLS.push(
         return { status: r.status, ok: r.ok, body: out, ...((r.status === 401 || r.status === 403) ? { note: 'The service refused the saved key (401/403) — it may be wrong, expired, or missing a permission. Tell the person plainly.' } : {}) };
       } catch (err) { return { error: 'The API call failed: ' + String(err.message || err).slice(0, 250) }; }
     } },
-  { name: 'browser_login', description: 'Sign into a website for this person using a LOGIN from their secure vault (see vault_list). The username and password are filled in directly by the server — you never see them. Give the entry label (or id); url optional (the entry\'s saved site is used otherwise). If the site then asks for a verification code, ask the person for it and type it with browser_type.',
+  { name: 'browser_login', vault: true, description: 'Sign into a website for this person using a LOGIN from their secure vault (see vault_list). The username and password are filled in directly by the server — you never see them. Give the entry label (or id); url optional (the entry\'s saved site is used otherwise). If the site then asks for a verification code, ask the person for it and type it with browser_type.',
     params: { entry: S('Vault entry label or id, e.g. "Cloudflare"'), url: S('Optional: the sign-in page address') }, required: ['entry'],
     run: async ({ entry, url }, ctx) => {
       if (setting('browser_enabled') !== '1') return { error: 'The web browser is switched off by the admin.' };
       const e = VAULT.findEntry(ctx.userId, entry);
-      if (!e) return { error: 'No vault entry matches that. Call vault_list to see what this person saved.' };
+      if (!e) return { error: 'No vault entry matches that. Call vault_list to see what this person saved; if the login is not saved, use vault_request_login to send them a secure link to enter it — never ask for the password in chat.' };
       if (e.kind !== 'login') return { error: `"${e.label}" is a ${e.kind}, not a website login, so there is nothing to sign in with.` };
       const password = VAULT.secretOf(e.id);
       if (!password) return { error: `"${e.label}" has no password saved. Ask the person to save it again on their page.` };
@@ -333,19 +335,89 @@ TOOLS.push(
         return { error: 'Sign-in failed: ' + String(err.message || err).slice(0, 300) };
       } finally { ctx.browserMs = (ctx.browserMs || 0) + (Date.now() - t0); }
     } },
+  // 1.1.26: the login is NOT in the vault — send a one-time secure link to enter it there.
+  // The server sends the link itself (the one link exception the admin asked for); the person
+  // types the password/PIN on that page, it lands sealed in their vault, and the brain never
+  // sees it. Never ask for a password or PIN in the chat.
+  { name: 'vault_request_login', vault: true, description: 'Use when this person asks you to sign in to an account and the login is NOT in their secure vault (check vault_list first). This sends them a one-time secure link where they enter the username and password/PIN themselves; it is saved sealed in their vault and you never see it. NEVER ask them to send a password or PIN in the chat. Give a plain label (e.g. "Chase bank") and the site if you know it. After calling this, tell them plainly to tap the link you just sent, enter it there, and tell you when it is done — or they can add the login on their account page under Connected accounts → Secure vault.',
+    params: { label: S('What the account is, e.g. "Chase bank" or "Cloudflare"'), site: S('Optional: the site address, e.g. chase.com') }, required: ['label'],
+    run: async ({ label, site }, ctx) => {
+      let link;
+      try { link = VAULT.createEntryLink(ctx.userId, { label, site, kind: 'login' }); }
+      catch (e) { return { error: String(e.message || e).slice(0, 300) }; }
+      const url = cfg.publicUrl + '/vault-entry/' + link.token;
+      enqueueText({ userId: ctx.userId, channel: ctx.channel === 'whatsapp' ? 'whatsapp' : 'text', kind: 'reply',
+        text: `To sign in to ${link.label} for you, I need your login. Tap this secure link and enter your username and password/PIN there: ${url}\nIt works once and expires in 30 minutes. What you enter is saved sealed in your secure vault — I never see it. Never send your password by text. Or add the login on your account page under Connected accounts, Secure vault. Then tell me you are done.` });
+      return { sent: true, label: link.label, note: 'The secure link was sent to the person. Tell them plainly to tap it, enter the login there (never in this chat), and tell you when done. Do not repeat the link yourself.' };
+    } },
+  // 1.1.26: "Sign in with Google" on a site, only when Google sign-in is set up for this
+  // person (admin key + switch + their Google connected/linked — otherwise not offered).
+  // This clicks the site's own Google button in their browser. It never types a Google
+  // password: if Google asks for one (or a verification step), the person must do that
+  // themselves — say so plainly and stop.
+  { name: 'order_confirm', description: 'Ask the person to confirm an order BEFORE anything is ordered. Prepare the order first (browser, their vault login, the store account saved payment), then call this with exactly what, from where, price, delivery and total. It sends them the confirmation question; they must reply YES. No YES = no order. Never ask for card numbers in chat.',
+    params: { summary: S('exactly what would be ordered, plain words'), store: S('where from'), price: S('item price as shown, e.g. $24.99'), delivery: S('delivery charge/time as shown'), total: S('the full total they would pay') },
+    run: async (a, ctx) => {
+      const o = orders.requestConfirmation(userById(ctx.userId), { summary: a.summary, store: a.store, price: a.price, delivery: a.delivery, total: a.total, channel: ctx?.channel || 'text' });
+      return { note: `Confirmation question sent for order #${o.id}. Do NOT order anything now and do not repeat the question — end your turn with one short line like "I sent you the order details to confirm." You will be told if they reply YES.` };
+    } },
+  { name: 'order_placed', description: 'After the person replied YES and you finished checkout exactly as confirmed, record the order and tell them. Only works for a confirmed order.',
+    params: { order_id: N('the order number from the confirmation'), confirmation: S('confirmation details in plain words: order number, expected delivery, total charged — no links unless asked') },
+    run: async (a, ctx) => {
+      const o = orders.placed(userById(ctx.userId), a.order_id, a.confirmation, ctx?.channel || 'text');
+      return { note: `Order #${o.id} recorded and the person was told the confirmation details. Do not repeat them; one short closing line is enough.` };
+    } },
+  { name: 'order_cancel', description: 'Cancel a waiting/confirmed order that has not been placed (for example the price changed and the person said no).',
+    params: { order_id: N('the order number') },
+    run: async (a, ctx) => { const o = orders.cancel(userById(ctx.userId), a.order_id); return o ? { cancelled: o.id, status: o.status } : { error: 'No such order.' }; } },
+  { name: 'browser_login_google', googleLogin: true, description: 'Sign into a website for this person with the site\'s own "Sign in with Google" / "Continue with Google" button, using their connected Google account. Use when the site offers Google sign-in and they asked you to sign in. url optional (the page already open is used otherwise). If Google then asks for a password or a verification step, you cannot type it — tell the person plainly they need to do that step themselves.',
+    params: { url: S('Optional: the sign-in page address') },
+    run: async ({ url }, ctx) => {
+      if (setting('browser_enabled') !== '1') return { error: 'The web browser is switched off by the admin.' };
+      const t0 = Date.now();
+      try {
+        return await B.inBrowserQueue(ctx.userId, async () => {
+          const page = await B.userPage(ctx.userId);
+          if (url) { const u = B.cleanUrl(url); await B.assertPublicUrl(u); await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 30000 }); await B.settle(page); }
+          const btn = page.locator('button, a, [role="button"]').filter({ hasText: /(sign in|log in|continue) with google/i }).first();
+          if (await btn.count() === 0) return pageNow(page, { note: 'No "Sign in with Google" button on this page. Open the sign-in page first (browser_open / browser_click), then call browser_login_google again. Or use a saved vault login with browser_login.' });
+          await btn.click({ timeout: 8000 }).catch(() => {});
+          await B.settle(page);
+          const here = page.url();
+          let host = ''; try { host = new URL(here).host; } catch {}
+          if (/(^|\.)accounts\.google\.com$/.test(host)) {
+            const pw = page.locator('input[type="password"]').first();
+            if (await pw.count()) return pageNow(page, { note: 'Google is asking for the password. I can never type a Google password. Tell the person plainly: Google sign-in needs them to sign in to Google themselves once; after that it can work here. Offer the secure vault login instead (vault_request_login).' });
+            return pageNow(page, { note: 'Google is showing its account chooser/consent page. If an account choice is needed, ask the person which Google account, then click it with browser_click. Never type a Google password.' });
+          }
+          return pageNow(page, { signed_in_with: 'Google', note: 'Signed in with Google (the site took the connected Google account). If the site asks for a verification code, ask the person for it and type it with browser_type.' });
+        });
+      } catch (err) {
+        if (err instanceof B.Refused) return { error: err.message };
+        return { error: 'Google sign-in failed: ' + String(err.message || err).slice(0, 300) };
+      } finally { ctx.browserMs = (ctx.browserMs || 0) + (Date.now() - t0); }
+    } },
 );
 
 /** The tools offered for one person (site tools only when the admin allows sites for them). */
 export function declarations(list = TOOLS, user = null) {
   const sites = user ? sitesAllowed(user) : false;
-  const google = user ? INTEG.hasGoogle(user.id) : false;
-  return list.filter(t => (!t.browser || setting('browser_enabled') === '1') && (!t.site || sites) && (!t.google || google)).map(t => ({ name: t.name, description: t.description, parameters: { type: 'object', properties: t.params || {}, required: t.required || [] } }));
+  // 1.1.26: people (and the brain) only get what the admin allows — Google tools need Google
+  // connect on AND connected; vault tools need the vault switch on; Google site sign-in needs
+  // Google sign-in set up for this person.
+  const google = user ? INTEG.googleEnabled() && INTEG.hasGoogle(user.id) : false;
+  const vault = VAULT.vaultEnabled();
+  const googleLogin = user ? INTEG.googleLoginForSites(user) : false;
+  return list.filter(t => (!t.browser || setting('browser_enabled') === '1') && (!t.site || sites) && (!t.google || google)
+    && (!t.vault || vault) && (!t.googleLogin || googleLogin)).map(t => ({ name: t.name, description: t.description, parameters: { type: 'object', properties: t.params || {}, required: t.required || [] } }));
 }
 export async function execTool(name, args, ctx) {
   const t = TOOLS.find(x => x.name === name);
   if (!t) return { error: `No tool named ${name}` };
   if (t.site && !sitesAllowed(userById(ctx.userId))) return { error: 'Building sites is not turned on for this person. Tell them the admin can turn it on.' };
-  if (t.google && !INTEG.hasGoogle(ctx.userId)) return { error: 'No Google account is connected for this person. They can connect one on their web page (Connect accounts).' };
+  if (t.google && !(INTEG.googleEnabled() && INTEG.hasGoogle(ctx.userId))) return { error: 'No Google account is connected for this person. They can connect one on their web page (Connected accounts).' };
+  if (t.vault && !VAULT.vaultEnabled()) return { error: 'The secure vault is turned off by the admin.' };
+  if (t.googleLogin && !INTEG.googleLoginForSites(userById(ctx.userId))) return { error: 'Sign in with Google is not set up for this person, so it cannot be used here.' };
   try { return await t.run(args || {}, ctx); }
   catch (e) { log('tool', name, 'failed:', e.message); return { error: String(e.message || e).slice(0, 400) }; }
 }

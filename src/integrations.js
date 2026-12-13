@@ -54,6 +54,13 @@ export const googleEnabled = () => setting('google_connect_enabled') !== '0';
 // (the app's ID card, not an account); without that key it cannot work and no button is shown.
 export const googleLoginEnabled = () => setting('login_google_enabled') === '1';
 export const googleLoginReady = () => googleLoginEnabled() && googleSetup().ready;
+// 1.1.26: may the assistant use "Sign in with Google" when signing this person into a site?
+// Only when Google sign-in is set up (admin switch on + the one-time key saved) AND this
+// person actually has Google connected or linked. Otherwise it is not offered at all.
+export function googleLoginForSites(user) {
+  if (!user || !googleLoginReady()) return false;
+  return hasGoogle(user.id) || !!user.google_sub;
+}
 
 /** Start a Google sign-in (identity only: who is this?). The account itself is a phone number —
  *  portal.js links this Google identity to a number only after the number is proven. */

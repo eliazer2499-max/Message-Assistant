@@ -310,3 +310,41 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
 .setintro h2 { margin:0; }
 #loginAlt button.link { display:block; margin:10px auto 0; }
 .warnline { color:var(--warn); font-weight:600; }
+
+/* 1.1.26: small Admin word at the bottom of the sign-in card; organized Settings */
+.adminword { margin:18px 0 0; text-align:center; }
+.adminword button.link, .adminword a.link { color:var(--muted); font-weight:500; font-size:13px; text-decoration:none; padding:6px 10px; }
+.adminword button.link:hover, .adminword a.link:hover { color:var(--pri); text-decoration:underline; }
+#adminLogin form button.primary { width:100%; margin-top:6px; min-height:50px; font-size:16px; }
+#adminLogin > button.link { display:block; margin:10px auto 0; }
+.setnav { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
+.setnav a { padding:8px 14px; border:1px solid var(--line); border-radius:999px; background:var(--card); color:var(--ink); text-decoration:none; font-size:14px; font-weight:600; min-height:38px; display:inline-flex; align-items:center; }
+.setnav a:hover { border-color:var(--pri); color:var(--pri); }
+#v-settings .card { scroll-margin-top:76px; padding:20px; }
+#v-settings .card h2 { margin:0 0 6px; font-size:19px; }
+#v-settings .card h3 { margin:22px 0 8px; padding-top:16px; border-top:1px solid var(--line); font-size:15px; }
+#v-settings .card h3:first-of-type { margin-top:14px; }
+#v-settings label.check { padding:8px 10px; border:1px solid var(--line); border-radius:12px; margin:8px 0; background:var(--soft); }
+#v-settings label.check input { margin-top:1px; }
+@media (max-width:640px) {
+  #v-settings .card { padding:16px; }
+  .setnav a { padding:7px 11px; font-size:13px; }
+}
+
+/* 1.1.26 (continued): bulk card, analytics pies/bars, terms popup */
+#bulkCard textarea, #termsCard textarea { width: 100%; }
+.piebox { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.pie { width: 130px; height: 130px; flex: none; }
+.legend { display: grid; gap: 6px; min-width: 180px; flex: 1; }
+.legendrow { display: flex; align-items: center; gap: 8px; }
+.legendrow b { margin-left: auto; }
+.swatch { width: 14px; height: 14px; border-radius: 4px; flex: none; }
+.barrow { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.barlabel { min-width: 110px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bartrack { flex: 1; height: 14px; background: var(--line, #e5e7eb); border-radius: 7px; overflow: hidden; }
+.barfill { display: block; height: 100%; background: #2563eb; border-radius: 7px; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+.modal.hidden { display: none; }
+.modalbody { background: var(--card, #fff); color: inherit; border-radius: 16px; padding: 20px; max-width: 640px; width: 100%; max-height: 88vh; display: flex; flex-direction: column; gap: 10px; }
+.termstext { overflow-y: auto; white-space: pre-wrap; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; padding: 12px; font-size: 14px; line-height: 1.5; }
+@media (max-width: 560px) { .pie { width: 110px; height: 110px; } .barlabel { min-width: 80px; } }

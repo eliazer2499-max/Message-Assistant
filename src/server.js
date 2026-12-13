@@ -24,6 +24,9 @@ import * as portal from './portal.js';
 import * as INTEG from './integrations.js';
 import * as VAULT from './vault.js';
 import * as WA from './whatsapp.js';   // 1.1.24
+import * as BULK from './bulk.js';       // 1.1.26: message all users
+import * as ANALYTICS from './analytics.js';   // 1.1.26: dashboard charts
+import * as TERMS from './terms.js';     // 1.1.26: terms + privacy agreement
 import { handleWebText } from './router.js';
 
 let CH = null;
@@ -32,7 +35,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 'busy_text', 'daily_limit', 'max_steps', 'job_minutes', 'history_messages', 'max_parallel',
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled',
-  'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled'];   // 1.1.25: Brain policy + login-method switches
+  'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
+  'vault_enabled', 'create_account_enabled'];   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -191,14 +195,29 @@ on('POST', /^\/api\/update\/now$/, async () => { upd.requestNow(); audit('admin'
 // ---------- the person's own web chat (1.0.2): /me — its own cookie, never the admin's ----------
 const ucookie = () => `Path=/; HttpOnly; SameSite=Strict${isHttps() ? '; Secure' : ''}`;
 const U = (method, re, fn, o = {}) => on(method, re, fn, { user: true, ...o });
+// 1.1.26: a proven sign-in for an ADMIN number also opens the admin dashboard (temp code,
+// PIN, own password, Google — each proves the number; FLS asked for the temp code, the same
+// rule is applied consistently). Non-admin numbers never get an admin cookie. The client
+// decides where to land: from the Admin login it goes to Settings; from the normal sign-in
+// it goes to their page, where Manage system is waiting.
+function userLoginReply(req, s, via) {
+  const cookies = [`msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}`];
+  const isAdmin = !!(s.user && users.isAdminPhone(s.user.phone));
+  if (isAdmin) {
+    const a = auth.newSession(clientIp(req), req.headers['user-agent'], via + ' (admin number)');
+    cookies.push(`msa_sid=${a.id}; Max-Age=${Math.floor(auth.SESSION_TTL / 1000)}; ${cookieFlags()}`);
+    audit('admin', via === 'temporary code' ? 'login.temp_admin' : 'login.admin_number', `${s.user.phone} signed in by ${via}; admin dashboard opened`);
+  }
+  return { __headers: { 'Set-Cookie': cookies }, ok: true, csrf: s.csrf, is_admin: isAdmin, go: isAdmin ? '/#settings' : '/me' };
+}
 U('GET', /^\/api\/u\/me$/, async (req, { usession }) => usession ? portal.me(usession)
   : { signed_in: false, enabled: portal.enabled(), product: setting('assistant_name') || PRODUCT, login: portal.loginMethods() }, { open: true });   // 1.1.25: only the sign-in ways the admin allows are shown
 U('POST', /^\/api\/u\/login\/code$/, async (req, { b }) => portal.requestCode(b.phone, clientIp(req), b.via || null), { open: true });
 // 1.1.24: create new account (phone + name; approval per the admin switch) and temporary-password login
-U('POST', /^\/api\/u\/create-account$/, async (req, { b }) => portal.createAccount(b.phone, b.name, clientIp(req)), { open: true });
+U('POST', /^\/api\/u\/create-account$/, async (req, { b }) => portal.createAccount(b.phone, b.name, clientIp(req), !!b.terms_agree), { open: true });
 U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
   const s = portal.loginWithTemp(b.phone, b.password, clientIp(req), req.headers['user-agent']);
-  return { __headers: { 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` }, ok: true, csrf: s.csrf };
+  return userLoginReply(req, s, 'temporary code');   // 1.1.26: logs in as the user; an admin number also gets the admin page
 }, { open: true });
 // 1.1.24: connect WhatsApp with the person's own agent token (sealed, never shown back)
 U('GET', /^\/api\/u\/whatsapp$/, async (req, { usession }) => ({ whatsapp: WA.status(usession.user_id) }));
@@ -207,7 +226,7 @@ U('POST', /^\/api\/u\/whatsapp\/resume$/, async (req, { usession }) => ({ whatsa
 U('POST', /^\/api\/u\/whatsapp\/disconnect$/, async (req, { usession }) => ({ whatsapp: WA.disconnect(usession.user_id) }));
 U('POST', /^\/api\/u\/login\/verify$/, async (req, { b }) => {
   const s = portal.verifyCode(b.phone, b.code, clientIp(req), req.headers['user-agent']);
-  return { __headers: { 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` }, ok: true, csrf: s.csrf };
+  return userLoginReply(req, s, 'one-time PIN');
 }, { open: true });
 U('POST', /^\/api\/u\/logout$/, async (req, { usid }) => { portal.endSession(usid); return { __headers: { 'Set-Cookie': `msa_uid=; Max-Age=0; ${ucookie()}` }, ok: true }; }, { open: true });
 U('GET', /^\/api\/u\/chat$/, async (req, { usession, url }) => ({ items: portal.chat(usession.user_id, Number(url.searchParams.get('after')) || 0, 200, Number(url.searchParams.get('before')) || 0), now: Date.now(), oldest: portal.oldestTs(usession.user_id) }));
@@ -219,7 +238,7 @@ U('POST', /^\/api\/u\/connections\/(\d+)\/remove$/, async (req, { usession, m })
 const uSessionCookie = (s) => ({ 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` });
 U('POST', /^\/api\/u\/login\/password$/, async (req, { b }) => {
   const s = portal.loginWithPassword(b.phone, b.password, clientIp(req), req.headers['user-agent']);
-  return { __headers: uSessionCookie(s), ok: true, csrf: s.csrf };
+  return userLoginReply(req, s, 'own password');
 }, { open: true });
 U('POST', /^\/api\/u\/password$/, async (req, { usession, b }) => portal.setUserPassword(usession.user_id, b.password, b.current));
 U('POST', /^\/api\/u\/password\/remove$/, async (req, { usession, b }) => portal.clearUserPassword(usession.user_id, b.current));
@@ -231,16 +250,30 @@ U('POST', /^\/api\/u\/login\/google\/link$/, async (req, { b, ck }) => {
   const r = portal.linkGoogle(ck.msa_glink, b || {}, clientIp(req), req.headers['user-agent']);
   const clear = `msa_glink=; Max-Age=0; ${ucookie()}`;
   if (r.pending) return { __headers: { 'Set-Cookie': clear }, ok: true, pending: true, message: r.message };
-  return { __headers: { 'Set-Cookie': [`msa_uid=${r.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}`, clear] }, ok: true, csrf: r.csrf };
+  const reply = userLoginReply(req, r, 'Google');
+  reply.__headers['Set-Cookie'].push(clear);
+  return reply;
 }, { open: true });
 // 1.1.4: a person's own AI keys (the brain) + their secure vault
 U('GET', /^\/api\/u\/aikeys$/, async (req, { usession }) => ({ allowed: aikeys.ownAiAllowed(), brain: aikeys.brainStatus(usession.user_id),
   keys: aikeys.listUserKeys(usession.user_id), presets: PRESETS.map(p => ({ id: p.id, label: p.label, help: p.help })) }));
 U('POST', /^\/api\/u\/aikeys$/, async (req, { usession, b }) => ({ key: aikeys.addUserKey(usession.user_id, b || {}) }));
 U('POST', /^\/api\/u\/aikeys\/(\d+)\/remove$/, async (req, { usession, m }) => aikeys.removeUserKey(usession.user_id, m[1]));
-U('GET', /^\/api\/u\/vault$/, async (req, { usession }) => ({ entries: VAULT.listEntries(usession.user_id) }));
-U('POST', /^\/api\/u\/vault$/, async (req, { usession, b }) => ({ entry: VAULT.addEntry(usession.user_id, b || {}) }));
-U('POST', /^\/api\/u\/vault\/(\d+)\/remove$/, async (req, { usession, m }) => VAULT.removeEntry(usession.user_id, m[1]));
+U('GET', /^\/api\/u\/vault$/, async (req, { usession }) => { VAULT.assertVaultEnabled(); return { entries: VAULT.listEntries(usession.user_id) }; });
+U('POST', /^\/api\/u\/vault$/, async (req, { usession, b }) => { VAULT.assertVaultEnabled(); return { entry: VAULT.addEntry(usession.user_id, b || {}) }; });
+U('POST', /^\/api\/u\/vault\/(\d+)\/remove$/, async (req, { usession, m }) => { VAULT.assertVaultEnabled(); return VAULT.removeEntry(usession.user_id, m[1]); });
+// 1.1.26: the one-time secure entry link (open: the token IS the proof; it signs nobody in)
+// 1.1.26: bulk message (preview + explicit confirm), analytics, terms/privacy.
+on('POST', /^\/api\/bulk\/preview$/, async (req, { b }) => BULK.preview(b || {}));
+on('POST', /^\/api\/bulk\/send$/, async (req, { b }) => BULK.send(b || {}, 'admin'));
+on('GET', /^\/api\/bulk$/, async () => ({ recent: BULK.recent(10) }));
+on('GET', /^\/api\/analytics$/, async (req, { url }) => ANALYTICS.analytics(url.searchParams.get('range') || '7'));
+on('GET', /^\/api\/terms$/, async () => TERMS.current());
+on('POST', /^\/api\/terms$/, async (req, { b }) => TERMS.publish(b || {}, 'admin'));
+U('GET', /^\/api\/u\/terms$/, async () => TERMS.current(), { open: true });   // the create-account popup reads it before sign-in
+U('POST', /^\/api\/u\/terms\/agree$/, async (req, { usession }) => TERMS.recordAgree(usession.user_id, 'app'));
+on('GET', /^\/api\/vault-entry\/([A-Za-z0-9_-]{20,80})$/, async (req, { m }) => VAULT.entryLinkInfo(m[1]), { open: true });
+on('POST', /^\/api\/vault-entry\/([A-Za-z0-9_-]{20,80})$/, async (req, { m, b }) => VAULT.redeemEntryLink(m[1], b || {}), { open: true });
 U('POST', /^\/api\/u\/manage$/, async (req, { usession }) => {
   if (!users.isAdminPhone(usession.user.phone)) throw Object.assign(new Error('Only the admin can open Manage system.'), { status: 403 });
   const s = auth.newSession(clientIp(req), req.headers['user-agent'], 'web chat (admin phone code)');
@@ -255,8 +288,9 @@ on('GET', /^\/oauth\/google\/callback$/, async (req, { url }) => {
       const s = portal.googleLogin(r, clientIp(req), req.headers['user-agent']);
       if (s.needs_phone) return { __raw: Buffer.from(''), __status: 302, __headers: {
         Location: '/me?google=link', 'Set-Cookie': `msa_glink=${s.link_token}; Max-Age=900; ${ucookie()}` } };
+      const reply = userLoginReply(req, s, 'Google');
       return { __raw: Buffer.from(''), __status: 302, __headers: {
-        Location: '/me', 'Set-Cookie': `msa_uid=${s.id}; Max-Age=${Math.floor(portal.SESSION_TTL / 1000)}; ${ucookie()}` } };
+        Location: '/me', 'Set-Cookie': reply.__headers['Set-Cookie'] } };
     }
     return { __raw: Buffer.from(''), __status: 302, __headers: { Location: r.back + '?connected=google#accounts' } };
   }
@@ -319,7 +353,7 @@ on('POST', /^\/api\/messages\/signout$/, async () => { audit('admin', 'messages.
 
 // ---------- static ----------
 function serveStatic(req, res, p) {
-  const rel = p === '/' ? 'index.html' : (p === '/me' || p === '/me/') ? 'me.html' : p === '/favicon.ico' ? 'icon-192.png' : p.slice(1);
+  const rel = p === '/' ? 'index.html' : (p === '/me' || p === '/me/') ? 'me.html' : /^\/vault-entry\/[A-Za-z0-9_-]{20,80}$/.test(p) ? 'vault.html' : p === '/favicon.ico' ? 'icon-192.png' : p.slice(1);
   if (!/^[a-z0-9._-]+$/i.test(rel)) return false;
   const f = path.join(PUBLIC, rel);
   if (!fs.existsSync(f)) return false;

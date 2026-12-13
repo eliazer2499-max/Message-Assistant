@@ -16,9 +16,10 @@ test('sign-in pages and dashboard carry the 1.0.5 layout: brand panel, one sign-
   const admin = await (await get('/')).text();
   assert.match(admin, /id="login" class="screen auth hidden"/);
   assert.match(admin, /class="authside"[\s\S]*class="card narrow authcard"/);
-  // 1.1.0: two doors on one card: "My phone number" (a code by text, then the person's own chat) and "Admin" (password, dashboard)
-  assert.match(admin, /<p class="authtitle">Sign in<\/p>/);
-  assert.match(admin, /id="loginTabs"><button data-t="phone" class="on">My phone number<\/button><button data-t="password">Admin<\/button>/);
+  // 1.1.26: the people's sign-in is the card; a small "Admin" word at the bottom opens the admin login
+  assert.match(admin, /<p class="authtitle" id="loginTitle">Sign in<\/p>/);
+  assert.match(admin, /class="adminword"><button type="button" class="link small" id="adminWord">Admin<\/button>/);
+  assert.doesNotMatch(admin, /id="loginTabs"/);
   assert.doesNotMatch(admin, /id="myChats"/);
   const nav = admin.slice(admin.indexOf('<nav id="nav">'), admin.indexOf('</nav>'));
   for (const [v, label] of [['home', 'Home'], ['people', 'People'], ['connect', 'Connect'], ['sites', 'Sites'], ['keys', 'AI keys'], ['settings', 'Settings']]) {
@@ -63,7 +64,7 @@ test('phone (360 / 430 px) and desktop (1440 px): no sideways scrolling, big tap
       const card = await p.locator('.authcard').boundingBox(), side = await p.locator('.authside').boundingBox();
       if (phone) assert.ok(side.y < card.y, 'phone: brand panel above the sign-in card');
       else assert.ok(side.x < card.x && Math.abs(side.y - 0) < 2, 'desktop: brand panel on the left, card on the right');
-      await p.click('#loginTabs button[data-t="password"]');
+      await p.click('#adminWord');   // 1.1.26: small Admin word at the bottom
       await p.fill('#lUser', 'admin'); await p.fill('#lPass', 'correct horse battery');
       await p.click('#fPass button[type=submit]'); await p.waitForSelector('#app:not(.hidden)');
       for (const v of ['home', 'people', 'connect', 'sites', 'keys', 'settings']) {

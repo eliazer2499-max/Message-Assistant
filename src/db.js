@@ -94,7 +94,24 @@ export function openDb(file) {
   // a Google sign-in that is not linked to a number yet waits here (hashed token, 15 minutes)
   // until the person proves their phone number with a PIN or the temporary password
   db.exec(`CREATE TABLE IF NOT EXISTS google_pending_links (id TEXT PRIMARY KEY, sub TEXT NOT NULL, email TEXT, name TEXT, created INTEGER, expires INTEGER)`);
-  if (get('PRAGMA user_version').user_version < 3) db.exec('PRAGMA user_version=3');
+  // 1.1.26: a one-time secure link the assistant sends when it needs a login it does not have:
+  // the person opens it, types username/password/PIN there (never in chat), and it lands sealed
+  // in their vault. Only the token's hash is stored; single-use, short expiry, bound to one
+  // person + one site/label. Opening it never signs anyone in to Message Assistant.
+  db.exec(`CREATE TABLE IF NOT EXISTS vault_entry_links (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, label TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'login', site TEXT, created INTEGER, expires INTEGER, used_at INTEGER)`);
+  // 1.1.26 (continued): terms agreement per person; admin bulk messages with per-person
+  // delivery rows; orders that wait for the person's explicit YES before anything is placed.
+  add('users', 'terms_version_agreed', 'INTEGER'); add('users', 'terms_agreed_at', 'INTEGER');
+  db.exec(`CREATE TABLE IF NOT EXISTS bulk_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'connected', created INTEGER, created_by TEXT, total INTEGER DEFAULT 0)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS bulk_recipients (id INTEGER PRIMARY KEY AUTOINCREMENT, bulk_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL, channel TEXT NOT NULL, outbox_id INTEGER)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+    summary TEXT NOT NULL, store TEXT, price_text TEXT, delivery_text TEXT, total_text TEXT,
+    status TEXT NOT NULL DEFAULT 'pending_confirmation', created INTEGER, expires INTEGER,
+    confirmed_at INTEGER, placed_at INTEGER, confirmation_detail TEXT)`);
+  if (get('PRAGMA user_version').user_version < 5) db.exec('PRAGMA user_version=5');
   return db;
 }
 
@@ -147,6 +164,12 @@ export const DEFAULTS = {
   login_otp_enabled: '1',                       // 1.1.25: people may sign in with a one-time PIN (text / WhatsApp) — today's way
   login_password_enabled: '1',                  // 1.1.25: people may create their own password and sign in with phone + password
   login_google_enabled: '0',                    // 1.1.25: "Sign in with Google" (needs the one-time Google key below before it can work)
+  vault_enabled: '1',                           // 1.1.26: people may keep logins/tokens in the secure vault — admin switch; off = the card and the tools leave
+  create_account_enabled: '1',                  // 1.1.26: the sign-in page offers Create new account — admin switch; off = only existing people sign in
+  terms_version: '1',                           // 1.1.26: published Terms/Privacy version; admin edits + republishes in Settings
+  terms_reagree_required: '1',                  // 1.1.26: 1 = everyone must agree to the current version; 0 = only new accounts
+  terms_text: '',                               // blank = the built-in draft in terms.js (admin-editable)
+  privacy_text: '',
   update_notify: '1',                           // 1.0.2: text the admin once when a new version is out
 };
 export function setting(k) {

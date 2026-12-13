@@ -14,7 +14,7 @@ async function api(method, path, body) {
   return data;
 }
 function showLogin(text) { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(timer); timer = null; if (text) msg($('#loginMsg'), text); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login' }[location.hash] || 'chats'); }
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login' }[location.hash] || 'chats'); }
 // 1.0.8: who is signed in, access end, Manage system (admin), Connected accounts
 const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 function fillMe() {
@@ -28,6 +28,7 @@ function fillMe() {
   else a.className = 'access hidden';
   oldest = ME.oldest || 0;
   if (ME.login) { LOGIN = ME.login; fillLoginPage(); }
+  $('#vaultCard').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.26
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
 }
@@ -47,9 +48,11 @@ function accounts(r) {
   $('#gList').innerHTML = list.map(c => `<div class="accrow"><span class="dot ${c.status === 'connected' ? 'ok' : 'bad'}"></span><div class="grow"><b>${escapeText(c.account || 'Google account')}</b><div class="muted small">${c.status === 'connected' ? 'Connected' + (c.last_used ? ' · used ' + when(c.last_used) : '') : escapeText(c.error || 'Connect again')}</div></div><button class="ghost small" data-rm="${c.id}" type="button">Disconnect</button></div>`).join('');
   for (const b of document.querySelectorAll('[data-rm]')) b.onclick = async () => { if (!confirm('Disconnect this Google account?')) return; try { await api('POST', `/api/u/connections/${b.dataset.rm}/remove`); accounts(await api('GET', '/api/u/connections')); msg($('#accMsg'), 'Disconnected.', true); } catch (er) { msg($('#accMsg'), er.message); } };
   const ready = r.google_ready === true;   // 1.1.1: only a clear "ready" shows the button (a missing/failed answer used to show Connect, which then dead-ended)
-  $('#gConnect').classList.toggle('hidden', !ready); $('#gNotReady').classList.toggle('hidden', ready);
+  $('#gConnect').classList.toggle('hidden', !ready);
   $('#gConnect').textContent = list.length ? 'Connect another Google account' : 'Connect Google';
-  $('#accGoogle').classList.toggle('hidden', r.google_enabled === false);   // 1.1.4: Google connect is an admin option
+  // 1.1.26: only allowed options are shown — no Google card at all when the admin has it
+  // off or the one-time key is not saved yet (no "not set up" placeholder)
+  $('#accGoogle').classList.toggle('hidden', r.google_enabled === false || !ready);
 }
 $('#gConnect').onclick = async () => { try { const r = await api('POST', '/api/u/connect/google'); location.href = r.url; } catch (er) { msg($('#accMsg'), er.message); } };
 // 1.1.4: your own AI keys (the brain) — the admin's switch decides if this card shows at all
@@ -57,6 +60,10 @@ let aiPresets = [];
 async function loadAiKeys() {
   let r; try { r = await api('GET', '/api/u/aikeys'); } catch { return; }
   $('#brainWords').textContent = (r.brain && r.brain.words) || '';
+  // 1.1.26: own keys not allowed → no add-a-key card at all, just which brain answers
+  $('#aiCard').classList.toggle('hidden', !r.allowed);
+  $('#brainWordsTop').textContent = (r.brain && r.brain.words) || '';
+  $('#brainWordsTop').classList.toggle('hidden', !!r.allowed);
   $('#aiForm').classList.toggle('hidden', !r.allowed);
   if (!r.allowed) { $('#aiList').innerHTML = ''; return; }
   aiPresets = r.presets || [];
@@ -82,6 +89,7 @@ $('#aiAdd').onclick = async () => {
 };
 // 1.1.4: the secure vault — logins & tokens for any account; values are never shown again
 async function loadVault() {
+  if (ME && ME.vault_enabled === false) return;
   let r; try { r = await api('GET', '/api/u/vault'); } catch { return; }
   $('#vList').innerHTML = (r.entries || []).map(e => `<div class="accrow"><span class="dot ok"></span><div class="grow"><b>${escapeText(e.label)}</b><div class="muted small">${e.kind === 'login' ? 'Login' : e.kind === 'token' ? 'API token' : 'Secret'}${e.site ? ' · ' + escapeText(e.site) : ''}${e.username ? ' · ' + escapeText(e.username) : ''} · saved, sealed</div></div><button class="ghost small" data-vrm="${e.id}" type="button">Remove</button></div>`).join('') || '<p class="muted small">Nothing in your vault yet.</p>';
   for (const b of document.querySelectorAll('[data-vrm]')) b.onclick = async () => { if (!confirm('Remove this from your vault?')) return; try { await api('POST', `/api/u/vault/${b.dataset.vrm}/remove`); loadVault(); } catch (er) { msg($('#accMsg'), er.message); } };
@@ -174,6 +182,7 @@ function applyLoginMethods(m) {
   if (m) LOGIN = m;
   $('#showPassword').classList.toggle('hidden', !LOGIN.password);
   $('#googleLogin').classList.toggle('hidden', !LOGIN.google);
+  $('#showCreate').classList.toggle('hidden', LOGIN.create_account === false);
   $('#loginSub').textContent = LOGIN.otp ? 'We send a 6-digit one-time PIN to your phone.'
     : LOGIN.password ? 'Sign in with your phone number and your password.' : 'Sign in with Google, or use a temporary password from the admin.';
   loginForm(mainLoginForm());
@@ -209,13 +218,13 @@ $('#fGoogleLink').onsubmit = async (e) => {
     ME = await api('GET', '/api/u/me'); showApp();
   } catch (er) { msg($('#loginMsg'), er.message); }
 };
-$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; loginForm('#fCreate'); $('#cName').focus(); };
+$('#showCreate').onclick = () => { $('#cPhone').value = $('#lPhone').value; termsPopup(() => { loginForm('#fCreate'); $('#cName').focus(); }); };   // 1.1.26: agree popup at account creation
 $('#showTemp').onclick = () => { $('#tPhone').value = $('#lPhone').value; loginForm('#fTemp'); $('#tPass').focus(); };
 $('#createBack').onclick = () => loginForm(mainLoginForm());
 $('#tempBack').onclick = () => loginForm(mainLoginForm());
 $('#fCreate').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await api('POST', '/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value });
+  try { const r = await api('POST', '/api/u/create-account', { phone: $('#cPhone').value, name: $('#cName').value, terms_agree: termsAgreedInPopup });
     $('#lPhone').value = $('#cPhone').value; loginForm(mainLoginForm()); msg($('#loginMsg'), r.message, true); }
   catch (er) { msg($('#loginMsg'), er.message); }
 };
@@ -241,7 +250,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && ti
       if (q.get('google') === 'link') { loginForm('#fGoogleLink'); history.replaceState(null, '', location.pathname); }
       if (q.get('connect_error')) { msg($('#loginMsg'), q.get('connect_error')); history.replaceState(null, '', location.pathname); }
     }
-    if (me.enabled === false) { $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); }
+    if (me.enabled === false) { for (const f of LOGIN_FORMS) $(f).classList.add('hidden'); $('#loginAlt').classList.add('hidden'); }
     if (q.get('connected') === 'google') { setTimeout(() => msg($('#accMsg'), 'Google is connected ✓', true), 300); history.replaceState(null, '', location.pathname + '#accounts'); }
     if (q.get('connect_error')) { setTimeout(() => msg($('#accMsg'), q.get('connect_error')), 300); history.replaceState(null, '', location.pathname + '#accounts'); }
   } catch (e) { console.error('start:', e && e.message); showLogin(); }
@@ -279,6 +288,10 @@ $('#waDisconnect').onclick = async () => {
 function fillLoginPage() {
   if (!ME) return;
   const L = ME.login || LOGIN;
+  // 1.1.26: only the sign-in ways the admin allows get a card here
+  $('#pwCard').classList.toggle('hidden', !L.password);
+  $('#pinCard').classList.toggle('hidden', !L.otp);
+  $('#googleLoginCard').classList.toggle('hidden', !(L.google || L.google_linked));
   $('#loginPhone').textContent = ME.phone || '';
   $('#pwState').textContent = !L.password ? 'Password sign-in is turned off by the admin.' + (L.password_set ? ' Your password is saved and will work again if the admin turns it back on.' : '')
     : L.password_set ? 'You have a password. Sign in with your phone number + password — no PIN needed.'
@@ -316,3 +329,25 @@ $('#googleLinkBtn').onclick = async () => {
   try { const r = await api('POST', '/api/u/login/google'); location.href = r.url; }
   catch (er) { msg($('#loginPageMsg'), er.message); }
 };
+
+
+// ---------------- 1.1.26: terms popup ----------------
+let termsAgreedInPopup = false, termsPopupDone = null;
+async function termsPopup(done) {
+  try {
+    const t = await api('GET', '/api/u/terms');
+    $('#termsModalVersion').textContent = 'Version ' + t.version + '.';
+    $('#termsModalText').textContent = t.terms_text + '\n\n' + t.privacy_text;
+    termsPopupDone = done;
+    $('#termsModal').classList.remove('hidden');
+  } catch { done(); }
+}
+async function maybeTermsPopup() {
+  if (!ME || !ME.terms || !ME.terms.needs_agree) return;
+  termsPopup(async () => {
+    try { ME.terms = await api('POST', '/api/u/terms/agree'); }
+    catch (er) { msg($('#termsModalMsg'), er.message); }
+  });
+}
+$('#termsAgree').onclick = () => { termsAgreedInPopup = true; $('#termsModal').classList.add('hidden'); if (termsPopupDone) termsPopupDone(); };
+$('#termsDecline').onclick = () => { $('#termsModal').classList.add('hidden'); msg($('#loginMsg'), 'You need to agree to the Terms and Privacy Policy to use the assistant.'); };
