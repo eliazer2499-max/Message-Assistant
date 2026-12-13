@@ -111,7 +111,31 @@ export function openDb(file) {
     summary TEXT NOT NULL, store TEXT, price_text TEXT, delivery_text TEXT, total_text TEXT,
     status TEXT NOT NULL DEFAULT 'pending_confirmation', created INTEGER, expires INTEGER,
     confirmed_at INTEGER, placed_at INTEGER, confirmation_detail TEXT)`);
-  if (get('PRAGMA user_version').user_version < 5) db.exec('PRAGMA user_version=5');
+  // 1.1.27: multiple chats per person. The DEFAULT chat is the one text & WhatsApp use.
+  // Existing history becomes the first/default chat ("Main chat") — rows only gain a
+  // chat_id, nothing is moved, copied or deleted. Media gains kind/direction so the
+  // person's "My stuff" page can list images/audio/files (files still expire in 7 days;
+  // the metadata row is kept and labeled when the file itself is gone — see sites.js).
+  db.exec(`CREATE TABLE IF NOT EXISTS chats (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+    title TEXT NOT NULL DEFAULT 'Main chat', is_default INTEGER DEFAULT 0, archived INTEGER DEFAULT 0,
+    created INTEGER, updated INTEGER)`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_chats_user ON chats(user_id, archived, is_default)');
+  add('messages', 'chat_id', 'INTEGER'); add('jobs', 'chat_id', 'INTEGER'); add('outbox', 'chat_id', 'INTEGER');
+  add('media', 'kind', 'TEXT'); add('media', 'mime', 'TEXT'); add('media', 'direction', "TEXT DEFAULT 'out'");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id)');
+  for (const u of all('SELECT id, created FROM users')) {
+    let c = get('SELECT id FROM chats WHERE user_id=? AND is_default=1 ORDER BY id LIMIT 1', u.id)
+      || get('SELECT id FROM chats WHERE user_id=? ORDER BY id LIMIT 1', u.id);
+    if (!c) {
+      const r = run("INSERT INTO chats(user_id, title, is_default, created, updated) VALUES(?, 'Main chat', 1, ?, ?)",
+        u.id, u.created || now(), now());
+      c = { id: Number(r.lastInsertRowid) };
+    } else run('UPDATE chats SET is_default=1 WHERE id=? AND NOT EXISTS (SELECT 1 FROM chats WHERE user_id=? AND is_default=1)', c.id, u.id);
+    run('UPDATE messages SET chat_id=? WHERE user_id=? AND chat_id IS NULL', c.id, u.id);
+    run('UPDATE jobs SET chat_id=? WHERE user_id=? AND chat_id IS NULL', c.id, u.id);
+    run('UPDATE outbox SET chat_id=? WHERE user_id=? AND chat_id IS NULL', c.id, u.id);
+  }
+  if (get('PRAGMA user_version').user_version < 6) db.exec('PRAGMA user_version=6');
   return db;
 }
 

@@ -184,12 +184,18 @@ function copyTree(src, dst) {
 // ---------------- private media / preview links ----------------
 const token = () => crypto.randomBytes(18).toString('base64url');
 /** Save a picture (or a file to send) and give it a private, unguessable link (7 days). */
-export function saveMedia(buf, { userId = null, ext = 'png', name = null } = {}) {
+export function saveMedia(buf, { userId = null, ext = 'png', name = null, kind = null, mime = null, direction = 'out' } = {}) {
   fs.mkdirSync(dirs.media(), { recursive: true, mode: 0o700 });
   const t = token();
-  const file = path.join(dirs.media(), t + '.' + String(ext).replace(/[^a-z0-9]/gi, '').slice(0, 8));
+  const e = String(ext).replace(/[^a-z0-9]/gi, '').slice(0, 8);
+  const file = path.join(dirs.media(), t + '.' + e);
   fs.writeFileSync(file, buf, { mode: 0o600 });
-  run('INSERT INTO media(token, file, name, user_id, created, expires) VALUES(?,?,?,?,?,?)', t, file, name, userId, now(), now() + 7 * 24 * 3600 * 1000);
+  // 1.1.27: kind/direction recorded so "My stuff" can list images, voice notes and files
+  const k = kind || (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(e.toLowerCase()) ? 'image'
+    : ['mp3', 'm4a', 'ogg', 'wav', 'opus'].includes(e.toLowerCase()) ? 'audio'
+    : ['mp4', 'webm', 'mov'].includes(e.toLowerCase()) ? 'video' : e.toLowerCase() === 'pdf' ? 'pdf' : 'file');
+  run('INSERT INTO media(token, file, name, user_id, created, expires, kind, mime, direction) VALUES(?,?,?,?,?,?,?,?,?)',
+    t, file, name, userId, now(), now() + 7 * 24 * 3600 * 1000, k, mime, direction === 'in' ? 'in' : 'out');
   return { token: t, file, url: `${cfg.publicUrl}/m/${t}/${encodeURIComponent(name || path.basename(file))}` };
 }
 export function mediaByToken(t) {
@@ -198,7 +204,12 @@ export function mediaByToken(t) {
   return r && fs.existsSync(r.file) ? r : null;
 }
 export function cleanMedia() {
-  for (const r of all('SELECT token, file FROM media WHERE expires<?', now())) { try { fs.rmSync(r.file, { force: true }); } catch {} run('DELETE FROM media WHERE token=?', r.token); }
+  // 1.1.27: the file goes after 7 days; the metadata row stays so "My stuff" can still
+  // list it and say plainly that the file itself is gone (never a dead link).
+  for (const r of all("SELECT token, file FROM media WHERE expires<? AND file<>''", now())) {
+    try { fs.rmSync(r.file, { force: true }); } catch {}
+    run("UPDATE media SET file='' WHERE token=?", r.token);
+  }
 }
 
 // ---------------- requests ----------------

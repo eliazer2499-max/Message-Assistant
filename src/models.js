@@ -465,7 +465,7 @@ export async function callModel(args, opts = {}) {
           const from = keys.find(x => x.id === fid)?.name || 'previous key';
           audit('assistant', 'brain.switch', `Switched from '${from}' to '${k.name}': ${why}`);
         } else if (String(k.id) !== prevInUse && prevInUse) audit('assistant', 'brain.switch', `Using '${k.name}' again`);
-        return { ...resp, keyId: k.id, keyName: k.name, keyKind: k.kind, use, tagged: !!k0.tagged };
+        return { ...resp, keyId: k.id, keyName: k.name, keyKind: k.kind, keyUserId: Number(k.user_id) || 0, use, tagged: !!k0.tagged };   // 1.1.27: analytics own-vs-system split
       } catch (e) {
         if (!e.keyFail) throw e;
         aikeys.markFail(k.id, e.keyFail);

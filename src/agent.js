@@ -18,6 +18,7 @@ import { askUser, sendPicture, notePicSent } from './siteflow.js';
 import { accessEnded, isAdminPhone } from './users.js';
 import { hasGoogle, googleEnabled, googleLoginForSites } from './integrations.js';
 import { vaultEnabled } from './vault.js';
+import { resolveChatId } from './chats.js';
 
 // 1.0.8: plain chat ("hi", "thanks!", "good night", "ok 👍") needs no tools: ONE AI call. Anything that may need the
 // web, the browser, a reminder, a note, a site, a picture or a file goes the normal way (tools allowed).
@@ -36,8 +37,8 @@ let running = 0;
 const runningUsers = new Set();
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-export function enqueueJob(userId, text, media = null, channel = 'text') {
-  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel) VALUES(?, 'queued', ?, ?, ?, ?, ?)", Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null, now(), now(), channel === 'whatsapp' ? 'whatsapp' : channel === 'web' ? 'web' : 'text');   // 1.1.26: web = app chat (analytics); the reply still goes by text
+export function enqueueJob(userId, text, media = null, channel = 'text', chatId = null) {
+  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel, chat_id) VALUES(?, 'queued', ?, ?, ?, ?, ?, ?)", Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null, now(), now(), channel === 'whatsapp' ? 'whatsapp' : channel === 'web' ? 'web' : 'text', chatId ? Number(chatId) : null);   // 1.1.26: web = app chat (analytics); the reply still goes by text. 1.1.27: chat_id = which conversation thinks
   setImmediate(pump);
   return Number(r.lastInsertRowid);
 }
@@ -51,7 +52,7 @@ export function pump() {
     if (!j) return;
     run("UPDATE jobs SET status='running', updated=? WHERE id=?", t, j.id);
     // texts that came in right after this one are answered together (they are all in the history this job reads)
-    run("UPDATE jobs SET status='merged', updated=? WHERE user_id=? AND status='queued' AND id>?", t, j.user_id, j.id);
+    run("UPDATE jobs SET status='merged', updated=? WHERE user_id=? AND status='queued' AND id>? AND COALESCE(chat_id,0)=COALESCE(?,0)", t, j.user_id, j.id, j.chat_id);   // 1.1.27: only the same chat merges
     running++; runningUsers.add(j.user_id);
     runJob(j).catch(e => log('agent', 'job', j.id, 'crashed:', e.message)).finally(() => { running--; runningUsers.delete(j.user_id); setImmediate(pump); });
   }
@@ -87,6 +88,7 @@ export function systemPrompt(user) {
     notes.length ? 'Notes you saved about them:\n' + notes.map(n => `- (${n.id}) ${n.fact}`).join('\n') : '',
     `What you do: answer questions, search the web, read pages, and do tasks on websites with your own browser (open, click, type, read, screenshot). Decide yourself when to look something up: for anything current (news, prices, hours, weather, scores, schedules, facts you are not sure about) search or browse first, then answer. For news and headlines use latest_news first. You can also work with media: youtube_audio finds a video on YouTube — or a song on YouTube Music. The rule: a VIDEO request goes to YouTube, a SONG request goes to YouTube Music (source "music"), unless the person says otherwise. It works in two steps: first it shows a preview (the thumbnail picture, title, who made it, release date, length) and you ask them if that is the one they want; only when they say yes do you call it again with confirm:true, and then the audio itself is sent in this chat like a voice note (in a few parts, one after another, when it is long — tell them that when it happens). Use it whenever they ask for a video, song, shiur or lecture from YouTube or YouTube Music; extract_audio does the same from a direct video file link (a YouTube link goes through the same preview first), and media_info tells how long a video/audio file is. And when they ask for a file — a PDF, a form, a document — that lives at a web address, use send_web_file: the file itself is attached to your answer, never a link. People can also send YOU things by text: a voice note, a picture, a video or a file arrives attached to their message and you hear/see it directly — treat a voice note as what the person said, and a picture as something they are showing you, then answer and act (search, reminders, notes) exactly as if they had typed it.`,
     `IMPORTANT — most people using you by text have NO internet access. A link in a text is useless to them. So: answer IN FULL in the text itself (for news: the headlines and what happened, in your own words), and do NOT include links or web addresses in your answers. Only include a link when the person asks for one (for example "send me the link" or "where can I see that?"). The one exception is a website you publish for them: its link is sent with the publish question, not in your answer.`,
+    'Chats: this person can have several chats. Text and WhatsApp always use their DEFAULT chat; the app can use any chat. You can manage chats for them: chat_list shows them, chat_create starts a new one (make_default true when they want their texts to go there — "start a new chat about X" usually means that), chat_set_default changes which chat text/WhatsApp use, chat_rename renames one. Only change the default when they actually asked for that (or confirm first), and always tell them in plain words what you did — e.g. "Done — your texts now go to the chat called Trips."',
     vaultEnabled() ? '' : 'The secure vault is turned off by the admin: you cannot sign in to sites for this person or use saved logins/tokens.',
     googleLoginForSites(user) ? 'Sign in with Google is set up for this person: when a site offers "Sign in with Google" and they ask you to sign in there, you may use browser_login_google. Never type a Google password; if Google asks for one, say plainly they must do that step themselves.' : '',
     siteRules(user),
@@ -114,7 +116,8 @@ export async function runJob(j) {
   if (!u || u.status !== 'approved' || (accessEnded(u) && !isAdminPhone(u.phone))) { run("UPDATE jobs SET status='cancelled', updated=? WHERE id=?", now(), j.id); return; }
   // 1.1.24: the answer goes back where the message came from (text, or their WhatsApp agent)
   const channel = j.channel === 'whatsapp' ? 'whatsapp' : 'text';
-  const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel });
+  const chatId = resolveChatId(u.id, j.chat_id);   // 1.1.27: this conversation's history + replies
+  const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel, chatId });
   // 1.1.4: react to their message like a human would (🔍 for a search, 🎵 for a song…) — right away, before thinking.
   // 1.1.24: reactions are a Google Messages thing; on WhatsApp there is no reaction route, and an
   // emoji must never go as a separate message (standing rule), so WhatsApp jobs simply don't react.
@@ -123,8 +126,8 @@ export async function runJob(j) {
   const T = { queued_ms: now() - j.created, calls: [], tools: [], start: now() };
   const maxSteps = Math.max(2, Math.min(30, parseInt(setting('max_steps'), 10) || 12));
   const deadline = now() + Math.max(1, Math.min(30, parseInt(setting('job_minutes'), 10) || 6)) * 60000;
-  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel };   // 1.1.26: tools that message the person (secure vault link) use the same channel
-  const items = toItems(history(u.id, Math.max(2, parseInt(setting('history_messages'), 10) || 14)));
+  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel, chatId };   // 1.1.26: tools that message the person (secure vault link) use the same channel
+  const items = toItems(history(u.id, Math.max(2, parseInt(setting('history_messages'), 10) || 14), null, chatId));
   if (!items.length || items[items.length - 1].role !== 'user') items.push({ role: 'user', text: j.text });
   // the job's text is this turn's full wording (history holds the short shown form, e.g. "[Photo]" — the
   // job adds what the AI must know, like "it could not be opened"); when it extends the stored text, use it
@@ -158,7 +161,7 @@ export async function runJob(j) {
       const last = fast || rounds >= toolRounds || steps >= maxSteps - 1 || now() > deadline - 20000;
       const c0 = now();
       const resp = await callModel({ system: fast ? system + FAST_ESCAPE : system, items, tools: fast ? [] : tools, noTools: last }, { use: 'chat', deadline: now() + 5000, userId: u.id });
-      T.calls.push({ ms: now() - c0, key: resp.keyName || '', tools: (resp.calls || []).length });
+      T.calls.push({ ms: now() - c0, key: resp.keyName || '', key_id: resp.keyId || null, own: !!(resp.keyUserId), tools: (resp.calls || []).length });
       steps++;
       addUsage(u.id, 'model_calls'); addUsage(u.id, 'tokens', estimateTokens({ system, items }) + estimateTokens(resp.text || ''));
       run('UPDATE jobs SET steps=?, updated=? WHERE id=?', steps, now(), j.id);
@@ -207,7 +210,7 @@ export async function runJob(j) {
   if (ctx.asks.length) final = withoutApprovalEcho(final, ctx.asks.map(a => 'S' + a.id));
   const extras = ctx.pics.length || ctx.asks.length || ctx.files.length;
   final = plainText(final) || (extras ? '' : 'Done.');
-  if (final) addMessage(u.id, 'assistant', final);
+  if (final) addMessage(u.id, 'assistant', final, null, chatId);
   addUsage(u.id, 'replies');
   const total = now() - T.start, ai = T.calls.reduce((a, c) => a + c.ms, 0), tl = T.tools.reduce((a, c) => a + c.ms, 0);
   const timing = { queued_ms: T.queued_ms, ai_calls: T.calls.length, ai_ms: ai, tools: T.tools.length, tools_ms: tl, total_ms: total, fast };
@@ -215,9 +218,9 @@ export async function runJob(j) {
   log('agent', `job ${j.id}: ${T.calls.length} AI call(s) ${ai} ms [${T.calls.map(c => c.ms).join(', ')}], ${T.tools.length} tool(s) ${tl} ms, waited ${T.queued_ms} ms in the queue, ${total} ms thinking${fast ? ' (plain chat: no tools)' : ''}`);
   run("UPDATE jobs SET status='done', result=?, updated=? WHERE id=?", (final || '(picture / question)').slice(0, 2000), now(), j.id);
   // order on the phone: the picture(s), the answer, the file(s), then the one publish question
-  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media, channel }); notePicSent(u.id, p.project); }
+  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media, channel, chatId }); notePicSent(u.id, p.project); }
   if (final) reply(final);
-  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media, channel });
+  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media, channel, chatId });
   for (const a of ctx.asks) {
     const r = SITES.requestById(a.id);
     if (r && r.status === 'ask_user') await askUser(r, { picSent: ctx.pics.some(p => p.project === r.project), channel }).catch(e => log('agent', 'publish question failed:', e.message));

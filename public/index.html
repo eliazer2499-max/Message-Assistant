@@ -127,12 +127,17 @@
         <div class="tabs" id="anTabs"><button data-r="today">Today</button><button data-r="7" class="on">7 days</button><button data-r="30">30 days</button></div>
         <div class="grid3" id="anTotals"></div>
       </div>
-      <div class="card"><h2>AI calls by key</h2><div id="anKeys"></div></div>
+      <div class="card"><h2>Active users</h2><div class="grid3" id="anActive"></div>
+        <p class="muted small">Active = sent at least one message. New accounts in the same windows are under each number.</p>
+        <div id="anNewReturning"></div></div>
+      <div class="card"><h2>AI calls by key</h2><div id="anKeys"></div><h3>Whose keys answered</h3><div id="anKeySplit"></div></div>
       <div class="card"><h2>Messages by channel</h2><div id="anChannel"></div></div>
-      <div class="card"><h2>Top users</h2><div id="anUsers"></div></div>
-      <div class="card"><h2>Messages per day</h2><div id="anDays"></div></div>
+      <div class="card"><h2>Top users — by messages</h2><div id="anUsers"></div><h3>Top users — by AI calls</h3><div id="anUsersAi"></div></div>
+      <div class="card"><h2>Messages per day</h2><div id="anDays"></div><h3>AI calls per day</h3><div id="anDaysAi"></div></div>
+      <div class="card"><h2>Busiest hours</h2><div id="anHours"></div></div>
+      <div class="card"><h2>People</h2><div id="anPeople"></div><h3>Terms agreement</h3><div id="anAgreement"></div></div>
       <div class="card"><h2>Pictures &amp; files</h2><div id="anMedia"></div></div>
-      <div class="card"><h2>Problems</h2><div id="anErrors"></div></div>
+      <div class="card"><h2>Problems</h2><div id="anErrors"></div><p class="muted small" id="anNotes"></p></div>
     </section>
 
     <section id="v-people" class="view hidden">
@@ -214,8 +219,16 @@
         <button class="primary saveSettingsBtn" id="saveSettings" type="button">Save</button>
       </div>
       <p id="setMsg" class="msg"></p>
-      <div class="setnav" aria-label="Settings sections">
-        <a href="#accountsCard">People &amp; accounts</a><a href="#brainCard">Brain</a><a href="#whatsappCard">WhatsApp</a><a href="#googleCard">Google</a><a href="#setForm">Assistant</a><a href="#updCard">Updates</a><a href="#adminPwCard">Admin password</a><a href="#termsCard">Terms</a><a href="#activityCard">Activity</a>
+      <div class="setnav" role="navigation" aria-label="Settings sections">
+        <a href="#accountsCard"><b>People &amp; accounts</b><span>Who can join, how they sign in, temporary password</span></a>
+        <a href="#brainCard"><b>Brain</b><span>Whose AI keys answer</span></a>
+        <a href="#whatsappCard"><b>WhatsApp</b><span>People connect their own agent</span></a>
+        <a href="#googleCard"><b>Google</b><span>Connect + sign in, the one-time key</span></a>
+        <a href="#setForm"><b>Assistant</b><span>Name, texts, limits, browser, alerts</span></a>
+        <a href="#updCard"><b>Updates</b><span>Check and install new versions</span></a>
+        <a href="#adminPwCard"><b>Admin password</b><span>Your dashboard sign-in</span></a>
+        <a href="#termsCard"><b>Terms &amp; privacy</b><span>What everyone must agree to</span></a>
+        <a href="#activityCard"><b>Activity</b><span>What happened, and any problems</span></a>
       </div>
       <div class="card" id="accountsCard">
         <h2>People &amp; accounts</h2>

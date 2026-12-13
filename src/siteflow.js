@@ -26,8 +26,8 @@ export async function picture(userId, dir, opts = {}) {
   }
 }
 /** Queue a picture for someone (then the text, if any). */
-export function sendPicture({ userId = null, toPhone = null, media, text = '', kind = 'reply', channel = 'text' }) {
-  return enqueueText({ userId, toPhone, text: text || ' ', kind, media: media.file, mediaUrl: media.url, channel });
+export function sendPicture({ userId = null, toPhone = null, media, text = '', kind = 'reply', channel = 'text', chatId = null }) {
+  return enqueueText({ userId, toPhone, text: text || ' ', kind, media: media.file, mediaUrl: media.url, channel, chatId });
 }
 
 // a picture of this project already reached the person and nothing changed since → the question goes without a second one

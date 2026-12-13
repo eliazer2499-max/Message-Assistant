@@ -140,6 +140,12 @@ The home page is the people's sign-in, with a small **Admin** word at the bottom
 
 **Terms & privacy**: everyone must agree before using the assistant — popup at account creation / in the app, or reply **AGREE** by text/WhatsApp (reply TERMS for the full text). Existing users agree on next use. The admin edits the text in Settings → Terms & privacy and publishes versions, choosing re-agree for everyone or only new accounts. Agreement (who/when/version) shows per person in People. Draft wording — review it; not legal advice.
 
+## Multiple chats, My stuff, detailed analytics, Settings top nav (1.1.27)
+
+An empty app chat no longer fills with a repeated "Say hi!" greeting — it shows once. People can keep **multiple chats** in the app (new / rename / delete, each its own history); one is the **default** chat that text and WhatsApp use, changeable with **Make default**, and the assistant can manage chats when asked ("start a new chat about my trip", "switch back to my main chat") — changing the default only when actually asked. Existing history became the first/default chat unchanged. Texting **NEW CHAT** starts a new default and keeps the old chat in the app.
+
+**My stuff** on the person's page lists their own pictures, voice notes and files (newest first, thumbnails, open/download; files expire after 7 days and then say so plainly) and their sites & projects. **Analytics** is more detailed: active users today / 7 / 30 days, new vs returning, messages and AI calls per day, busiest hours, top users by messages and by AI calls, own-keys vs system-keys split, people and terms-agreement counts — recorded data only, drawn on the page, works offline. The **admin Settings** top is now a clear card-grid navigation (name + one-line description per section, active section highlighted) instead of the chip row; nothing was removed.
+
 ## Websites (1.0.2)
 
 Approved people can ask for a simple website ("make me a page for my bakery"). The assistant writes the HTML, CSS and JavaScript in that person's **own** folder (`/var/lib/messageassistant/workspaces/<#>/`; nobody can read or touch anyone else's), and sends a phone-size **picture** of the page with 1–2 lines, never code (code only when asked, as a file).

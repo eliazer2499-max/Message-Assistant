@@ -16,6 +16,8 @@ import * as WA from './whatsapp.js';
 import { alert } from './alerts.js';
 import { AuthError } from './adminauth.js';
 import * as terms from './terms.js';   // 1.1.26: agreement status on the account page
+import { resolveChatId, listChats } from './chats.js';   // 1.1.27: multiple chats
+import * as SITES from './sites.js';   // 1.1.27: My stuff (media + projects)
 
 export const CODE_TTL = 10 * 60000;
 export const SESSION_TTL = 30 * 24 * 3600000;
@@ -144,29 +146,54 @@ export function canSend(userId) {
 
 /** His own chat: his texts + what the assistant texted him (sent or waiting), oldest first.
  *  after = newer than this time (live updates); before = older than this time (1.0.8: "Show earlier", the whole history). */
-export function chat(userId, after = 0, limit = 200, before = 0) {
+export function chat(userId, after = 0, limit = 200, before = 0, chatId = null) {
   const u = userById(userId); if (!u) return [];
+  const cid = resolveChatId(u.id, chatId);   // 1.1.27: one conversation at a time
   const b = Number(before) || 9e15, a = Number(after) || 0;
-  const mine = all("SELECT id, text, ts FROM messages WHERE user_id=? AND role IN ('user','user_cmd') AND ts>? AND ts<? ORDER BY id DESC LIMIT ?", u.id, a, b, limit)
+  const mine = all("SELECT id, text, ts FROM messages WHERE user_id=? AND chat_id=? AND role IN ('user','user_cmd') AND ts>? AND ts<? ORDER BY id DESC LIMIT ?", u.id, cid, a, b, limit)
     .map(m => ({ id: 'm' + m.id, who: 'me', text: m.text, ts: m.ts }));
-  const out = all(`SELECT id, text, media_url, status, created FROM outbox WHERE (user_id=? OR (user_id IS NULL AND to_phone=?)) AND kind<>'code' AND status IN ('queued','sending','unconfirmed','sent') AND created>? AND created<? ORDER BY id DESC LIMIT ?`,
-    u.id, u.phone, a, b, limit)
+  const out = all(`SELECT id, text, media_url, status, created FROM outbox WHERE (user_id=? OR (user_id IS NULL AND to_phone=?)) AND chat_id=? AND kind<>'code' AND status IN ('queued','sending','unconfirmed','sent') AND created>? AND created<? ORDER BY id DESC LIMIT ?`,
+    u.id, u.phone, cid, a, b, limit)
     .map(o => { const tk = /\/m\/([A-Za-z0-9_-]{20,40})\//.exec(o.media_url || ''); return { id: 'o' + o.id, who: 'bot', text: o.text || '', img: tk ? `/m/${tk[1]}/picture` : null, ts: o.created, status: o.status === 'sent' ? 'sent' : 'sending' }; })
     .filter(o => o.text || o.img);
   // his texts are kept in "messages"; older answers may only be there too (the outbox keeps 30 days)
-  const outTs = new Set(out.map(o => Math.round(o.ts / 1000)));
-  const oldBot = all("SELECT id, text, ts FROM messages WHERE user_id=? AND role='assistant' AND ts>? AND ts<? ORDER BY id DESC LIMIT ?", u.id, a, b, limit)
+  const oldBot = all("SELECT id, text, ts FROM messages WHERE user_id=? AND chat_id=? AND role='assistant' AND ts>? AND ts<? ORDER BY id DESC LIMIT ?", u.id, cid, a, b, limit)
     .filter(m => !out.some(o => o.text === m.text && Math.abs(o.ts - m.ts) < 600000)).map(m => ({ id: 'a' + m.id, who: 'bot', text: m.text, ts: m.ts, status: 'sent' }));
-  void outTs;
   return [...mine, ...out, ...oldBot].sort((x, y) => x.ts - y.ts || (x.who === 'me' ? -1 : 1)).slice(-limit);
 }
-/** 1.0.8: how much history there is (for "Show earlier"). */
-export function oldestTs(userId) {
+/** 1.0.8: how much history there is (for "Show earlier"). 1.1.27: per chat. */
+export function oldestTs(userId, chatId = null) {
   const u = userById(userId); if (!u) return 0;
-  const a = get("SELECT MIN(ts) AS t FROM messages WHERE user_id=?", u.id)?.t || 0;
-  const b = get("SELECT MIN(created) AS t FROM outbox WHERE user_id=? AND kind<>'code'", u.id)?.t || 0;
-  return Math.min(...[a, b].filter(Boolean), 9e15) === 9e15 ? 0 : Math.min(...[a, b].filter(Boolean));
+  const cid = resolveChatId(u.id, chatId);
+  const a = get("SELECT MIN(ts) AS t FROM messages WHERE user_id=? AND chat_id=?", u.id, cid)?.t || 0;
+  const b = get("SELECT MIN(created) AS t FROM outbox WHERE user_id=? AND chat_id=? AND kind<>'code'", u.id, cid)?.t || 0;
+  const both = [a, b].filter(Boolean);
+  return both.length ? Math.min(...both) : 0;
 }
+/** 1.1.27: My stuff — the person's own media (images created/sent, voice notes, files)
+ *  and projects (sites they built), newest first. Only their own rows, ever. Media files
+ *  expire after 7 days; the record stays and says so plainly instead of a dead link. */
+export function myStuff(userId) {
+  const u = userById(userId); if (!u) return { media: [], sites: [], sites_allowed: false };
+  const media = all('SELECT token, name, kind, mime, direction, created, expires FROM media WHERE user_id=? ORDER BY created DESC LIMIT 200', u.id)
+    .map(m => {
+      const ext = String(m.name || '').split('.').pop().toLowerCase();
+      const kind = m.kind || (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext) ? 'image'
+        : ['mp3', 'm4a', 'ogg', 'wav', 'opus'].includes(ext) ? 'audio'
+        : ['mp4', 'webm', 'mov'].includes(ext) ? 'video' : ext === 'pdf' ? 'pdf' : 'file');
+      const alive = m.expires > now();
+      return { name: m.name || 'file', kind, direction: m.direction || 'out', created: m.created,
+        url: alive ? `/m/${m.token}/${encodeURIComponent(m.name || 'file')}` : null, expired: !alive };
+    });
+  const sitesAllowed = SITES.allowed(u);
+  const sites = sitesAllowed ? SITES.listSites(u.id).map(x => ({ name: x.name, url: x.url, size: x.size, created: x.created, updated: x.updated })) : [];
+  // projects that exist but are not published yet (their folders), when sites are allowed
+  let projects = [];
+  if (sitesAllowed) { try { projects = SITES.listProjects(u.id); } catch { projects = []; } }
+  return { media, sites, projects, sites_allowed: sitesAllowed,
+    note: 'Pictures and files are kept for 7 days. After that the record stays here, but the file itself is gone — ask the assistant to make or send it again.' };
+}
+export { listChats };
 export function me(s) {
   const p = publicUser(s.user);
   const g = INTEG.googleSetup();   // Google connect: the admin's client; ready only when it is also turned on
@@ -174,7 +201,7 @@ export function me(s) {
   return { signed_in: true, csrf: s.csrf, name: (p.settings && p.settings.name) || p.name || '', phone: p.phone,
     is_admin: isAdminPhone(s.user.phone),                                   // 1.0.8: shows "Manage system"
     access_until: s.user.access_until || null, access_ended: accessEnded(s.user),
-    connections: INTEG.list(s.user.id), google_ready: genabled && g.ready, google_enabled: genabled, oldest: oldestTs(s.user.id),
+    connections: INTEG.list(s.user.id), google_ready: genabled && g.ready, google_enabled: genabled, oldest: oldestTs(s.user.id), chats: listChats(s.user.id),   // 1.1.27
     vault_enabled: vaultAllowed(), create_account: createAccountAllowed(),   // 1.1.26: only allowed options are shown
     terms: terms.status(s.user),   // 1.1.26: popup until agreed
     whatsapp: WA.status(s.user.id),   // 1.1.24: status only, never the token

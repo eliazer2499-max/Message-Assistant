@@ -736,12 +736,29 @@ async function loadAnalytics() {
   $('#anTotals').innerHTML =
     `<div class="stat"><b>${t.messages}</b><span>messages</span></div><div class="stat"><b>${t.model_calls}</b><span>AI calls</span></div><div class="stat"><b>${t.replies}</b><span>replies</span></div>` +
     `<div class="stat"><b>${t.new_accounts}</b><span>new accounts</span></div><div class="stat"><b>${t.approvals}</b><span>approvals</span></div><div class="stat"><b>${t.orders_placed}</b><span>orders placed</span></div>`;
+  // 1.1.27: active users today / 7 / 30 days, new vs returning, and the rest
+  const act = a.active || {}, nu = a.new_users || {};
+  $('#anActive').innerHTML =
+    `<div class="stat"><b>${act.today ?? 0}</b><span>active today</span><span>${nu.today ?? 0} new</span></div>` +
+    `<div class="stat"><b>${act.last7 ?? 0}</b><span>active last 7 days</span><span>${nu.last7 ?? 0} new</span></div>` +
+    `<div class="stat"><b>${act.last30 ?? 0}</b><span>active last 30 days</span><span>${nu.last30 ?? 0} new</span></div>`;
+  $('#anNewReturning').innerHTML = pieChart(a.new_vs_returning);
   $('#anKeys').innerHTML = pieChart(a.ai_by_key);
+  $('#anKeySplit').innerHTML = pieChart(a.key_split);
   $('#anChannel').innerHTML = pieChart(a.by_channel);
   $('#anUsers').innerHTML = barChart(a.top_users.map(u => ({ label: u.label, value: u.messages })));
+  $('#anUsersAi').innerHTML = barChart((a.top_users_by_ai || []).map(u => ({ label: u.label, value: u.model_calls })));
   $('#anDays').innerHTML = barChart(a.per_day.map(d => ({ label: d.label, value: d.messages })));
+  $('#anDaysAi').innerHTML = barChart(a.per_day.map(d => ({ label: d.label, value: d.model_calls })));
+  $('#anHours').innerHTML = barChart(a.busiest_hours);
+  const pp = a.people || {};
+  $('#anPeople').innerHTML = barChart([
+    { label: 'Approved', value: pp.approved || 0 }, { label: 'Waiting approval', value: pp.pending || 0 },
+    { label: 'Blocked', value: pp.blocked || 0 }, { label: 'WhatsApp connected', value: pp.whatsapp_connected || 0 }]);
+  $('#anAgreement').innerHTML = pieChart(a.agreement);
   $('#anMedia').innerHTML = pieChart(a.media);
   $('#anErrors').innerHTML = a.errors.length ? barChart(a.errors) : '<p class="muted small">No problems recorded in this period. ✓</p>';
+  $('#anNotes').textContent = (a.notes || []).join(' ');
 }
 
 // ---------------- 1.1.26: terms & privacy editor ----------------
@@ -775,3 +792,17 @@ async function termsPopup(done) {
 }
 $('#termsAgree').onclick = () => { termsAgreedInPopup = true; $('#termsModal').classList.add('hidden'); if (termsPopupDone) termsPopupDone(); };
 $('#termsDecline').onclick = () => { $('#termsModal').classList.add('hidden'); msg($('#loginMsg'), 'You need to agree to the Terms and Privacy Policy to create an account.'); };
+
+// 1.1.27: Settings top navigation — highlight the section on screen
+(function () {
+  const links = $$('.setnav a');
+  if (!links.length || !('IntersectionObserver' in window)) return;
+  const byId = new Map(links.map(a => [a.getAttribute('href').slice(1), a]));
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) {
+      links.forEach(a => a.classList.toggle('on', a === byId.get(e.target.id)));
+    }
+  }, { rootMargin: '-180px 0px -55% 0px' });
+  for (const id of byId.keys()) { const el = document.getElementById(id); if (el) io.observe(el); }
+  links.forEach(a => a.addEventListener('click', () => links.forEach(x => x.classList.toggle('on', x === a))));
+})();

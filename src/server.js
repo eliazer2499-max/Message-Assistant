@@ -28,6 +28,7 @@ import * as BULK from './bulk.js';       // 1.1.26: message all users
 import * as ANALYTICS from './analytics.js';   // 1.1.26: dashboard charts
 import * as TERMS from './terms.js';     // 1.1.26: terms + privacy agreement
 import { handleWebText } from './router.js';
+import * as CHATS from './chats.js';   // 1.1.27: multiple chats per person
 
 let CH = null;
 const PUBLIC = path.join(APP_DIR, 'public');
@@ -229,7 +230,19 @@ U('POST', /^\/api\/u\/login\/verify$/, async (req, { b }) => {
   return userLoginReply(req, s, 'one-time PIN');
 }, { open: true });
 U('POST', /^\/api\/u\/logout$/, async (req, { usid }) => { portal.endSession(usid); return { __headers: { 'Set-Cookie': `msa_uid=; Max-Age=0; ${ucookie()}` }, ok: true }; }, { open: true });
-U('GET', /^\/api\/u\/chat$/, async (req, { usession, url }) => ({ items: portal.chat(usession.user_id, Number(url.searchParams.get('after')) || 0, 200, Number(url.searchParams.get('before')) || 0), now: Date.now(), oldest: portal.oldestTs(usession.user_id) }));
+U('GET', /^\/api\/u\/chat$/, async (req, { usession, url }) => {
+  const chatId = CHATS.resolveChatId(usession.user_id, Number(url.searchParams.get('chat')) || null);
+  return { items: portal.chat(usession.user_id, Number(url.searchParams.get('after')) || 0, 200, Number(url.searchParams.get('before')) || 0, chatId),
+    now: Date.now(), oldest: portal.oldestTs(usession.user_id, chatId), chat_id: chatId, chats: CHATS.listChats(usession.user_id) };
+});
+// 1.1.27: multiple chats — list, create, rename, make default (text & WhatsApp), delete (archive)
+U('GET', /^\/api\/u\/chats$/, async (req, { usession }) => ({ chats: CHATS.listChats(usession.user_id) }));
+U('POST', /^\/api\/u\/chats$/, async (req, { usession, b }) => ({ chat: CHATS.publicChat(CHATS.createChat(usession.user_id, b.title || '', { makeDefault: !!b.make_default })), chats: CHATS.listChats(usession.user_id) }));
+U('POST', /^\/api\/u\/chats\/(\d+)\/rename$/, async (req, { usession, m, b }) => ({ chat: CHATS.publicChat(CHATS.renameChat(usession.user_id, Number(m[1]), b.title || '')), chats: CHATS.listChats(usession.user_id) }));
+U('POST', /^\/api\/u\/chats\/(\d+)\/default$/, async (req, { usession, m }) => ({ chat: CHATS.publicChat(CHATS.setDefaultChat(usession.user_id, Number(m[1]))), chats: CHATS.listChats(usession.user_id) }));
+U('POST', /^\/api\/u\/chats\/(\d+)\/delete$/, async (req, { usession, m }) => { CHATS.archiveChat(usession.user_id, Number(m[1])); return { ok: true, chats: CHATS.listChats(usession.user_id) }; });
+// 1.1.27: My stuff — their own media + projects/sites, only theirs
+U('GET', /^\/api\/u\/stuff$/, async (req, { usession }) => portal.myStuff(usession.user_id));
 // 1.0.8: Connect accounts (his own Google…), and "Manage system" for the admin
 U('GET', /^\/api\/u\/connections$/, async (req, { usession }) => ({ connections: INTEG.list(usession.user_id), google_ready: INTEG.googleEnabled() && INTEG.googleSetup().ready, google_enabled: INTEG.googleEnabled() }));
 U('POST', /^\/api\/u\/connect\/google$/, async (req, { usession }) => INTEG.startGoogle(usession.user_id, '/me'));
@@ -301,7 +314,7 @@ U('POST', /^\/api\/u\/send$/, async (req, { usession, b }) => {
   const text = String(b.text || '').trim().slice(0, 4000);
   if (!text) throw Object.assign(new Error('Type a message first.'), { status: 400 });
   if (!portal.canSend(usession.user_id)) throw Object.assign(new Error('Too many messages in a minute. Wait a moment.'), { status: 429 });
-  const r = await handleWebText(users.userById(usession.user_id), text);
+  const r = await handleWebText(users.userById(usession.user_id), text, b.chat_id ? Number(b.chat_id) : null);
   return { ok: true, action: r.action };
 });
 

@@ -4,6 +4,7 @@ import { renderMarkdown } from './markdown.js?v=__V__';
 'use strict';
 const $ = (s) => document.querySelector(s);
 let CSRF = '', last = 0, timer = null, items = new Map(), first = true, ME = null, firstTs = 0, oldest = 0, LOGIN = { otp: true, password: true, google: false };
+let CHATS = [], currentChat = null;   // 1.1.27: multiple chats; currentChat = the one open in the app
 const msg = (n, t, ok = false) => { n.textContent = t || ''; n.className = 'msg ' + (t ? (ok ? 'ok' : 'err') : '') + (n.id === 'sendMsg' ? ' center' : ''); };
 async function api(method, path, body) {
   const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', ...(CSRF ? { 'X-CSRF-Token': CSRF } : {}) }, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
@@ -14,7 +15,7 @@ async function api(method, path, body) {
   return data;
 }
 function showLogin(text) { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(timer); timer = null; if (text) msg($('#loginMsg'), text); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login' }[location.hash] || 'chats'); }
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff' }[location.hash] || 'chats'); }
 // 1.0.8: who is signed in, access end, Manage system (admin), Connected accounts
 const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 function fillMe() {
@@ -27,6 +28,7 @@ function fillMe() {
   else if (ME.access_until) { a.textContent = 'Your access is until ' + new Date(ME.access_until).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }) + '.'; a.className = 'access'; }
   else a.className = 'access hidden';
   oldest = ME.oldest || 0;
+  if (ME.chats) { CHATS = ME.chats; if (!currentChat || !CHATS.some(c => c.id === currentChat)) currentChat = (CHATS.find(c => c.is_default) || CHATS[0] || {}).id || null; renderChats(); }
   if (ME.login) { LOGIN = ME.login; fillLoginPage(); }
   $('#vaultCard').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.26
   accounts(ME);
@@ -34,9 +36,10 @@ function fillMe() {
 }
 function view(v) {
   for (const b of document.querySelectorAll('#meNav button')) b.classList.toggle('on', b.dataset.v === v);
-  for (const x of ['chats', 'brain', 'accounts', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
+  for (const x of ['chats', 'stuff', 'brain', 'accounts', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
   document.body.dataset.view = v;
   if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); }
+  else if (v === 'stuff') { history.replaceState(null, '', '#stuff'); loadStuff(); }
   else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); }
   else if (v === 'login') { history.replaceState(null, '', '#login'); fillLoginPage(); }
   else { history.replaceState(null, '', location.pathname); const c = $('#chat'); c.scrollTop = c.scrollHeight; }
@@ -104,7 +107,7 @@ $('#vAdd').onclick = async () => {
 $('#manage').onclick = async () => { try { const r = await api('POST', '/api/u/manage'); location.href = r.go || '/'; } catch (er) { alert(er.message); } };
 $('#earlier').onclick = async () => {
   const box = $('#chat'), h = box.scrollHeight;
-  let r; try { r = await api('GET', '/api/u/chat?before=' + firstTs); } catch { return; }
+  let r; try { r = await api('GET', '/api/u/chat?before=' + firstTs + (currentChat ? '&chat=' + currentChat : '')); } catch { return; }
   const anchor = $('#earlier').nextSibling;
   for (const it of r.items) { if (items.has(it.id)) continue; box.insertBefore(bubble(it), anchor); items.set(it.id, it.id + ':' + (it.status || '')); firstTs = Math.min(firstTs || it.ts, it.ts); }
   if (!r.items.length) firstTs = oldest;
@@ -131,7 +134,8 @@ function bubble(it) {
 const escapeText = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])).replace(/\n/g, '<br>');
 async function load() {
   if (document.hidden && last) return;
-  let r; try { r = await api('GET', '/api/u/chat?after=' + Math.max(0, last - 120000)); } catch { return; }
+  let r; try { r = await api('GET', '/api/u/chat?after=' + Math.max(0, last - 120000) + (currentChat ? '&chat=' + currentChat : '')); } catch { return; }
+  if (r.chats) { CHATS = r.chats; if (!currentChat) currentChat = r.chat_id; renderChats(); }
   const box = $('#chat'); const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   let added = false;
   for (const it of r.items) {
@@ -147,7 +151,20 @@ async function load() {
   for (const n of box.querySelectorAll('.pending')) if (r.items.some(i => i.who === 'me' && i.text === n.dataset.text)) n.remove();
   if (r.oldest) oldest = r.oldest;
   if (added || first) { daySeps(); showEarlier(); }
-  if (!r.items.length && !box.querySelector('.row')) box.insertAdjacentHTML('beforeend', '<p class="muted center small empty">Say hi! Your messages here and your texts are the same chat.</p>'); else box.querySelector('.empty')?.remove();
+  // 1.1.27 BUG FIX: the empty-chat greeting was re-inserted on every poll (the check
+  // only looked for message rows, never for the greeting itself), so an empty chat
+  // filled with "Say hi!" every few seconds. Show it once; remove it when a real
+  // message exists.
+  const emptyEl = box.querySelector('.empty');
+  if (!box.querySelector('.row')) {
+    if (!emptyEl) {
+      const cur = CHATS.find(c => c.id === currentChat);
+      const words = cur && !cur.is_default
+        ? 'Say hi! This chat lives in the app. Make it the default if your texts and WhatsApp should come here.'
+        : 'Say hi! Your messages here, your texts and WhatsApp are the same chat.';
+      box.insertAdjacentHTML('beforeend', `<p class="muted center small empty">${words}</p>`);
+    }
+  } else if (emptyEl) emptyEl.remove();
   if ((added && atEnd) || first) box.scrollTop = box.scrollHeight;
   first = false;
 }
@@ -156,7 +173,7 @@ $('#compose').onsubmit = async (e) => {
   const t = $('#text').value.trim(); if (!t) return;
   $('#sendBtn').disabled = true;
   try {
-    await api('POST', '/api/u/send', { text: t });
+    await api('POST', '/api/u/send', { text: t, chat_id: currentChat });
     $('#text').value = ''; msg($('#sendMsg'), '');
     await load(); $('#chat').scrollTop = $('#chat').scrollHeight;
   } catch (er) { msg($('#sendMsg'), er.message); }
@@ -236,7 +253,7 @@ $('#fTemp').onsubmit = async (e) => {
 };
 $('#codeBack').onclick = () => loginForm(mainLoginForm());
 $('#fCode').onsubmit = async (e) => { e.preventDefault(); try { await api('POST', '/api/u/login/verify', { phone: $('#lPhone').value, code: $('#lCode').value }); $('#lCode').value = ''; ME = await api('GET', '/api/u/me'); showApp(); } catch (er) { msg($('#loginMsg'), er.message); } };
-$('#logout').onclick = async () => { await api('POST', '/api/u/logout').catch(() => {}); CSRF = ''; items.clear(); last = 0; first = true; $('#chat').querySelectorAll('.row,.daysep,.empty').forEach(n => n.remove()); firstTs = 0; showLogin(); applyLoginMethods(); };
+$('#logout').onclick = async () => { await api('POST', '/api/u/logout').catch(() => {}); CSRF = ''; items.clear(); last = 0; first = true; CHATS = []; currentChat = null; renderChats(); $('#chat').querySelectorAll('.row,.daysep,.empty').forEach(n => n.remove()); firstTs = 0; showLogin(); applyLoginMethods(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && timer) load(); });
 (async () => {
   try {
@@ -330,6 +347,77 @@ $('#googleLinkBtn').onclick = async () => {
   catch (er) { msg($('#loginPageMsg'), er.message); }
 };
 
+
+// ---------------- 1.1.27: multiple chats + My stuff ----------------
+function renderChats() {
+  const box = $('#chatList'); if (!box) return;
+  box.innerHTML = CHATS.map(c => `<div class="chatrow ${c.id === currentChat ? 'on' : ''}" data-chat="${c.id}">
+    <button type="button" class="chatname" data-open="${c.id}">${escapeText(c.title)}${c.is_default ? ' <span class="chip approved">Default — text &amp; WhatsApp</span>' : ''}</button>
+    <span class="chatacts">
+      ${c.is_default ? '' : `<button type="button" class="ghost small" data-default="${c.id}" title="Make this the chat your texts and WhatsApp use">Make default</button>`}
+      <button type="button" class="ghost small" data-rename="${c.id}">Rename</button>
+      ${c.is_default ? '' : `<button type="button" class="ghost small" data-del="${c.id}">Delete</button>`}
+    </span></div>`).join('');
+  for (const b of box.querySelectorAll('[data-open]')) b.onclick = () => switchChat(Number(b.dataset.open));
+  for (const b of box.querySelectorAll('[data-default]')) b.onclick = async () => {
+    try { const r = await api('POST', `/api/u/chats/${b.dataset.default}/default`); CHATS = r.chats; renderChats();
+      msg($('#chatMsg'), 'Done — your texts and WhatsApp now go to "' + r.chat.title + '".', true); }
+    catch (er) { msg($('#chatMsg'), er.message); }
+  };
+  for (const b of box.querySelectorAll('[data-rename]')) b.onclick = async () => {
+    const c = CHATS.find(x => x.id === Number(b.dataset.rename));
+    const title = prompt('Chat name', c ? c.title : ''); if (!title) return;
+    try { const r = await api('POST', `/api/u/chats/${b.dataset.rename}/rename`, { title }); CHATS = r.chats; renderChats(); }
+    catch (er) { msg($('#chatMsg'), er.message); }
+  };
+  for (const b of box.querySelectorAll('[data-del]')) b.onclick = async () => {
+    const c = CHATS.find(x => x.id === Number(b.dataset.del));
+    if (!confirm('Delete the chat "' + (c ? c.title : '') + '"? It leaves your list.')) return;
+    try { const r = await api('POST', `/api/u/chats/${b.dataset.del}/delete`); CHATS = r.chats;
+      if (currentChat === Number(b.dataset.del)) switchChat((CHATS.find(x => x.is_default) || CHATS[0] || {}).id);
+      else renderChats(); }
+    catch (er) { msg($('#chatMsg'), er.message); }
+  };
+}
+function switchChat(id) {
+  if (!id || id === currentChat) { renderChats(); return; }
+  currentChat = id; items.clear(); last = 0; first = true; firstTs = 0; oldest = 0;
+  $('#chat').querySelectorAll('.row,.daysep,.empty,.pending').forEach(n => n.remove());
+  renderChats(); load();
+}
+$('#newChat').onclick = async () => {
+  const title = prompt('Name for the new chat (e.g. Trip, Work, Recipes)', '');
+  if (title === null) return;
+  try {
+    const r = await api('POST', '/api/u/chats', { title: title.trim() || 'New chat' });
+    CHATS = r.chats; switchChat(r.chat.id);
+    msg($('#chatMsg'), 'New chat "' + r.chat.title + '" — it lives in the app. Press Make default if your texts and WhatsApp should go there.', true);
+  } catch (er) { msg($('#chatMsg'), er.message); }
+};
+async function loadStuff() {
+  let r; try { r = await api('GET', '/api/u/stuff'); } catch (er) { msg($('#stuffMsg'), er.message); return; }
+  // only allowed options are shown: no sites card when sites are off for this person
+  $('#stuffSitesCard').classList.toggle('hidden', !r.sites_allowed);
+  const siteRows = (r.sites || []).map(x => `<div class="accrow"><span class="dot ok"></span><div class="grow"><b>${escapeText(x.name)}</b>
+    <div class="muted small">Published site · ${escapeText(x.size || '')} · updated ${new Date(x.updated).toLocaleDateString()}</div></div>
+    <a class="ghost small stuffopen" href="${escapeText(x.url)}" target="_blank" rel="noopener">Open</a></div>`).join('');
+  const publishedNames = new Set((r.sites || []).map(x => x.name));
+  const projRows = (r.projects || []).filter(x => !publishedNames.has(x.name)).map(x => `<div class="accrow"><span class="dot"></span><div class="grow"><b>${escapeText(x.name)}</b>
+    <div class="muted small">Project (not published yet) · ${escapeText(x.size || '')}</div></div></div>`).join('');
+  $('#stuffSites').innerHTML = siteRows + projRows || '<p class="muted small">No sites yet. Ask the assistant to build one — for example "build me a site for my bakery".</p>';
+  const icon = { image: '🖼', audio: '🎵', video: '🎬', pdf: '📄', file: '📎' };
+  $('#stuffMedia').innerHTML = (r.media || []).map(m => {
+    const whenText = new Date(m.created).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const dir = m.direction === 'in' ? 'You sent' : 'Assistant sent';
+    const thumb = m.kind === 'image' && m.url ? `<a href="${m.url}" target="_blank" rel="noopener"><img class="stuffthumb" src="${m.url}" alt="${escapeText(m.name)}" loading="lazy"></a>`
+      : `<div class="stuffthumb stufficon" aria-hidden="true">${icon[m.kind] || '📎'}</div>`;
+    const open = m.url ? `<a class="ghost small stuffopen" href="${m.url}" target="_blank" rel="noopener" download>Open / download</a>`
+      : '<span class="muted small">File expired (kept 7 days) — ask the assistant to send it again</span>';
+    return `<div class="stuffitem">${thumb}<div class="grow"><b>${escapeText(m.name)}</b>
+      <div class="muted small">${dir} · ${whenText}</div><div>${open}</div></div></div>`;
+  }).join('') || '<p class="muted small">Nothing yet. Pictures, voice notes and files from your chats will show here.</p>';
+  $('#stuffNote').textContent = r.note || '';
+}
 
 // ---------------- 1.1.26: terms popup ----------------
 let termsAgreedInPopup = false, termsPopupDone = null;

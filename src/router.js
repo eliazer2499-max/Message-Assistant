@@ -14,6 +14,7 @@ import * as terms from './terms.js';        // 1.1.26: must agree before use
 import * as orders from './orders.js';      // 1.1.26: order YES/NO gate
 import { audioToMp3, lastConvertError } from './audioconv.js';
 import * as S from './sites.js';
+import { defaultChatId, resolveChatId, createChat } from './chats.js';   // 1.1.27: multiple chats; text & WhatsApp use the default
 
 // 1.1.11: incoming media (a voice note / picture / video / file sent TO the assistant)
 const KIND_LABEL = { audio: '[Voice note]', image: '[Photo]', video: '[Video]', pdf: '[PDF file]', file: '[File]' };
@@ -21,7 +22,7 @@ const KIND_WORD = { audio: 'voice note', image: 'picture', video: 'video', pdf: 
 const EXT_OF_MIME = { 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/webm': 'webm', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm', 'application/pdf': 'pdf' };
 const couldNotOpen = (kind) => `\n[The person sent a ${KIND_WORD[kind] || 'file'}, but it could not be opened on this side. Tell them plainly that you could not open it, and ask them to type what it says or send it again.]`;
 
-const HELP = (name) => `${name} tips:\n• Ask anything: "what time does Costco close?", "summarize this link …"\n• Tasks on the web: "check the price of … on …"\n• Reminders: "remind me at 6pm to call mom"\n• NOTES = what I remember about you\n• FORGET ALL = delete those notes\n• RESET = start a fresh conversation\n• STOP = pause me, START = turn me back on`;
+const HELP = (name) => `${name} tips:\n• Ask anything: "what time does Costco close?", "summarize this link …"\n• Tasks on the web: "check the price of … on …"\n• Reminders: "remind me at 6pm to call mom"\n• NOTES = what I remember about you\n• FORGET ALL = delete those notes\n• RESET = clear this chat and start fresh\n• NEW CHAT = start a new chat (the old one is kept in the app)\n• STOP = pause me, START = turn me back on`;
 
 export function expiredText() { return String(setting('expired_text') || 'Your access to {name} has ended. Please contact the admin if you would like to keep using it. Thank you!').replace(/\{name\}/g, setting('assistant_name') || PRODUCT); }
 export function welcomeText() { return String(setting('welcome_text') || '').replace(/\{name\}/g, setting('assistant_name') || PRODUCT); }
@@ -42,7 +43,8 @@ export async function handleIncoming(m) {
   // 1.1.24: channel = where this came from and where the answer goes ('text' | 'whatsapp' | 'web').
   // A WhatsApp message already knows its person (their own agent token), so it carries userId.
   const channel = m.channel === 'whatsapp' ? 'whatsapp' : m.channel === 'web' ? 'web' : 'text';   // 1.1.26: web = app chat (replies still go by text)
-  const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel });
+  let chatId = null;   // 1.1.27: set once the person is known (default chat, or the app chat they picked)
+  const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel, chatId });
   const text = String(m.text || '').trim();
   // 1.1.11: a message can be ONLY media (a voice note, a picture) — it is not "empty"
   const media = Array.isArray(m.media) ? m.media.filter(x => x && x.data && x.kind) : [];
@@ -81,6 +83,7 @@ export async function handleIncoming(m) {
     return { action, user };
   }
   if (action !== 'run') return { action, user };
+  chatId = channel === 'web' && m.chatId ? resolveChatId(user.id, m.chatId) : defaultChatId(user.id);
   // 1.0.8: access ended (the admin's end date): one polite text, then silence until the admin extends it
   if (accessEnded(user) && !isAdminPhone(user.phone)) {
     if (!user.expired_notice_sent) {
@@ -92,7 +95,7 @@ export async function handleIncoming(m) {
   }
   const word = text.toUpperCase().replace(/[^A-Z ]/g, '').trim();
   // 1.0.2: commands are kept for the person's web chat (not shown to the AI)
-  if (['STOP', 'PAUSE', 'START', 'UNPAUSE', 'HELP', 'MENU', 'RESET', 'NEW CHAT', 'NOTES', 'MEMORY', 'FORGET ALL'].includes(word) || /^forget\s+#?\d+$/i.test(text)) addMessage(user.id, 'user_cmd', text, m.extId || null);
+  if (['STOP', 'PAUSE', 'START', 'UNPAUSE', 'HELP', 'MENU', 'RESET', 'NEW CHAT', 'NOTES', 'MEMORY', 'FORGET ALL'].includes(word) || /^forget\s+#?\d+$/i.test(text)) addMessage(user.id, 'user_cmd', text, m.extId || null, chatId);
   if (word === 'STOP' || word === 'PAUSE') { run('UPDATE users SET paused=1 WHERE id=?', user.id); reply(user.id, 'Paused. I won\'t answer until you text START.'); return { action: 'paused', user }; }
   if (word === 'START' || word === 'UNPAUSE') { run('UPDATE users SET paused=0 WHERE id=?', user.id); reply(user.id, 'I\'m back on. Ask me anything!'); return { action: 'started', user }; }
   if (user.paused) return { action: 'paused_quiet', user };
@@ -100,7 +103,7 @@ export async function handleIncoming(m) {
   // agreement prompt. Text/WhatsApp users reply AGREE (full text: reply TERMS); app users
   // get the popup, and AGREE works there too. The admin's own number is exempt.
   if (terms.needsAgree(user)) {
-    addMessage(user.id, 'user_cmd', text || shownText, m.extId || null);
+    addMessage(user.id, 'user_cmd', text || shownText, m.extId || null, chatId);
     if (/^agree\b/i.test(text)) {
       terms.recordAgree(user.id, channel === 'whatsapp' ? 'whatsapp' : 'text');
       reply(user.id, 'Thank you — you agreed to the Terms of Use and Privacy Policy. Ask me anything!', 'welcome');
@@ -118,11 +121,11 @@ export async function handleIncoming(m) {
       const d = parseDecision(text);
       const explicit = /\border\b/i.test(text) && d;
       if (d && (explicit || !S.waitingForUser(user.id).length)) {
-        addMessage(user.id, 'user_cmd', text, m.extId || null);
+        addMessage(user.id, 'user_cmd', text, m.extId || null, chatId);
         const o = orders.decide(user, d.yes);
         if (d.yes) {
           reply(user.id, 'Thank you — placing your order now.');
-          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place this order now in the browser, exactly as confirmed, using their saved login/payment. If the price, item, or total has changed, do NOT order: call order_confirm again with the new details. When checkout is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel);
+          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place this order now in the browser, exactly as confirmed, using their saved login/payment. If the price, item, or total has changed, do NOT order: call order_confirm again with the new details. When checkout is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel, chatId);
           return { action: 'order_confirmed', user, order: o };
         }
         reply(user.id, 'Okay, cancelled — nothing was ordered.');
@@ -136,7 +139,12 @@ export async function handleIncoming(m) {
   }
   if (text && await siteDecision(user, text, { channel })) return { action: 'site_decision', user };      // 1.0.2: the one YES for a publish
   if (word === 'HELP' || word === 'MENU') { reply(user.id, HELP(setting('assistant_name') || PRODUCT)); return { action: 'help', user }; }
-  if (word === 'RESET' || word === 'NEW CHAT') { clearHistory(user.id); reply(user.id, 'Fresh start. Your notes and reminders are kept (text NOTES to see them).'); return { action: 'reset', user }; }
+  if (word === 'NEW CHAT') {   // 1.1.27: a new chat becomes the default; the old one is kept in the app
+    const c = createChat(user.id, '', { makeDefault: true });
+    reply(user.id, 'New chat started — your texts and WhatsApp now go here. Your old chat is kept in the app under Chat. Your notes and reminders are kept too.');
+    return { action: 'new_chat', user, chat: c };
+  }
+  if (word === 'RESET') { clearHistory(user.id, chatId); reply(user.id, 'Fresh start. Your notes and reminders are kept (text NOTES to see them).'); return { action: 'reset', user }; }
   if (word === 'NOTES' || word === 'MEMORY') {
     const notes = all('SELECT id, fact FROM memory WHERE user_id=? ORDER BY id LIMIT 30', user.id);
     reply(user.id, notes.length ? 'What I remember about you:\n' + notes.map(n => `${n.id}. ${n.fact}`).join('\n') + '\n\nText "forget 3" (any number) or FORGET ALL.' : 'I have no notes about you yet.');
@@ -152,7 +160,7 @@ export async function handleIncoming(m) {
     if (used === lim + 1) reply(user.id, `You've reached today's limit of ${lim} messages. It resets at midnight.`);
     return { action: 'limit', user };
   }
-  addMessage(user.id, 'user', shownText, m.extId || null);
+  addMessage(user.id, 'user', shownText, m.extId || null, chatId);
   // 1.1.11: keep the media in the media store; the job carries tokens, the agent loads the bytes for the AI
   let jobText = shownText, jobMedia = null;
   if (media.length) {
@@ -174,19 +182,19 @@ export async function handleIncoming(m) {
           else audit('system', 'media.audio_unconverted', `${name || 'voice note'} (${mime}) kept in its original format — the MP3 conversion failed: ${lastConvertError || 'unknown reason'}`);
         }
         const ext = (name && /\.([\p{L}\d]{1,8})$/u.exec(name)?.[1]) || EXT_OF_MIME[mime] || 'bin';
-        const saved = S.saveMedia(buf, { userId: user.id, ext, name: name || ('attachment.' + ext) });
+        const saved = S.saveMedia(buf, { userId: user.id, ext, name: name || ('attachment.' + ext), kind: mm.kind, mime, direction: 'in' });
         jobMedia.push({ token: saved.token, kind: mm.kind, name: name || 'attachment', mime });
       } catch {}
     }
     if (!jobMedia.length) { jobMedia = null; jobText = shownText + couldNotOpen(media[0].kind); }
   } else if (m.mediaFailed) jobText = shownText + couldNotOpen(m.mediaFailed);
-  const jobId = enqueueJob(user.id, jobText, jobMedia, channel);
+  const jobId = enqueueJob(user.id, jobText, jobMedia, channel, chatId);
   return { action: 'run', user, jobId };
 }
 
 /** 1.0.2: a text typed in the person's web chat: exactly like a text from their phone (the answer is texted too). */
-export function handleWebText(user, text) {
-  return handleIncoming({ phone: user.phone.startsWith('conv:') ? '' : user.phone, convId: user.conv_id || '', name: user.name || '', text, channel: 'web', extId: 'web:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) });
+export function handleWebText(user, text, chatId = null) {
+  return handleIncoming({ phone: user.phone.startsWith('conv:') ? '' : user.phone, convId: user.conv_id || '', name: user.name || '', text, channel: 'web', chatId, extId: 'web:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) });
 }
 
 function adminCommand(text) {

@@ -5,6 +5,7 @@
 // another user's data.
 import { all, get, run, now, setting, audit, tx } from './db.js';
 import { cfg } from './config.js';
+import { defaultChatId, resolveChatId, touchChat } from './chats.js';
 
 export const STATUSES = ['pending', 'approved', 'blocked'];
 
@@ -105,7 +106,7 @@ export function block(id, actor = 'admin') {
 export function remove(id, actor = 'admin') {
   const u = userById(id); if (!u) throw notFound();
   tx(() => {
-    for (const t of ['messages', 'memory', 'reminders', 'usage', 'jobs', 'outbox']) run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
+    for (const t of ['messages', 'memory', 'reminders', 'usage', 'jobs', 'outbox', 'chats']) run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
     run('DELETE FROM users WHERE id=?', u.id);
   });
   audit(actor, 'user.removed', u.phone);
@@ -180,16 +181,24 @@ export function dailyLimit(u) {
 }
 export function overLimit(u) { const lim = dailyLimit(u); return lim > 0 && usageOf(u.id).messages > lim; }
 
-// ---- history (one user's only) ----
-export function addMessage(userId, role, text, extId = null) {
-  return Number(run('INSERT INTO messages(user_id, role, text, ts, ext_id) VALUES(?,?,?,?,?)', Number(userId), role, String(text ?? '').slice(0, 20000), now(), extId).lastInsertRowid);
+// ---- history (one user's only; 1.1.27: per chat — no chat given = the default
+// chat, the one text & WhatsApp use) ----
+export function addMessage(userId, role, text, extId = null, chatId = null) {
+  const cid = resolveChatId(userId, chatId);
+  const id = Number(run('INSERT INTO messages(user_id, role, text, ts, ext_id, chat_id) VALUES(?,?,?,?,?,?)', Number(userId), role, String(text ?? '').slice(0, 20000), now(), extId, cid).lastInsertRowid);
+  touchChat(cid);
+  return id;
 }
-export function history(userId, limit = 14, beforeId = null) {
+export function history(userId, limit = 14, beforeId = null, chatId = null) {
+  const cid = resolveChatId(userId, chatId);
   const rows = beforeId
-    ? all('SELECT id, role, text, ts FROM messages WHERE user_id=? AND id<? ORDER BY id DESC LIMIT ?', Number(userId), Number(beforeId), limit)
-    : all('SELECT id, role, text, ts FROM messages WHERE user_id=? ORDER BY id DESC LIMIT ?', Number(userId), limit);
+    ? all('SELECT id, role, text, ts FROM messages WHERE user_id=? AND chat_id=? AND id<? ORDER BY id DESC LIMIT ?', Number(userId), cid, Number(beforeId), limit)
+    : all('SELECT id, role, text, ts FROM messages WHERE user_id=? AND chat_id=? ORDER BY id DESC LIMIT ?', Number(userId), cid, limit);
   return rows.reverse();
 }
-export function clearHistory(userId) { run('DELETE FROM messages WHERE user_id=?', Number(userId)); }
+export function clearHistory(userId, chatId = null) {
+  run('DELETE FROM messages WHERE user_id=? AND chat_id=?', Number(userId), resolveChatId(userId, chatId));
+}
+export { defaultChatId };
 
 function notFound() { const e = new Error('That person is not on the list any more'); e.status = 404; return e; }

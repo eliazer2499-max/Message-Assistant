@@ -14,6 +14,7 @@ import { userById } from '../users.js';
 import * as orders from '../orders.js';   // 1.1.26: order confirmation gate
 import * as INTEG from '../integrations.js';
 import { enqueueText } from '../outbox.js';   // 1.1.26: the secure vault entry link is sent by the server itself
+import * as CHATS from '../chats.js';   // 1.1.27: the assistant can manage the person's chats
 
 const S = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const N = (description) => ({ type: 'number', description });
@@ -243,6 +244,36 @@ export const TOOLS = [
   { name: 'memory_forget', description: 'Delete one of this person\'s notes by id (they asked to forget it).',
     params: { id: N('Note id') }, required: ['id'],
     run: async ({ id }, ctx) => ({ deleted: run('DELETE FROM memory WHERE id=? AND user_id=?', Number(id), ctx.userId).changes }) },
+  // 1.1.27: multiple chats. Text & WhatsApp always use the DEFAULT chat; the app can
+  // use any chat. Changing the default must be what the person actually asked for.
+  { name: 'chat_list', description: 'List this person\'s chats: title, which one is the default (the one text & WhatsApp use), and how many messages each has.',
+    params: {},
+    run: async (_, ctx) => ({ chats: CHATS.listChats(ctx.userId).map(c => ({ id: c.id, title: c.title, default: c.is_default, messages: c.messages })),
+      note: 'Text and WhatsApp always go to the default chat. The app can open any chat.' }) },
+  { name: 'chat_create', description: 'Start a new chat for this person, e.g. when they say "start a new chat about my trip". make_default=true also makes it the default, so their texts and WhatsApp go there from now on — do that when they want to continue by text in the new chat; leave it false if they only want a separate chat in the app. Always tell them in plain words what you did.',
+    params: { title: S('Chat title, e.g. "Trip to Israel"'), make_default: BOOL('Also make it the default chat for text & WhatsApp') }, required: ['title'],
+    run: async ({ title, make_default = false }, ctx) => {
+      const c = CHATS.createChat(ctx.userId, title, { makeDefault: !!make_default, actor: 'assistant' });
+      return { created: { id: c.id, title: c.title, default: !!c.is_default },
+        note: make_default ? `Done. Their texts and WhatsApp now go to "${c.title}". The old chat is kept in the app.` : `Done. "${c.title}" is in the app under Chat. Their texts still go to the default chat.` };
+    } },
+  { name: 'chat_set_default', description: 'Make one of their chats the default — the one text and WhatsApp use from now on. Only when they actually asked for that ("make this the default", "switch back to my main chat"); never silently. chat = its id from chat_list, or part of its title.',
+    params: { chat: S('Chat id, or part of its title') }, required: ['chat'],
+    run: async ({ chat }, ctx) => {
+      const c = CHATS.findChat(ctx.userId, chat);
+      if (!c) return { error: 'No chat like that. Use chat_list to see their chats, then ask them which one.' };
+      const fresh = CHATS.setDefaultChat(ctx.userId, c.id, 'assistant');
+      return { default_now: { id: fresh.id, title: fresh.title },
+        note: `Done. Their texts and WhatsApp now go to "${fresh.title}". Tell them that in plain words.` };
+    } },
+  { name: 'chat_rename', description: 'Rename one of their chats. chat = its id from chat_list, or part of its current title.',
+    params: { chat: S('Chat id, or part of its current title'), title: S('New title') }, required: ['chat', 'title'],
+    run: async ({ chat, title }, ctx) => {
+      const c = CHATS.findChat(ctx.userId, chat);
+      if (!c) return { error: 'No chat like that. Use chat_list to see their chats.' };
+      const fresh = CHATS.renameChat(ctx.userId, c.id, title, 'assistant');
+      return { renamed: { id: fresh.id, title: fresh.title } };
+    } },
   { name: 'reminder_add', description: 'Text this person a reminder at a time (once, or repeating every N minutes, e.g. 1440 = daily). Use ISO time with their timezone offset; call current_time first if unsure.',
     params: { text: S('What to remind them'), when: S('ISO date-time, e.g. 2026-11-03T09:00:00-05:00'), every_minutes: N('Repeat every N minutes (0 = once; at least 60)') }, required: ['text', 'when'],
     run: async ({ text, when, every_minutes = 0 }, ctx) => {

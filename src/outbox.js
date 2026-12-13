@@ -3,6 +3,7 @@
 // If Messages is not connected, texts wait (they are not lost and no tries are used up).
 import { all, get, run, now, log, audit } from './db.js';
 import { userById, userByPhone } from './users.js';
+import { resolveChatId } from './chats.js';
 import { splitText } from './channels/gmweb.js';
 import { cfg } from './config.js';
 const splitPartsCount = (t) => Math.max(1, splitText(t || '').length);
@@ -22,11 +23,14 @@ export function attachChannel(ch, { onFailed } = {}) { channel = ch; onFail = on
 // its drain here — importing it would be a circle). Everything else is the Google Messages path, as before.
 let whatsappDrain = null;
 export function setWhatsappDrain(fn) { whatsappDrain = fn; }
-export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text' }) {
+export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text', chatId = null }) {
   if ((!text || !String(text).trim()) && !media) return null;
   const u = userId ? userById(userId) : null;
-  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-    userId, toPhone || (u && !u.phone.startsWith('conv:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, channel === 'whatsapp' ? 'whatsapp' : 'text');
+  // 1.1.27: every outgoing row belongs to a chat (the default — text & WhatsApp — unless
+  // the job that produced it was in another chat), so the app shows it in the right place
+  const cid = u ? resolveChatId(u.id, chatId) : null;
+  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel, chat_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+    userId, toPhone || (u && !u.phone.startsWith('conv:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, channel === 'whatsapp' ? 'whatsapp' : 'text', cid);
   if (channel === 'whatsapp') { if (whatsappDrain) setImmediate(() => whatsappDrain().catch(() => {})); }
   else setImmediate(drain);
   return Number(r.lastInsertRowid);
