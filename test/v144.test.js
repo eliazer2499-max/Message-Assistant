@@ -29,8 +29,7 @@ const stub = http.createServer(async (req, res) => {
     const off = Number(url.searchParams.get('offset') || 0);
     const fresh = a.messages.filter(u => u.seq > off);
     if (!fresh.length) { res.writeHead(204); return res.end(); }
-    return json(200, { agent_id: '999', messages: fresh.map(u => u.obj), statuses: [],
-      contacts: [{ wa_id: 'user:50972923564215' }], next_offset: fresh[fresh.length - 1].seq });
+    return json(200, { object: 'whatsapp_business_account', entry: [{ id: '999', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '15550000000', phone_number_id: '1' }, contacts: [{ wa_id: 'user:50972923564215' }], messages: fresh.map(u => u.obj), statuses: [] } }] }], next_offset: fresh[fresh.length - 1].seq });
   }
   if (req.method === 'POST' && url.pathname === '/agent/v1/media') {
     a.uploads.push(body);

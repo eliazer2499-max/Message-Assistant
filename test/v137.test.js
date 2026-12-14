@@ -41,7 +41,7 @@ const stub = http.createServer(async (req, res) => {
     const messages = fresh.map(u => { const o = u.obj;
       if (o.media_id) return { from: 'user:50972923564215', id: o.id, timestamp: String(Math.floor(Date.now()/1000)), type: o.type, [o.type]: { id: o.media_id, mime_type: o.mime_type } };
       return { from: 'user:50972923564215', id: o.id, timestamp: String(Math.floor(Date.now()/1000)), type: 'text', text: { body: o.text } }; });
-    return json(200, { agent_id: '123', messages, statuses: [], contacts: [{ wa_id: 'user:50972923564215' }], next_offset: fresh[fresh.length - 1].seq });
+    return json(200, { object: 'whatsapp_business_account', entry: [{ id: '123', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '15550000000', phone_number_id: '1' }, contacts: [{ wa_id: 'user:50972923564215' }], messages: messages, statuses: [] } }] }], next_offset: fresh[fresh.length - 1].seq });
   }
   if (req.method === 'POST' && url.pathname === '/agent/v1/media') {
     if (a.failMedia) return json(400, { error: { message: 'media refused (stub)' } });

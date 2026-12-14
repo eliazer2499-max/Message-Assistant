@@ -30,7 +30,7 @@ const stub = http.createServer(async (req, res) => {
       const fresh = a.queue.filter(u => u.seq > off);
       if (fresh.length) {
         const messages = fresh.flatMap(u => u.payload.messages || []);
-        return json(200, { agent_id: a.agentId, messages, statuses: [], contacts: [], next_offset: fresh[fresh.length - 1].seq });
+        return json(200, { object: 'whatsapp_business_account', entry: [{ id: a.agentId, changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '15550000000', phone_number_id: '1' }, contacts: [], messages: messages, statuses: [] } }] }], next_offset: fresh[fresh.length - 1].seq });
       }
       if (Date.now() >= deadline) { res.writeHead(204); return res.end(); }
       await sleep(25);   // held long-poll: a hi sent during the window lands in THIS poll

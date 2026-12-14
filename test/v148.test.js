@@ -29,7 +29,7 @@ const stub = http.createServer(async (req, res) => {
     const next_offset = fresh[fresh.length - 1].seq;
     if (a.envelope === 'data') return json(200, { data: { messages, statuses: [], next_offset } });
     if (a.envelope === 'updates') return json(200, { updates: messages, next_offset });
-    return json(200, { messages, statuses: [], next_offset });
+    return json(200, { object: 'whatsapp_business_account', entry: [{ id: '555', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '15550000000', phone_number_id: '1' }, contacts: [], messages: messages, statuses: [] } }] }], next_offset: next_offset });
   }
   if (req.method === 'POST' && url.pathname === '/agent/v1/messages') {
     if (b.messaging_product !== 'whatsapp' || !/^(agent|user):\d+$/.test(String(b.to || '')) || b.to !== a.creator)

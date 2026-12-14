@@ -64,6 +64,14 @@
 //     says hi; updates envelopes carry agent_id (shown masked — which agent a token is).
 //     No identity endpoint exists in the manual/SDKs (only /updates, /messages,
 //     /statuses, /media) — agent_id on a 200 updates answer is the only identity signal.
+//   - 1.1.36 LIVE EVIDENCE (FLS Activity, 2026-12-14 03:35 IST, on 1.1.35):
+//     "HTTP 200, 0 message(s), keys [object,entry,next_offset], offset 0 -> 12" — the
+//     REAL /updates envelope is webhook-style {object, entry:[{id, changes:[{field,
+//     value:{messaging_product, metadata, contacts, messages, statuses}}]}],
+//     next_offset} (whagent models docs show raw entry[0].changes[0].value.messages).
+//     Our parser only looked for top-level messages, parsed 0, and advanced the
+//     offset past his retained hi's. Fixed: walk entry/changes/value (plus defensive
+//     variants), and NEVER advance offset past unparsed/failed content.
 import fs from 'node:fs';
 import path from 'node:path';
 import { all, get, run, now, setting, setSetting, secret, setSecret, hasSecret, rememberSecret, audit, log, redact } from './db.js';
@@ -336,7 +344,7 @@ function rememberRecipient(userId, from) {
 }
 /** Defensive learning: participant identifiers can ride on contacts/statuses/top-level
  *  fields, not only messages[].from. Accept only documented-looking user:<int> values. */
-function learnRecipientFromPayload(userId, json, list) {
+function learnRecipientFromPayload(userId, json, list, extra = []) {
   if (!json || typeof json !== 'object') return;
   const pick = (o) => {
     if (!o || typeof o !== 'object') return null;
@@ -349,6 +357,7 @@ function learnRecipientFromPayload(userId, json, list) {
   };
   for (const src of [json, ...(Array.isArray(json.contacts) ? json.contacts : []),
                      ...(Array.isArray(json.statuses) ? json.statuses : []),
+                     ...(Array.isArray(extra) ? extra : []),
                      ...(Array.isArray(list) ? list : [])]) {
     const r = pick(src);
     if (r) rememberRecipient(userId, r);
@@ -463,6 +472,14 @@ export function startAll() {
     const n = run("UPDATE users SET whatsapp_offset='0' WHERE whatsapp_offset IS NULL AND whatsapp_status IN ('connected','waiting')").changes;
     if (n) audit('system', 'whatsapp.replay', `reset ${n} person(s) to offset=0; re-reading retained WhatsApp messages (1.1.35)`);
   }
+  // 1.1.36: pre-fix polls advanced offset past entry-envelope messages they never
+  // parsed (FLS live offset 0 -> 12 with 0 handled). Reset once so retained updates
+  // are re-read with the real parser; router dedupe prevents double answers.
+  if (setting('whatsapp_envelope_fix_1136') !== '1') {
+    setSetting('whatsapp_envelope_fix_1136', '1');
+    const n = run("UPDATE users SET whatsapp_offset='0' WHERE whatsapp_status IN ('connected','waiting')").changes;
+    if (n) audit('system', 'whatsapp.replay', `reset ${n} person(s) to offset=0; re-reading retained WhatsApp messages with the entry-envelope parser (1.1.36)`);
+  }
   for (const u of all("SELECT id FROM users WHERE whatsapp_status IN ('connected','waiting')")) startLoop(u.id);
   drainWhatsapp().catch(() => {});
 }
@@ -542,17 +559,42 @@ export function parseUpdate(u) {
     : (u.text && typeof u.text.body === 'string') ? u.text.body
     : typeof m.body === 'string' ? m.body
     : typeof u.body === 'string' ? u.body
-    : typeof u.message === 'string' ? u.message : '';
+    : typeof u.message === 'string' ? u.message
+    // webhook-style non-text types, rendered as plain words for the brain
+    : (m.location && typeof m.location === 'object')
+      ? ['[location]', m.location.name, m.location.address,
+         (m.location.latitude !== undefined && m.location.longitude !== undefined)
+           ? m.location.latitude + ',' + m.location.longitude : ''].filter(Boolean).join(' ')
+    : (m.interactive && typeof m.interactive === 'object')
+      ? String(m.interactive.button_reply?.title || m.interactive.list_reply?.title || m.interactive.nfm_reply?.body || '')
+    : (m.button && typeof m.button === 'object') ? String(m.button.text || m.button.payload || '')
+    : Array.isArray(m.contacts) && m.contacts.length
+      ? '[contact] ' + m.contacts.map(c => c?.name?.formatted_name || c?.name?.first_name || '').filter(Boolean).join(', ')
+    : (m.order && typeof m.order === 'object') ? '[order] ' + String(m.order.text || '')
+    : '';
   const caption = String((mediaObj && mediaObj.caption) || '');
   const mediaId = (mediaObj && mediaObj.id) || u.media_id || m.media_id || u.mediaId || m.mediaId || u.attachment?.id || null;
   if (!text && !caption && !mediaId) return null;            // a receipt / status / typing note
   return { id: String(m.id || u.id || m.message_id || u.message_id || ''),
-    from: String(m.from || u.from || ''), type,
+    from: String(m.from || u.from || m.sender || u.sender || ''), type,
     text: String(text || caption || ''),
     mediaId: mediaId ? String(mediaId) : null,
     mime: String((mediaObj && (mediaObj.mime_type || mediaObj.mime)) || u.mime_type || m.mime_type || ''),
     name: String((mediaObj && (mediaObj.filename || mediaObj.name)) || u.filename || m.filename || ''),
     timestamp: m.timestamp || u.timestamp || null };
+}
+/** Items we knowingly skip (offset may advance past them): reactions (receive-only),
+ *  the agent's own messages echoed back, and pure status/receipt objects. Anything
+ *  else parseUpdate cannot read is UNPARSED and must hold the offset (1.1.36). */
+export function isKnownSkip(raw) {
+  if (!raw || typeof raw !== 'object') return false;
+  const m = (raw.message && typeof raw.message === 'object') ? raw.message : raw;
+  const type = String(m.type || raw.type || '').toLowerCase();
+  if (type === 'reaction' || m.reaction || raw.reaction) return true;
+  const from = String(m.from || raw.from || m.sender || raw.sender || '');
+  if (/^agent:\d+$/.test(from)) return true;               // our own message, never answer ourselves
+  if (!type && (m.status || raw.status) && (m.recipient_id || raw.recipient_id)) return true;   // a receipt
+  return false;
 }
 async function downloadMedia(userId, upd) {
   const { json } = await api(userId, 'GET', '/media/' + encodeURIComponent(upd.mediaId));
@@ -589,27 +631,81 @@ const lastPollError = new Map();
  *  Throws on refusal; conflict/token-refused also set their honest states. */
 const maskOffset = (v) => v === null || v === undefined || v === '' ? '(none)'
   : String(v).length > 12 ? String(v).slice(0, 4) + '…' + String(v).slice(-4) : String(v);
-/** Envelope variants real implementations parse: {messages,statuses,next_offset} is the
- *  documented one; data/result/value nesting and updates/events lists are seen in the
- *  wild. Returns {list, statuses, next, keys, recognized}. */
+/** REAL envelope (FLS live 2026-12-14 + whagent models docs): webhook-style
+ *  {object, entry:[{id, changes:[{field, value:{messaging_product, metadata,
+ *  contacts, messages, statuses, errors}}]}], next_offset}. Defensive variants also
+ *  parse: entry[].value, entry[].messages/statuses/contacts, and the older top-level
+ *  {messages,statuses,next_offset} / data|result|value nesting / updates|events lists.
+ *  Returns {list, statuses, contacts, next, keys, shape, recognized, agentId,
+ *  entries, changes, unparsedStructure} — unparsedStructure > 0 means content was
+ *  present that we could not read, and the offset must NOT advance past it. */
 export function parseEnvelope(json) {
-  if (Array.isArray(json)) return { list: json, statuses: [], next: undefined, keys: ['(array)'], recognized: true, agentId: null };
-  if (!json || typeof json !== 'object') return { list: [], statuses: [], next: undefined, keys: [], recognized: false, agentId: null };
-  const agentId = json.agent_id ?? json.agentId ?? json.data?.agent_id ?? json.data?.agentId ?? null;   // 1.1.35 identity on 200 answers
+  const blank = { list: [], statuses: [], contacts: [], next: undefined, keys: [],
+    shape: '', recognized: false, agentId: null, entries: 0, changes: 0, unparsedStructure: 0 };
+  if (Array.isArray(json)) return { ...blank, list: json, keys: ['(array)'], recognized: true };
+  if (!json || typeof json !== 'object') return blank;
   const keys = Object.keys(json).slice(0, 10);
+  let agentId = json.agent_id ?? json.agentId ?? json.data?.agent_id ?? json.data?.agentId ?? null;
+  const next = json.next_offset ?? json.nextOffset;
+  const collect = (o, out) => {   // one value/root object -> messages/statuses/contacts
+    let found = false;
+    for (const k of ['messages', 'updates', 'events'])
+      if (Array.isArray(o[k])) { out.list.push(...o[k]); found = true; }
+    if (Array.isArray(o.statuses)) { out.statuses.push(...o.statuses); found = true; }
+    if (Array.isArray(o.contacts)) { out.contacts.push(...o.contacts); found = true; }
+    if (Array.isArray(o.errors) && o.errors.length) out.errors += o.errors.length;
+    return found;
+  };
+  if (Array.isArray(json.entry)) {
+    const out = { ...blank, keys, next, recognized: true, entries: json.entry.length, errors: 0 };
+    const shapeParts = [];
+    for (const entry of json.entry) {
+      if (!entry || typeof entry !== 'object') { out.unparsedStructure++; continue; }
+      if (agentId === null && entry.id !== undefined && entry.id !== null) agentId = entry.id;
+      shapeParts.push('entry[' + Object.keys(entry).slice(0, 8).join(',') + ']');
+      let touched = collect(entry, out);   // entry[].messages variant
+      const changes = Array.isArray(entry.changes) ? entry.changes : null;
+      if (changes) {
+        out.changes += changes.length;
+        for (const change of changes) {
+          if (!change || typeof change !== 'object') { out.unparsedStructure++; continue; }
+          shapeParts.push('change[' + Object.keys(change).slice(0, 8).join(',') + ']');
+          const value = (change.value && typeof change.value === 'object') ? change.value : change;
+          shapeParts.push('value[' + Object.keys(value).slice(0, 10).join(',') + ']');
+          if (collect(value, out)) touched = true;
+          else {
+            // a change carrying only metadata/messaging_product is knowingly empty;
+            // anything else unreadable holds the offset
+            const meaningful = Object.keys(value).filter(k =>
+              !['messaging_product', 'metadata', 'field', 'errors'].includes(k));
+            if (meaningful.length) out.unparsedStructure++;
+          }
+        }
+      } else if (entry.value && typeof entry.value === 'object') {
+        out.changes++;
+        shapeParts.push('value[' + Object.keys(entry.value).slice(0, 10).join(',') + ']');
+        if (collect(entry.value, out)) touched = true;
+      }
+      if (!changes && !touched && Object.keys(entry).some(k => k !== 'id')) out.unparsedStructure++;
+    }
+    out.agentId = agentId;
+    out.shape = [...new Set(shapeParts)].slice(0, 6).join(' ');
+    if (out.errors) out.shape += ' errors:' + out.errors;
+    return out;
+  }
   const roots = [json, json.data, json.result, json.value].filter(o => o && typeof o === 'object' && !Array.isArray(o));
   for (const root of roots) {
-    for (const k of ['messages', 'updates', 'events']) {
-      if (Array.isArray(root[k])) return { list: root[k],
-        statuses: Array.isArray(root.statuses) ? root.statuses : (Array.isArray(json.statuses) ? json.statuses : []),
-        next: root.next_offset ?? root.nextOffset ?? root.offset ?? json.next_offset ?? json.nextOffset,
-        keys, recognized: true, agentId };
+    const out = { ...blank, keys, agentId, errors: 0 };
+    if (collect(root, out)) {
+      out.next = root.next_offset ?? root.nextOffset ?? root.offset ?? next;
+      out.recognized = true;
+      return out;
     }
   }
-  // an object with only statuses/next_offset is a real, empty-of-messages answer
-  if (Array.isArray(json.statuses) || json.next_offset !== undefined || json.nextOffset !== undefined)
-    return { list: [], statuses: json.statuses || [], next: json.next_offset ?? json.nextOffset, keys, recognized: true, agentId };
-  return { list: [], statuses: [], next: undefined, keys, recognized: false, agentId };
+  if (next !== undefined && keys.every(k => ['object', 'next_offset', 'nextOffset', 'agent_id', 'agentId'].includes(k)))
+    return { ...blank, keys, next, recognized: true, agentId };
+  return { ...blank, keys, next, agentId,
+    shape: 'top[' + keys.join(',') + ']', unparsedStructure: keys.length ? 1 : 0 };
 }
 async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose = false) {
   const u = userById(userId);
@@ -619,14 +715,19 @@ async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose =
   // only next_offset cursors Meta issued.
   const offset = (u.whatsapp_offset === null || u.whatsapp_offset === undefined || u.whatsapp_offset === '') ? '0' : String(u.whatsapp_offset);
   const q = new URLSearchParams({ offset, timeout: String(timeoutSec), limit: '50' });
-  const diag = { status: 0, messages: 0, statuses: 0, received: 0, handled: 0, duplicates: 0,
-    skippedOld: 0, unparsed: 0, keys: [], offsetBefore: maskOffset(offset), offsetAfter: maskOffset(offset),
+  const diag = { status: 0, messages: 0, statuses: 0, contacts: 0, entries: 0, changes: 0,
+    received: 0, handled: 0, duplicates: 0, skippedOld: 0, skippedKnown: 0, unparsed: 0, failed: 0,
+    offsetHeld: false, keys: [], offsetBefore: maskOffset(offset), offsetAfter: maskOffset(offset),
     recipientKnown: !!recipientOf(userId), params: `offset=${offset} limit=50 timeout=${timeoutSec}` };
   const finish = () => {
     diag.recipientKnown = !!recipientOf(userId);
     if (diagnose) audit('system', 'whatsapp.poll_result',
-      `#${userId}: HTTP ${diag.status}, ${diag.messages} message(s), ${diag.statuses} status(es), received ${diag.received}, handled ${diag.handled}` +
-      `${diag.duplicates ? ', duplicates ' + diag.duplicates : ''}${diag.skippedOld ? ', old-skipped ' + diag.skippedOld : ''}${diag.unparsed ? ', unparsed ' + diag.unparsed : ''}` +
+      `#${userId}: HTTP ${diag.status}, ${diag.messages} message(s), ${diag.statuses} status(es)` +
+      `${diag.entries ? `, ${diag.entries} entr${diag.entries === 1 ? 'y' : 'ies'}/${diag.changes} change(s)` : ''}` +
+      `${diag.contacts ? ', ' + diag.contacts + ' contact(s)' : ''}, received ${diag.received}, handled ${diag.handled}` +
+      `${diag.duplicates ? ', duplicates ' + diag.duplicates : ''}${diag.skippedOld ? ', old-skipped ' + diag.skippedOld : ''}` +
+      `${diag.skippedKnown ? ', known-skipped ' + diag.skippedKnown : ''}${diag.unparsed ? ', unparsed ' + diag.unparsed : ''}` +
+      `${diag.failed ? ', failed ' + diag.failed : ''}${diag.offsetHeld ? ', offset HELD (unread content)' : ''}` +
       `, keys [${diag.keys.join(',')}], offset ${diag.offsetBefore} -> ${diag.offsetAfter}, recipient ${diag.recipientKnown ? 'known' : 'not known yet'}, params ${diag.params}`);
     return { ok: true, ...diag };
   };
@@ -661,17 +762,24 @@ async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose =
   run('UPDATE users SET whatsapp_last_poll_at=? WHERE id=?', now(), userId);
   if (code !== 204 && json) {
     const env = parseEnvelope(json);
-    diag.messages = env.list.length; diag.statuses = env.statuses.length; diag.keys = env.keys;
-    if (!env.recognized)
-      audit('system', 'whatsapp.unknown_shape', `#${userId}: updates answer had keys ${env.keys.join(',')}`);
+    diag.messages = env.list.length; diag.statuses = env.statuses.length;
+    diag.contacts = env.contacts.length; diag.entries = env.entries; diag.changes = env.changes;
+    diag.keys = env.keys;
+    if (!env.recognized || env.unparsedStructure)
+      audit('system', 'whatsapp.unknown_shape',
+        `#${userId}: updates answer keys [${env.keys.join(',')}]${env.shape ? ' shape ' + env.shape : ''}` +
+        `${env.unparsedStructure ? `; ${env.unparsedStructure} unreadable part(s) — offset held, nothing skipped` : ''}`);
     if (env.agentId !== null && env.agentId !== undefined && String(env.agentId) !== String(u.whatsapp_agent_id || ''))
       run('UPDATE users SET whatsapp_agent_id=? WHERE id=?', String(env.agentId), userId);   // masked on card; proves which agent this token is
-    learnRecipientFromPayload(userId, json, env.list);
+    learnRecipientFromPayload(userId, json, env.list, [...env.contacts, ...env.statuses]);
     for (const raw of env.list) {
       const upd = parseUpdate(raw);
-      if (!upd) { diag.unparsed++;
-        audit('system', 'whatsapp.unparsed_message', `#${userId}: an update item could not be read (keys ${raw && typeof raw === 'object' ? Object.keys(raw).slice(0, 8).join(',') : typeof raw})`);
+      if (!upd) {
+        if (isKnownSkip(raw)) { diag.skippedKnown++; continue; }
+        diag.unparsed++;
+        audit('system', 'whatsapp.unparsed_message', `#${userId}: an update item could not be read (keys ${raw && typeof raw === 'object' ? Object.keys(raw).slice(0, 8).join(',') : typeof raw}); offset held so it is not lost`);
         continue; }
+      if (/^agent:\d+$/.test(upd.from)) { diag.skippedKnown++; continue; }   // our own echo
       rememberRecipient(userId, upd.from);
       const ts = Number(upd.timestamp);
       if (ts && ts * (ts < 1e12 ? 1000 : 1) < Date.now() - 7 * 86400000) { diag.skippedOld++; continue; }
@@ -680,10 +788,15 @@ async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose =
       audit('system', 'whatsapp.message_received', `#${userId}: ${upd.type || 'message'}${upd.mediaId ? ' with file' : ''} (${String(upd.text || '').length} chars)`);
       try { const r = await handleUpdate(userId, upd);
         if (r && r.action === 'duplicate') diag.duplicates++; else diag.handled++; }
-      catch (e) { audit('system', 'whatsapp.handle_failed', `#${userId}: ${redact(e.message).slice(0, 200)}`); }
+      catch (e) { diag.failed++;
+        audit('system', 'whatsapp.handle_failed', `#${userId}: ${redact(e.message).slice(0, 200)}; offset held so it can be retried`); }
     }
+    // 1.1.36: NEVER advance past unread content. Offset moves only when every item
+    // was handled or knowingly skipped (duplicate / old / reaction / own echo).
+    const blocked = !env.recognized || env.unparsedStructure > 0 || diag.unparsed > 0 || diag.failed > 0;
     const next = env.next;
-    if (next !== undefined && next !== null && String(next) !== String(offset ?? '')) {
+    if (blocked) diag.offsetHeld = true;
+    else if (next !== undefined && next !== null && String(next) !== String(offset ?? '')) {
       run('UPDATE users SET whatsapp_offset=? WHERE id=?', String(next), userId);
       diag.offsetAfter = maskOffset(next);
     }

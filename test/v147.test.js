@@ -34,7 +34,7 @@ const stub = http.createServer(async (req, res) => {
       if (u.payload.statuses) statuses.push(...u.payload.statuses);
       if (u.payload.contacts) contacts.push(...u.payload.contacts);
     }
-    return json(200, { messages, statuses, contacts, next_offset: fresh[fresh.length - 1].seq });
+    return json(200, { object: 'whatsapp_business_account', entry: [{ id: '777', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '15550000000', phone_number_id: '1' }, contacts: contacts, messages: messages, statuses: statuses } }] }], next_offset: fresh[fresh.length - 1].seq });
   }
   if (req.method === 'POST' && url.pathname === '/agent/v1/messages') {
     if (b.messaging_product !== 'whatsapp')
