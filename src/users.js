@@ -84,6 +84,11 @@ export function publicUser(u) {
     first_text: u.first_text || '', access_until: u.access_until || null, access_ended: accessEnded(u),
     account: !!u.account,   // 1.1.24: status only — the token/recipient id are never shown; 1.1.33: token without a learned recipient is 'waiting'
     whatsapp: u.whatsapp_status === 'connected' && !/^user:\d+$/.test(u.whatsapp_recipient || '') ? 'waiting' : (u.whatsapp_status || null),
+    whatsapp_detail: u.whatsapp_status && u.whatsapp_status !== 'disconnected' ? {   // 1.1.35: complete status under People, not Settings
+      state: u.whatsapp_status === 'connected' && !/^user:\d+$/.test(u.whatsapp_recipient || '') ? 'waiting' : u.whatsapp_status,
+      error: u.whatsapp_error || '', last_message_at: u.whatsapp_last_message_at || null,
+      last_poll_at: u.whatsapp_last_poll_at || null, last_sent_at: u.whatsapp_last_sent_at || null,
+      agent_label: u.whatsapp_agent_id ? 'agent …' + String(u.whatsapp_agent_id).slice(-4) : null } : null,
     email: u.email || '', email_verified: !!u.email_verified_at, credits: (u.credits === null || u.credits === undefined) ? null : u.credits, last_channel: u.last_channel || null,   // 1.1.31
     key_policy: ['system', 'own', 'both'].includes(u.key_policy) ? u.key_policy : 'default',   // 1.1.25: Brain override
     google_linked: !!u.google_sub,   // 1.1.25: status only — never the Google id itself

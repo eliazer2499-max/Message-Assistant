@@ -400,22 +400,48 @@ function showWhatsapp(w) {
     detail.push(w.last_message_at ? 'Last WhatsApp message received ' + when(w.last_message_at) + '.' : 'No WhatsApp message received yet — say hi in your agent chat.');
     if (w.last_poll_at) detail.push('Last checked WhatsApp ' + new Date(w.last_poll_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '.');
     if (w.last_sent_at) detail.push('Last reply sent ' + when(w.last_sent_at) + '.');
+    if (w.agent_label) detail.push('This token belongs to WhatsApp ' + w.agent_label + '.');
   }
   if (w.error && (w.state === 'connected' || w.state === 'waiting')) detail.push(w.error);
   $('#waState').innerHTML = `<div class="accrow"><span class="dot ${w.connected && w.state === 'connected' ? 'ok' : w.connected && w.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${escapeText(words)}</b>${detail.map(d => `<div class="muted small">${escapeText(d)}</div>`).join('')}</div></div>`;
   $('#waConnect').textContent = w.connected ? 'Replace token' : 'Connect WhatsApp';
+  $('#waSteps').classList.toggle('hidden', !(w.connected && w.state === 'waiting'));
+  $('#waPair').classList.toggle('hidden', !w.connected);
   $('#waResume').classList.toggle('hidden', !w.connected); $('#waResume').textContent = 'Check now';
   $('#waReread').classList.toggle('hidden', !w.connected);
   $('#waDisconnect').classList.toggle('hidden', !w.connected);
   $('#waTest').classList.toggle('hidden', !w.connected);
 }
 async function loadWhatsapp() { try { showWhatsapp((await api('GET', '/api/u/whatsapp')).whatsapp); } catch {} }
+// 1.1.35 pairing: hold the window open with a countdown popup while the person says hi
+async function runPair(btn) {
+  const secs = 25;
+  showResult('Pairing\u2026', 'Now send hi in your WhatsApp agent chat\u2026 (' + secs + ')', true);
+  let left = secs;
+  const tick = setInterval(() => { left = Math.max(0, left - 1);
+    const t = $('#loginAlertText'); if (t && !$('#loginAlert').classList.contains('hidden')) t.textContent = 'Now send hi in your WhatsApp agent chat\u2026 (' + left + ')'; }, 1000);
+  try {
+    const r = await api('POST', '/api/u/whatsapp/pair');
+    showWhatsapp(r.whatsapp);
+    const ok = !!(r.whatsapp.test && r.whatsapp.test.ok && !r.whatsapp.test.waiting);
+    const text = (r.whatsapp.test && (r.whatsapp.test.message || r.whatsapp.test.error)) || 'unknown';
+    msg($('#accMsg'), text, ok);
+    showResult(ok ? 'Connected \u2713' : 'No message received', text, ok);
+    return r;
+  } finally { clearInterval(tick); }
+}
+$('#waPair').onclick = (e) => busy(e.currentTarget, 'Pairing\u2026', async () => {
+  try { await runPair(e.currentTarget); }
+  catch (er) { msg($('#accMsg'), er.message); showResult('Pairing failed', er.message, false); }
+});
 $('#waConnect').onclick = (e) => busy(e.currentTarget, 'Connecting\u2026', async () => {
   try { const r = await api('POST', '/api/u/whatsapp', { token: $('#waToken').value }); $('#waToken').value = '';
     showWhatsapp(r.whatsapp);
     const ok = !!(r.whatsapp.test && r.whatsapp.test.ok);
     const text = ok ? r.whatsapp.test.message : ('Saved, but the test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown'));
-    msg($('#accMsg'), text, ok); showResult(ok ? (r.whatsapp.test && r.whatsapp.test.waiting ? 'Token works \u2713' : 'Connected \u2713') : 'WhatsApp test failed', text, ok); }
+    msg($('#accMsg'), text, ok);
+    if (ok && r.whatsapp.test && r.whatsapp.test.waiting) await runPair(e.currentTarget);   // 1.1.35: pairing check right after paste
+    else showResult(ok ? 'Connected \u2713' : 'WhatsApp test failed', text, ok); }
   catch (er) { msg($('#accMsg'), er.message); showResult('Could not connect', er.message, false); }
 });
 $('#waResume').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {

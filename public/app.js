@@ -376,6 +376,8 @@ async function openUser(id) {
     <label class="inline">Set balance to<input id="uCreditSet" inputmode="decimal"></label><button id="uCreditSetBtn" type="button">Set</button></div>
     <p id="uCreditMsg" class="msg"></p><div id="uCreditRecent" class="muted small"></div>` : ''}
     ${u.email ? `<p class="muted small">Email: ${esc(u.email)}${u.email_verified ? ' (verified ✓)' : ' (not verified yet)'}</p>` : ''}
+    <h2>WhatsApp</h2>
+    <p class="muted small">${u.whatsapp_detail ? 'WhatsApp <b>' + esc(u.whatsapp_detail.state) + '</b>' + (u.whatsapp_detail.agent_label ? ' · token belongs to ' + esc(u.whatsapp_detail.agent_label) : '') + (u.whatsapp_detail.last_message_at ? ' · last message ' + when(u.whatsapp_detail.last_message_at) : ' · no message received yet') + (u.whatsapp_detail.last_poll_at ? ' · last checked ' + when(u.whatsapp_detail.last_poll_at) : '') + (u.whatsapp_detail.error ? '<br>' + esc(u.whatsapp_detail.error) : '') : 'Not connected. They connect their own WhatsApp agent on their account page.'}</p>
     <h2>Access</h2>
     <p class="muted small" id="uAccess">${u.access_until ? (u.access_ended ? 'Ended on ' : 'Until ') + dateOnly(u.access_until) + (u.access_ended ? '. The assistant told them once and does not answer now.' : '. After that the assistant sends one polite “access ended” text and stops answering.') : 'No end date: they can use it until you change this.'}</p>
     <div class="row wrap accessrow"><button id="uMonth" type="button">1 month${u.access_until && !u.access_ended ? ' more' : ''}</button><label class="inline">or until<input id="uUntil" type="date" value="${u.access_until ? isoDay(u.access_until) : ''}"></label><button id="uUntilSave" type="button">Set date</button><button id="uNoEnd" class="link" type="button">No end date</button></div>
@@ -855,14 +857,31 @@ $('#tempCancel').onclick = async () => {
   try { const r = await POST('/api/temp-login/cancel'); showTemp(r.temp); msg($('#tempMsg'), 'Cancelled. The temporary PIN no longer works.', true); refreshOverview(); }
   catch (er) { msg($('#tempMsg'), er.message); }
 };
+// 1.1.35 (FLS): Settings stays short — a count + the users list collapsed behind
+// "See users (n)" (closed by default). Same status also under People (chip + detail).
 async function loadWhatsapp() {
   try {
     const r = await GET('/api/whatsapp');
-    $('#waPeople').innerHTML = r.people.length ? r.people.map(u =>
-      `<div class="accrow"><span class="dot ${u.state === 'connected' ? 'ok' : u.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${esc(u.label)}</b><div class="muted small">WhatsApp ${esc(u.state)}${u.error ? ' — ' + esc(u.error) : ''}</div></div></div>`).join('')
-      : '<p class="muted small">Nobody has connected WhatsApp yet.</p>';
+    const n = (s) => r.people.filter(u => u.state === s).length;
+    const parts = [];
+    if (n('connected')) parts.push(n('connected') + ' connected');
+    if (n('waiting')) parts.push(n('waiting') + ' waiting for their first message');
+    const other = r.people.length - n('connected') - n('waiting');
+    if (other) parts.push(other + ' stopped');
+    $('#waSummary').textContent = parts.length ? parts.join(' · ') + '.' : 'Nobody has connected WhatsApp yet.';
+    const btn = $('#waSeeUsers');
+    btn.classList.toggle('hidden', !r.people.length);
+    btn.textContent = ($('#waPeople').classList.contains('hidden') ? 'See users' : 'Hide users') + ' (' + r.people.length + ')';
+    $('#waPeople').innerHTML = r.people.map(u =>
+      `<div class="accrow"><span class="dot ${u.state === 'connected' ? 'ok' : u.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${esc(u.label)}</b><div class="muted small">WhatsApp ${esc(u.state)}${u.error ? ' — ' + esc(u.error) : ''}</div></div></div>`).join('');
   } catch {}
 }
+$('#waSeeUsers').onclick = () => {
+  const box = $('#waPeople'), open = box.classList.toggle('hidden') === false;
+  $('#waSeeUsers').setAttribute('aria-expanded', String(open));
+  const count = box.children.length;
+  $('#waSeeUsers').textContent = (open ? 'Hide users' : 'See users') + ' (' + count + ')';
+};
 // (the WhatsApp switch is a data-s setting now: it saves with the Save button, like every switch)
 
 

@@ -86,6 +86,7 @@ export function openDb(file) {
   // 1.1.30: WhatsApp live state people can see (recipient id from Meta, last poll/message/send)
   add('users', 'whatsapp_recipient', 'TEXT'); add('users', 'whatsapp_last_poll_at', 'INTEGER');
   add('users', 'whatsapp_last_message_at', 'INTEGER'); add('users', 'whatsapp_last_sent_at', 'INTEGER');
+  add('users', 'whatsapp_agent_id', 'TEXT');   // 1.1.35: agent_id from updates envelope (shown masked; proves which agent a token is)
   add('jobs', 'channel', "TEXT DEFAULT 'text'");       // where the answer goes: text | whatsapp | web
   add('outbox', 'channel', "TEXT DEFAULT 'text'");     // whatsapp rows are sent by whatsapp.js, never gmweb
   // 1.1.25: brain key policy per person (NULL/'default' = follow the admin default), Google sign-in

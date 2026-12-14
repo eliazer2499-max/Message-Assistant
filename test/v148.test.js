@@ -1,7 +1,6 @@
-// 1.1.34: WhatsApp inbound diagnosis. FLS live on 1.1.33: token works, hi never
-// arrives. Fake Meta follows documented behavior: first poll OMITS offset; only
-// Meta-issued next_offset cursors are sent back. A poll carrying offset=0 (a cursor
-// Meta never issued, written by <=1.1.33) returns empty — reproducing the live symptom.
+// 1.1.34/1.1.35: WhatsApp inbound diagnosis. Fake Meta follows whagent-documented
+// behavior: offset=0 replays retained; omitted offset = head/new-only (204, no cursor)
+// — the 1.1.34 omit-offset form that left FLS polling empty forever live.
 import { setupEnv, until, sleep, client } from './helpers.js';
 import http from 'node:http';
 import path from 'node:path';
@@ -22,8 +21,8 @@ const stub = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/agent/v1/updates') {
     a.polls.push(Object.fromEntries(url.searchParams));
     const offParam = url.searchParams.get('offset');
-    if (offParam === '0') { res.writeHead(204); return res.end(); }   // never-issued cursor: empty forever (live symptom)
-    const off = offParam === null ? 0 : Number(offParam);
+    if (offParam === null) { res.writeHead(204); return res.end(); }   // omitted = head/new-only: retained invisible (1.1.34 live symptom)
+    const off = Number(offParam);
     const fresh = a.queue.filter(u => u.seq > off);
     if (!fresh.length) { res.writeHead(204); return res.end(); }
     const messages = fresh.flatMap(u => u.payload.messages || []);
@@ -66,21 +65,21 @@ async function makeUser(phone) {
 }
 const auditText = () => db.all('SELECT action, detail FROM audit').map(x => x.action + ' ' + x.detail).join('\n');
 
-test('first poll omits offset; retained hi arrives, answered, hi sent on connect', async () => {
+test('first poll sends offset=0; retained hi arrives, answered, hi sent on connect', async () => {
   const u = await makeUser('+17185550481');
   const TOK = 'wa-token-148-a';
   pushMsg(TOK, 'hi retained', 'wamid.148a');
   const r = await WA.connect(u.id, TOK);
   assert.ok(agentOf(TOK).polls.length >= 1);
-  assert.equal(agentOf(TOK).polls[0].offset, undefined, 'first poll sends NO offset param');
+  assert.equal(agentOf(TOK).polls[0].offset, '0', 'first poll replays retained with offset=0');
   assert.equal(agentOf(TOK).polls[0].limit, '50');
   assert.equal(r.state, 'connected');
   await until(() => agentOf(TOK).sent.some(s => s.text?.body === 'echo: hi retained'), 8000, 'retained hi answered');
   assert.ok(agentOf(TOK).sent.some(s => /Hi! Connected ✓/.test(s.text?.body || '')), 'hi sent on connect once recipient known');
-  assert.match(auditText(), /whatsapp\.poll_result.*HTTP 200, 1 message\(s\).*offset \(none\) -> 101, recipient known/);
+  assert.match(auditText(), /whatsapp\.poll_result.*HTTP 200, 1 message\(s\).*offset 0 -> 101, recipient known, params offset=0 limit=50 timeout=0/);
 });
 
-test('legacy offset=0 row: check-now still reads retained (never sends offset 0)', async () => {
+test('offset=0 row: check-now replays retained', async () => {
   const u = await makeUser('+17185550482');
   const TOK = 'wa-token-148-b';
   await WA.connect(u.id, TOK);                       // waiting, no message yet
@@ -91,7 +90,7 @@ test('legacy offset=0 row: check-now still reads retained (never sends offset 0)
   const r = await WA.checkNow(u.id);
   assert.equal(r.test.ok, true);
   assert.match(r.test.message, /1 new WhatsApp message received/);
-  assert.ok(agentOf(TOK).polls.every(p => p.offset !== '0'), 'offset=0 never sent to Meta');
+  assert.ok(agentOf(TOK).polls.some(p => p.offset === '0'), 'offset=0 replay sent to Meta');
   await until(() => agentOf(TOK).sent.some(s => s.text?.body === 'echo: hi after legacy offset'), 8000, 'hi answered');
   assert.equal(WA.status(u.id).state, 'connected');
 });
