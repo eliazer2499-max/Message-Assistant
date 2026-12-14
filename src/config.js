@@ -40,6 +40,10 @@ export const cfg = {
   whatsappPollGapMs: int(env.MSA_WHATSAPP_POLL_GAP_MS, 4000),    // min gap between polls (limit ~15/min)
   whatsappBackoffMs: int(env.MSA_WHATSAPP_BACKOFF_MS, 15000),    // wait after a failed poll
   whatsappPairSeconds: int(env.MSA_WHATSAPP_PAIR_SECONDS, 25),    // 1.1.35 pairing window (held long-poll)
+  whatsappConflictBackoffMs: int(env.MSA_WHATSAPP_CONFLICT_BACKOFF_MS, 30000),   // 1.1.37: first wait after a 409 (another reader), doubling
+  whatsappConflictBackoffCapMs: int(env.MSA_WHATSAPP_CONFLICT_BACKOFF_CAP_MS, 300000),   // 1.1.37: longest 409 wait (5 min)
+  whatsappTypingRefreshMs: int(env.MSA_WHATSAPP_TYPING_REFRESH_MS, 20000),   // 1.1.37: typing dies after ~25s (SDK), refresh before that
+  whatsappTypingMaxMs: int(env.MSA_WHATSAPP_TYPING_MAX_MS, 600000),   // 1.1.37: never show typing longer than 10 min
   // 1.1.31: SimpleSender (admin's own API key; see simplesender.js)
   simplesenderBase: (env.MSA_SIMPLESENDER_BASE || 'https://simplesenderapi.com').replace(/\/+$/, ''),
   simplesenderPollMs: int(env.MSA_SIMPLESENDER_POLL_MS, 30000),  // polling fallback for inbound

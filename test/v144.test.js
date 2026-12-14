@@ -142,7 +142,7 @@ test('WhatsApp real-shape round trip: hi before connect is answered, reply shape
   fs.rmSync(path.dirname(pic), { recursive: true, force: true });
 });
 
-test('WhatsApp test button re-sends; bad token refused plainly', async () => {
+test('WhatsApp test button dedupes Connected hi (1.1.37); bad token refused plainly', async () => {
   const c = client(base);
   db.run('DELETE FROM user_codes'); db.run("DELETE FROM attempts WHERE kind LIKE 'u%'");
   const before = ch.sent.length;
@@ -153,7 +153,7 @@ test('WhatsApp test button re-sends; bad token refused plainly', async () => {
   const n0 = agentOf(TOK).sent.filter(s => /Connected/.test(s.text?.body || '')).length;
   const r = await c.post('/api/u/whatsapp/test');
   assert.equal(r.data.whatsapp.test.ok, true);
-  assert.ok(agentOf(TOK).sent.filter(s => /Connected/.test(s.text?.body || '')).length > n0, 'test button sent another confirmation');
+  assert.equal(agentOf(TOK).sent.filter(s => /Connected/.test(s.text?.body || '')).length, n0, '1.1.37: Connected hi once per connect — test does not re-send');
   const bad = await c.post('/api/u/whatsapp', { token: 'bad-token-144' });
   assert.equal(bad.data.whatsapp.test.ok, false);
   assert.match(bad.data.whatsapp.test.error, /refused the token \(401\)/);
@@ -359,6 +359,8 @@ test('browser: WhatsApp Test connection shows working state, then result popup (
       agentOf(TOK).delayMs = 0;
 
       // Meta refuses: popup shows the FULL plain reason, not truncated
+      // (1.1.37 hi dedupe: clear the once-per-connect flag so this press attempts the send)
+      db.run('UPDATE users SET whatsapp_hi_sent_at=NULL WHERE phone=?', A);
       agentOf(TOK).failSend = "Your request has violated JSON schema constraint 'required' for the JSON field 'messaging_product', please check the JSON schema";
       await p.click('#waTest');
       await p.waitForSelector('#loginAlert:not(.hidden)', { timeout: 10000 });

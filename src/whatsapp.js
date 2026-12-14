@@ -72,7 +72,19 @@
 //     Our parser only looked for top-level messages, parsed 0, and advanced the
 //     offset past his retained hi's. Fixed: walk entry/changes/value (plus defensive
 //     variants), and NEVER advance offset past unparsed/failed content.
+//   - 1.1.37 LIVE EVIDENCE (FLS screenshot, 2026-12-14 12:11 IST, on 1.1.36): card
+//     "Stopped: another program is already reading this agent" — polling hit HTTP 409
+//     and the loop died permanently (409 was fatal, supervisor/boot never restarted a
+//     conflict row). Races found by audit: (a) update/restart overlap — the old
+//     process's held long-poll still holds the token when the new process polls;
+//     (b) a direct pair/test poll after a loop exit racing a scheduled startLoop
+//     retry; (c) the same token saved on two user records = two poll loops. Fixed:
+//     one in-flight /updates per token guaranteed by a token-hash mutex across every
+//     entry point, same-token records share one primary poller, and 409 self-heals
+//     with backoff (30s doubling to 5min) + automatic retry — never a permanent stop,
+//     never blaming the person (he has no other program).
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { all, get, run, now, setting, setSetting, secret, setSecret, hasSecret, rememberSecret, audit, log, redact } from './db.js';
 import { cfg } from './config.js';
@@ -101,13 +113,63 @@ function stateOf(u) {
   if (stored === 'conflict' || stored === 'error' || stored === 'disconnected') return stored;
   return validRecipient(u && u.whatsapp_recipient) ? 'connected' : 'waiting';
 }
+// 1.1.37: one poller per TOKEN, not per user record. The same token can be saved on
+// two records (FLS testing, a re-created account); two loops on it 409 each other.
+// The lowest user id holding a token is its primary poller; other records share it.
+const tokenHash = (tok) => tok ? crypto.createHash('sha256').update(String(tok)).digest('hex') : null;
+function tokenOwners() {   // hash -> [userIds] for everyone with a saved token
+  const byHash = new Map();
+  for (const u of all("SELECT id FROM users WHERE whatsapp_status IN ('connected','waiting','conflict') ORDER BY id")) {
+    const h = tokenHash(secret(SEC(u.id)));
+    if (!h) continue;
+    if (!byHash.has(h)) byHash.set(h, []);
+    byHash.get(h).push(Number(u.id));
+  }
+  return byHash;
+}
+function sharedInfo(userId) {
+  const k = Number(userId);
+  const h = tokenHash(secret(SEC(k)));
+  if (!h) return { primaryId: k, shared: false, owners: [k] };
+  const owners = tokenOwners().get(h) || [k];
+  return { primaryId: owners[0], shared: owners.length > 1 && owners[0] !== k, owners };
+}
+/** Copy what the primary poller learned onto a same-token record, so its card and
+ *  sends tell the same truth without it ever polling itself. */
+function syncFromPrimary(userId) {
+  const { primaryId, shared } = sharedInfo(userId);
+  if (!shared) return false;
+  const p = userById(primaryId), u = userById(userId);
+  if (!p || !u) return false;
+  run(`UPDATE users SET whatsapp_recipient=?, whatsapp_agent_id=?, whatsapp_offset=?,
+       whatsapp_last_poll_at=?, whatsapp_last_message_at=?,
+       whatsapp_status=CASE WHEN whatsapp_status IN ('waiting','connected','conflict') THEN ? ELSE whatsapp_status END
+       WHERE id=?`,
+    p.whatsapp_recipient, p.whatsapp_agent_id, p.whatsapp_offset,
+    p.whatsapp_last_poll_at, p.whatsapp_last_message_at,
+    p.whatsapp_status === 'conflict' ? 'conflict' : (validRecipient(p.whatsapp_recipient) ? 'connected' : 'waiting'),
+    Number(userId));
+  return true;
+}
+// 1.1.37: 409 backoff state per user (in memory; a restart simply retries sooner).
+const conflictState = new Map();   // userId -> { count, retryAt, backoffMs }
+const busyWords = (retrySec) => 'WhatsApp is busy — another reader is finishing (WhatsApp allows only one reader). '
+  + (retrySec > 0 ? `Retrying automatically in ${retrySec}s.` : 'Retrying automatically.');
+function conflictRetrySec(userId) {
+  const c = conflictState.get(Number(userId));
+  return c ? Math.max(0, Math.ceil((c.retryAt - Date.now()) / 1000)) : 0;
+}
 /** What a page may see: status only, never the token (and never the recipient id). */
 export function status(userId) {
   const u = userById(userId);
   const connected = !!(u && hasSecret(SEC(userId)));
+  const shared = connected ? sharedInfo(userId) : { shared: false };
   return { enabled: enabled(), connected,
     state: !enabled() ? 'off' : !connected ? 'disconnected' : stateOf(u),
     waiting: connected && stateOf(u) === 'waiting',
+    busy: connected && stateOf(u) === 'conflict',
+    retry_in_seconds: connected && stateOf(u) === 'conflict' ? conflictRetrySec(userId) : 0,
+    shared_token: !!shared.shared,
     error: (u && u.whatsapp_error) || '', connected_at: (u && u.whatsapp_connected_at) || null,
     agent_label: u && u.whatsapp_agent_id ? 'agent …' + String(u.whatsapp_agent_id).slice(-4) : null,   // 1.1.35 masked identity
     pair_seconds: cfg.whatsappPairSeconds,
@@ -136,13 +198,14 @@ export async function connect(userId, rawToken) {
   if (tok.length < 10 || tok.length > 500)
     throw Object.assign(new Error('That does not look like a WhatsApp agent token. In WhatsApp: Settings → Agents → your agent → View API key, then paste the whole token here.'), { status: 400 });
   const u = userById(userId); if (!u) throw Object.assign(new Error('That person is not on the list any more'), { status: 404 });
+  const oldOwners = sharedInfo(userId).owners;   // replacing a token can free another record to become primary
   setSecret(SEC(userId), tok); rememberSecret(tok);
   stopLoop(Number(userId));   // a replaced token must not leave the old poller racing the test poll
   // 1.1.35: first poll sends offset=0 — replays everything WhatsApp retained (30 days).
   // Omitting offset means "head/new only" and a 204 gives no cursor to advance with
   // (whagent receiving docs; FLS live 204-forever on 1.1.34 proved it).
   // 1.1.33: state starts 'waiting' — no recipient is known until an inbound message teaches it.
-  run("UPDATE users SET whatsapp_status='waiting', whatsapp_offset='0', whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_last_message_at=NULL, whatsapp_connected_at=?, whatsapp_error=NULL WHERE id=?", now(), Number(userId));
+  run("UPDATE users SET whatsapp_status='waiting', whatsapp_offset='0', whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_hi_sent_at=NULL, whatsapp_last_message_at=NULL, whatsapp_connected_at=?, whatsapp_error=NULL WHERE id=?", now(), Number(userId));
   audit('user#' + userId, 'whatsapp.connected', 'WhatsApp agent token saved (sealed); waiting for the first message in the agent chat');
   // 1.1.30 (FLS): test it right away so a token that does not work says so here instead
   // of silently never answering. 1.1.33: the test POLLS first (validates the token and
@@ -150,27 +213,30 @@ export async function connect(userId, rawToken) {
   // sent only when a recipient is actually known — never a doomed guess.
   const test = await testConnection(Number(userId));
   startLoop(Number(userId));
+  for (const id of oldOwners) if (id !== Number(userId)) startLoop(id);
   drainWhatsapp().catch(() => {});
   return { ...status(userId), test };
 }
 /** Start polling again with the token already saved (e.g. after a 409 conflict is cleared). */
-export async function resume(userId) { return checkNow(userId); }
+export async function resume(userId) { return checkNow(userId, 'resume'); }
 /** 1.1.34 Check now: poll immediately (coordinated, never a second poller), report
  *  counts in plain words, and write the whatsapp.poll_result diagnosis line. */
-export async function checkNow(userId) {
+export async function checkNow(userId, entry = 'check') {
   if (!enabled()) throw Object.assign(new Error('WhatsApp connect is turned off by the admin.'), { status: 403 });
   if (!hasSecret(SEC(userId))) throw Object.assign(new Error('WhatsApp is not connected yet — paste your agent token first.'), { status: 409 });
   const k = Number(userId);
-  run("UPDATE users SET whatsapp_error=NULL WHERE id=? AND whatsapp_status IN ('error','conflict')", k);
+  run("UPDATE users SET whatsapp_error=NULL WHERE id=? AND whatsapp_status='error'", k);
   try {
-    const r = await pollNow(k, true);
+    const r = await pollNow(k, true, null, entry);
     startLoop(k);
     const n = r ? (r.received || 0) : 0;
     const message = n ? `Checked \u2713 ${n} new WhatsApp message${n === 1 ? '' : 's'} received.`
       : 'Checked \u2713 0 new messages. Say hi in your WhatsApp agent chat, then press Check now again.';
     return { ...status(k), test: { ok: true, waiting: !recipientOf(k), message, poll: r } };
   } catch (e) {
-    return { ...status(k), test: { ok: false, error: plainReason(e) } };
+    startLoop(k);   // 1.1.37: even on 409 the loop keeps retrying by itself
+    if (e.conflict) return { ...status(k), test: { ok: true, busy: true, waiting: !recipientOf(k), message: busyWords(conflictRetrySec(k)) } };
+    return { ...status(k), test: { ok: false, error: plainReason(e, k) } };
   }
 }
 /** 1.1.35 Pairing check: hold a long-poll open (coordinated single poller) while the
@@ -184,14 +250,14 @@ export async function pairNow(userId) {
   if (!hasSecret(SEC(userId))) throw Object.assign(new Error('WhatsApp is not connected yet — paste your agent token first.'), { status: 409 });
   const k = Number(userId);
   if (recipientOf(k)) return { ...status(k), test: await testConnection(k) };
-  run("UPDATE users SET whatsapp_error=NULL WHERE id=? AND whatsapp_status IN ('error','conflict')", k);
+  run("UPDATE users SET whatsapp_error=NULL WHERE id=? AND whatsapp_status='error'", k);
   audit('user#' + k, 'whatsapp.pair_start', `pairing window open (${cfg.whatsappPairSeconds}s held long-poll); waiting for a hi in the agent chat`);
   const deadline = Date.now() + cfg.whatsappPairSeconds * 1000;
   let poll = null;
   try {
     for (;;) {
       const remain = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-      poll = await pollNow(k, true, remain);
+      poll = await pollNow(k, true, remain, 'pair');
       startLoop(k);
       if (recipientOf(k)) break;
       if (Date.now() >= deadline) break;
@@ -199,7 +265,9 @@ export async function pairNow(userId) {
       if (poll && poll.status !== 204 && (poll.received || 0) > 0) break;
     }
   } catch (e) {
-    return { ...status(k), test: { ok: false, error: plainReason(e) } };
+    startLoop(k);
+    if (e.conflict) return { ...status(k), test: { ok: true, busy: true, waiting: true, paired: false, message: busyWords(conflictRetrySec(k)) } };
+    return { ...status(k), test: { ok: false, error: plainReason(e, k) } };
   }
   if (recipientOf(k)) {
     audit('system', 'whatsapp.pair_ok', `#${k}: message received during pairing; connected`);
@@ -219,20 +287,23 @@ export async function reread(userId) {
   run("UPDATE users SET whatsapp_status=?, whatsapp_offset='0', whatsapp_error=NULL WHERE id=?",
     known ? 'connected' : 'waiting', k);
   audit('user#' + k, 'whatsapp.reread', 're-reading retained WhatsApp messages from the start (offset=0 replay; duplicates de-duped)');
-  return checkNow(k);
+  return checkNow(k, 'reread');
 }
 export function disconnect(userId, actor = null) {
+  const owners = sharedInfo(userId).owners;
+  stopTyping(Number(userId));
   stopLoop(Number(userId));
   setSecret(SEC(userId), '');
-  run("UPDATE users SET whatsapp_status='disconnected', whatsapp_offset=NULL, whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_error=NULL WHERE id=?", Number(userId));
+  run("UPDATE users SET whatsapp_status='disconnected', whatsapp_offset=NULL, whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_hi_sent_at=NULL, whatsapp_error=NULL WHERE id=?", Number(userId));
   audit(actor || ('user#' + userId), 'whatsapp.disconnected', 'WhatsApp agent token removed from this server');
+  for (const id of owners) if (id !== Number(userId)) startLoop(id);   // next same-token record becomes primary
   return status(userId);
 }
 whenRemoved((uid) => { stopLoop(Number(uid)); setSecret(SEC(uid), ''); });
 const WAITING_WORDS = 'Token works \u2713 \u2014 now say hi in your WhatsApp agent chat and the assistant will answer there.';
-const plainReason = (e) => e.status === 401 || e.status === 403
+const plainReason = (e, userId = 0) => e.status === 401 || e.status === 403
   ? 'WhatsApp refused the token (' + e.status + '). Create a new agent token in WhatsApp and paste it here again.'
-  : e.conflict ? 'Another program is already reading this WhatsApp agent (409). Turn that off, then press Test connection.'
+  : e.conflict ? busyWords(conflictRetrySec(userId))
   : 'WhatsApp could not be reached: ' + redact(e.message);   // full plain reason on the card, never truncated
 /** 1.1.30: prove the token NOW. 1.1.33: proof is a POLL, not a guessed send — Meta only
  *  accepts 'to' as the opaque user:<id> from an inbound message (live 131009 participant
@@ -246,11 +317,16 @@ export async function testConnection(userId) {
   const k = Number(userId);
   let poll = null;
   try {
-    poll = await pollNow(k, true);   // coordinated with the poll loop — never a second poller (409)
+    poll = await pollNow(k, true, null, 'test');   // joins the loop / token mutex — never a second poller
     startLoop(k);   // a test after an error/conflict restarts polling too (1.1.34: even if boot order delayed the manager)
   } catch (e) {
-    const reason = plainReason(e);
-    if (!e.conflict) run("UPDATE users SET whatsapp_status='error', whatsapp_error=? WHERE id=? AND whatsapp_status<>'conflict'", reason, k);
+    startLoop(k);
+    if (e.conflict) {   // 1.1.37: busy is not failure — the loop retries by itself
+      audit('system', 'whatsapp.test_busy', `#${k}: WhatsApp busy (409); automatic retry in ${conflictRetrySec(k)}s`);
+      return { ok: true, busy: true, waiting: !recipientOf(k), message: busyWords(conflictRetrySec(k)) };
+    }
+    const reason = plainReason(e, k);
+    run("UPDATE users SET whatsapp_status='error', whatsapp_error=? WHERE id=? AND whatsapp_status<>'conflict'", reason, k);
     audit('system', 'whatsapp.test_failed', `#${k}: ${redact(e.message).slice(0, 200)}`);
     return { ok: false, error: reason };
   }
@@ -259,8 +335,17 @@ export async function testConnection(userId) {
     audit('system', 'whatsapp.test_waiting', `#${k}: token works; no WhatsApp message received yet — waiting for the first hi in the agent chat`);
     return { ok: true, waiting: true, message: WAITING_WORDS, poll };
   }
+  if (sharedInfo(k).shared) {   // same token as another record: primary already greeted; don't double-send
+    run("UPDATE users SET whatsapp_status='connected', whatsapp_error=NULL WHERE id=? AND whatsapp_status<>'conflict'", k);
+    return { ok: true, shared: true, message: 'Connected \u2713 This token is shared with another account here; one reader serves both.', poll };
+  }
+  if ((userById(k) || {}).whatsapp_hi_sent_at) {   // 1.1.37: hi already sent for this connect — never twice
+    run("UPDATE users SET whatsapp_status='connected', whatsapp_error=NULL WHERE id=? AND whatsapp_status<>'conflict'", k);
+    return { ok: true, message: 'Connected \u2713 Talk in your WhatsApp agent chat — the assistant answers there.', poll };
+  }
   try {
     await sendText(k, 'Hi! Connected \u2713 This is your Message-Assistant. Talk to me here and I will answer on WhatsApp.');
+    run('UPDATE users SET whatsapp_hi_sent_at=? WHERE id=?', now(), k);
     run("UPDATE users SET whatsapp_status='connected', whatsapp_error=NULL WHERE id=? AND whatsapp_status<>'conflict'", k);
     audit('system', 'whatsapp.test_ok', `#${k}: confirmation message accepted by WhatsApp`);
     return { ok: true, message: 'Connected \u2713 Hi sent to your WhatsApp agent chat.', poll };
@@ -269,7 +354,7 @@ export async function testConnection(userId) {
       audit('system', 'whatsapp.test_waiting', `#${k}: token works; recipient not known yet — waiting for the first hi`);
       return { ok: true, waiting: true, message: WAITING_WORDS };
     }
-    const reason = plainReason(e);
+    const reason = plainReason(e, k);
     // a failed test send must never leave the card claiming Connected
     // (409 conflict stays conflict — already honest, with its own plain words)
     run("UPDATE users SET whatsapp_status='error', whatsapp_error=? WHERE id=? AND whatsapp_status<>'conflict'", reason, k);
@@ -403,6 +488,7 @@ export function sendText(userId, text) {
     for (const part of chunkText(text)) {
       await pace(sendTimes, k);
       await sendMessage(k, { type: 'text', text: { body: part } });   // messaging_product + 'to' always (live 131009 x2)
+      stopTyping(k);   // 1.1.37: reply landed — typing indicator ends
       run('UPDATE users SET whatsapp_last_sent_at=? WHERE id=?', now(), k);
     }
   };
@@ -439,6 +525,7 @@ export async function sendMedia(userId, file, name = '', caption = '') {
     ...(caption && caption.trim() && type !== 'audio' ? { caption: String(caption).slice(0, 1024) } : {}),
     ...(type === 'document' ? { filename: fname } : {}) };
   await sendMessage(userId, { type, [type]: obj }, 120000);   // messaging_product + 'to' always, media too
+  stopTyping(userId);
   run('UPDATE users SET whatsapp_last_sent_at=? WHERE id=?', now(), Number(userId));
 }
 async function markRead(userId, messageId) {
@@ -447,6 +534,43 @@ async function markRead(userId, messageId) {
     await api(userId, 'POST', '/statuses', { messaging_product: 'whatsapp', status: 'read', message_id: messageId }, 15000);   // 1.1.31: Cloud-API style, defensively aligned
   } catch (e) { audit('system', 'whatsapp.status_failed', `#${userId}: ${redact(e.message).slice(0, 160)}`); }
 }
+// 1.1.37 (FLS): show "typing…" in the agent chat while the brain/media works, so he
+// knows it is working. Documented shape (manual/SDK): POST /statuses
+// {messaging_product, message_id, status:'read', typing_indicator:{type:'text'}};
+// typing dies after ~25s, so refresh while still working (paced under 12/min).
+// Stops when the reply is sent. A typing failure NEVER blocks the reply.
+const typingSessions = new Map();   // userId -> { messageId, timer, startedAt, failed }
+async function sendTyping(userId, messageId) {
+  await pace(statusTimes, Number(userId));
+  await api(userId, 'POST', '/statuses',
+    { messaging_product: 'whatsapp', message_id: messageId, status: 'read', typing_indicator: { type: 'text' } }, 15000);
+}
+export function startTyping(userId, messageId) {
+  const k = Number(userId);
+  if (!messageId || !hasSecret(SEC(k))) return;
+  stopTyping(k);
+  const sess = { messageId, timer: null, startedAt: Date.now(), failed: false };
+  typingSessions.set(k, sess);
+  const tick = async () => {
+    if (typingSessions.get(k) !== sess) return;
+    if (Date.now() - sess.startedAt > cfg.whatsappTypingMaxMs) { stopTyping(k); return; }
+    try { await sendTyping(k, sess.messageId); }
+    catch (e) {
+      if (!sess.failed) { sess.failed = true;
+        audit('system', 'whatsapp.typing_failed', `#${k}: ${redact(e.message).slice(0, 160)} (reply unaffected)`); }
+    }
+    if (typingSessions.get(k) === sess) {
+      sess.timer = setTimeout(tick, cfg.whatsappTypingRefreshMs);
+      sess.timer.unref?.();
+    }
+  };
+  tick().catch(() => {});
+}
+export function stopTyping(userId) {
+  const sess = typingSessions.get(Number(userId));
+  if (sess) { if (sess.timer) clearTimeout(sess.timer); typingSessions.delete(Number(userId)); }
+}
+export const _typing = () => [...typingSessions.keys()];
 
 // ---------- incoming: one long-poll loop per connected person ----------
 const loops = new Map();   // userId -> { stop, wake, waiters, quick, seq, done }
@@ -480,13 +604,34 @@ export function startAll() {
     const n = run("UPDATE users SET whatsapp_offset='0' WHERE whatsapp_status IN ('connected','waiting')").changes;
     if (n) audit('system', 'whatsapp.replay', `reset ${n} person(s) to offset=0; re-reading retained WhatsApp messages with the entry-envelope parser (1.1.36)`);
   }
-  for (const u of all("SELECT id FROM users WHERE whatsapp_status IN ('connected','waiting')")) startLoop(u.id);
+  // 1.1.37: rows left 'conflict' by the old fatal-409 behaviour self-heal on boot:
+  // back to waiting/connected, offset re-read once (dedupe protects), loop restarted.
+  if (setting('whatsapp_conflict_fix_1137') !== '1') {
+    setSetting('whatsapp_conflict_fix_1137', '1');
+    const n = run(`UPDATE users SET whatsapp_offset='0', whatsapp_error=NULL,
+      whatsapp_status=CASE WHEN whatsapp_recipient LIKE 'user:%' THEN 'connected' ELSE 'waiting' END
+      WHERE whatsapp_status='conflict'`).changes;
+    if (n) audit('system', 'whatsapp.replay', `revived ${n} person(s) stuck on WhatsApp conflict; polling retries automatically now (1.1.37)`);
+  }
+  for (const u of all("SELECT id FROM users WHERE whatsapp_status IN ('connected','waiting','conflict')")) startLoop(u.id);
   drainWhatsapp().catch(() => {});
 }
-export function stopAll() { managerOn = false; for (const id of [...loops.keys()]) stopLoop(id); }
+export function stopAll() { managerOn = false; for (const id of [...typingSessions.keys()]) stopTyping(id);
+  const dones = [...loops.values()].map(l => l.done?.catch(() => {}));
+  for (const id of [...loops.keys()]) stopLoop(id);
+  return Promise.all(dones);   // callers may await a clean handover; the token mutex + 409 backoff cover overlap regardless
+}
+const sharedNoted = new Set();
 export function startLoop(userId) {
   const k = Number(userId);
   if (!enabled() || !hasSecret(SEC(k))) return;
+  const sh = sharedInfo(k);
+  if (sh.shared) {   // 1.1.37: same token on another record — primary polls, this one shares
+    syncFromPrimary(k);
+    if (!sharedNoted.has(k)) { sharedNoted.add(k);
+      audit('system', 'whatsapp.shared_token', `#${k}: same WhatsApp token as account #${sh.primaryId}; one reader serves both, this record does not poll`); }
+    return;
+  }
   if (loops.has(k)) {
     // an old loop is still winding down (switch off→on, resume): never run two pollers on one
     // token (WhatsApp answers 409 and the new loop would die) — retry once it has exited
@@ -501,10 +646,10 @@ export function startLoop(userId) {
     .finally(() => {
       if (loops.get(k) === loop) loops.delete(k);
       for (const w of loop.waiters.splice(0)) w.reject(Object.assign(new Error('WhatsApp polling stopped'), { stopped: true }));
-      // supervisor: a loop that ended by itself starts again (never after a deliberate stop,
-      // a 409 conflict, or a refused token — those set a non-polling status first)
+      // supervisor: a loop that ended by itself starts again (never after a deliberate stop
+      // or a refused token; 1.1.37 a 409 conflict also restarts — it backs off inside)
       const u = userById(k);
-      if (!loop.stop && managerOn && enabled() && hasSecret(SEC(k)) && u && ['connected', 'waiting'].includes(u.whatsapp_status))
+      if (!loop.stop && managerOn && enabled() && hasSecret(SEC(k)) && u && ['connected', 'waiting', 'conflict'].includes(u.whatsapp_status))
         setTimeout(() => startLoop(k), cfg.testMode ? 50 : 5000).unref?.();
     });
 }
@@ -522,20 +667,52 @@ function loopSleep(loop, ms) {
     loop.wake = () => { clearTimeout(t); loop.wake = null; resolve(); };
   });
 }
-/** Poll /updates NOW (Test connection / token save), coordinated with the loop so we
- *  never become a second poller on the token (Meta 409s that). Resolves after a poll
- *  that started after this call, with retained messages processed normally. */
-async function pollNow(userId, diagnose = false, timeoutSec = null) {
+/** 1.1.37 token mutex: ONE in-flight GET /updates per token across every entry
+ *  point (loop, pair, test, check, reread, resume) and every user record sharing
+ *  the token. Callers queue FIFO behind the current poll instead of racing it —
+ *  Meta 409s a second concurrent reader, and our own races were a real source. */
+const tokenLocks = new Map();   // hash -> { tail, inFlight, queued }
+function lockOf(userId) {
+  const h = tokenHash(secret(SEC(userId)));
+  if (!h) return null;
+  if (!tokenLocks.has(h)) tokenLocks.set(h, { tail: Promise.resolve(), inFlight: 0, queued: 0 });
+  return tokenLocks.get(h);
+}
+async function withTokenLock(userId, fn) {
+  const lock = lockOf(userId);
+  if (!lock) return fn({ inFlight: 1, queued: 0 });
+  lock.queued++;
+  let release;
+  const mine = new Promise(r => { release = r; });
+  const prev = lock.tail;
+  lock.tail = prev.then(() => mine);
+  await prev.catch(() => {});
+  lock.queued--; lock.inFlight++;
+  try { return await fn(lock); }
+  finally { lock.inFlight--; release(); }
+}
+export const _tokenLockStats = (userId) => { const l = lockOf(userId); return l ? { inFlight: l.inFlight, queued: l.queued } : { inFlight: 0, queued: 0 }; };
+/** Poll /updates NOW (Test connection / token save / pairing), coordinated with the
+ *  loop so we never become a second poller on the token (Meta 409s that). Resolves
+ *  after a poll that started after this call, retained messages processed normally.
+ *  A same-token secondary record joins the primary's poll and syncs from it. */
+async function pollNow(userId, diagnose = false, timeoutSec = null, entry = 'check') {
   const k = Number(userId);
+  const sh = sharedInfo(k);
+  if (sh.shared) {
+    const r = await pollNow(sh.primaryId, diagnose, timeoutSec, entry);
+    syncFromPrimary(k);
+    return r;
+  }
   let loop = loops.get(k);
   if (loop && loop.stop) { await loop.done?.catch(() => {}); loop = loops.get(k); }
   if (loop && !loop.stop)
     return new Promise((resolve, reject) => {
-      loop.waiters.push({ afterSeq: loop.seq, resolve, reject, diagnose, timeoutSec });
+      loop.waiters.push({ afterSeq: loop.seq, resolve, reject, diagnose, timeoutSec, entry });
       if (timeoutSec === null) loop.quick = true;   // instant check; pairing asks for a held poll instead
       if (loop.wake) loop.wake();
     });
-  return pollOnce(k, timeoutSec === null ? 0 : timeoutSec, diagnose);
+  return pollOnce(k, timeoutSec === null ? 0 : timeoutSec, diagnose, entry);
 }
 
 const kindOfMime = (mime) => mime.startsWith('audio/') ? 'audio' : mime.startsWith('image/') ? 'image'
@@ -622,7 +799,13 @@ async function handleUpdate(userId, upd) {
   const r = await handleIncoming({ userId, channel: 'whatsapp', text: upd.text, media,
     ...(mediaFailed ? { mediaFailed } : {}),
     extId: upd.id ? 'wa:' + userId + ':' + upd.id : 'wa:' + userId + ':' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8) });
-  if (upd.id) await markRead(userId, upd.id);   // read tick only after handling (marking removes it from Meta's buffer)
+  // 1.1.37: job is persisted by handleIncoming; now show read + typing while the
+  // brain/media works (typing status carries the read tick). Duplicate/known-skip
+  // actions get a plain read tick, no typing.
+  if (upd.id) {
+    if (r && r.action === 'run') startTyping(userId, upd.id);
+    else await markRead(userId, upd.id);
+  }
   return r;
 }
 const lastPollError = new Map();
@@ -707,7 +890,10 @@ export function parseEnvelope(json) {
   return { ...blank, keys, next, agentId,
     shape: 'top[' + keys.join(',') + ']', unparsedStructure: keys.length ? 1 : 0 };
 }
-async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose = false) {
+async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose = false, entry = 'loop') {
+  return withTokenLock(userId, (lock) => pollOnceInner(userId, timeoutSec, diagnose, entry, lock));
+}
+async function pollOnceInner(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose = false, entry = 'loop', lock = { inFlight: 1, queued: 0 }) {
   const u = userById(userId);
   if (!u) throw Object.assign(new Error('WhatsApp is not connected'), { stopped: true });
   // 1.1.35: offset=0 replays retained; omitted offset = head/new-only and 204 gives no
@@ -739,10 +925,19 @@ async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose =
     if (diagnose) audit('system', 'whatsapp.poll_result',
       `#${userId}: HTTP ${diag.status || 'network'}, poll failed (${redact(e.message).slice(0, 140)}), offset ${diag.offsetBefore}, recipient ${diag.recipientKnown ? 'known' : 'not known yet'}, params ${diag.params}`);
     if (e.conflict) {
+      // 1.1.37: 409 self-heals. Another reader holds the token right now (often our
+      // own previous process during an update, its long-poll still held). Back off
+      // and retry automatically — never stop permanently, never blame the person.
+      const prev = conflictState.get(Number(userId));
+      const count = (prev ? prev.count : 0) + 1;
+      const backoffMs = Math.min(cfg.whatsappConflictBackoffCapMs,
+        cfg.whatsappConflictBackoffMs * 2 ** (count - 1));
+      conflictState.set(Number(userId), { count, retryAt: Date.now() + backoffMs, backoffMs });
+      e.retryMs = backoffMs;
       run("UPDATE users SET whatsapp_status='conflict', whatsapp_error=? WHERE id=?",
-        'Another program is already reading this WhatsApp agent (WhatsApp allows only one). Turn that off, then press Try again here.', userId);
-      audit('system', 'whatsapp.conflict', `#${userId}: another poller holds the token (409); polling stopped`);
-      e.fatal = true;
+        busyWords(Math.ceil(backoffMs / 1000)), userId);
+      audit('system', 'whatsapp.conflict',
+        `#${userId}: WhatsApp answered 409 (another reader holds this agent); entry=${entry}, in-flight=${lock.inFlight}, queued=${lock.queued}; retrying automatically in ${Math.ceil(backoffMs / 1000)}s (try ${count}) — polling continues`);
     } else if (e.status === 401 || e.status === 403) {
       run("UPDATE users SET whatsapp_status='error', whatsapp_error=? WHERE id=?",
         'WhatsApp refused the token. Create a new agent token in WhatsApp and paste it here again.', userId);
@@ -802,7 +997,9 @@ async function pollOnce(userId, timeoutSec = cfg.whatsappPollSeconds, diagnose =
     }
   } else diag.keys = ['(empty)'];
   lastPollError.delete(userId);
-  run("UPDATE users SET whatsapp_status=?, whatsapp_error=NULL WHERE id=? AND whatsapp_status IN ('waiting','connected','error')",
+  if (conflictState.delete(Number(userId)))
+    audit('system', 'whatsapp.conflict_cleared', `#${userId}: WhatsApp polling recovered after 409 backoff`);
+  run("UPDATE users SET whatsapp_status=?, whatsapp_error=NULL WHERE id=? AND whatsapp_status IN ('waiting','connected','error','conflict')",
     recipientOf(userId) ? 'connected' : 'waiting', userId);
   return finish();
 }
@@ -813,7 +1010,7 @@ async function pollLoop(userId, loop) {
     const quick = loop.quick; loop.quick = false;
     let failure = null, result = null;
     const held = loop.waiters.reduce((m, w) => Math.max(m, w.timeoutSec ?? -1), -1);
-    try { result = await pollOnce(userId, held >= 0 ? held : quick ? 0 : cfg.whatsappPollSeconds, loop.waiters.some(w => w.diagnose)); }
+    try { result = await pollOnce(userId, held >= 0 ? held : quick ? 0 : cfg.whatsappPollSeconds, loop.waiters.some(w => w.diagnose), loop.waiters.length ? [...new Set(loop.waiters.map(w => w.entry || 'check'))].join('+') : 'loop'); }
     catch (e) { failure = e; }
     for (let i = loop.waiters.length - 1; i >= 0; i--) {
       const w = loop.waiters[i];
@@ -822,7 +1019,9 @@ async function pollLoop(userId, loop) {
     if (loop.stop) return;
     if (failure) {
       if (failure.fatal || failure.stopped) return;
-      await loopSleep(loop, cfg.whatsappBackoffMs);
+      // 1.1.37: 409 backs off (30s doubling to 5min) and retries by itself;
+      // a manual Pair/Check wakes the sleep and joins this loop safely.
+      await loopSleep(loop, failure.conflict ? (failure.retryMs || cfg.whatsappConflictBackoffMs) : cfg.whatsappBackoffMs);
       continue;
     }
     const gap = cfg.whatsappPollGapMs - (Date.now() - t0);   // stay under ~15 polls/min

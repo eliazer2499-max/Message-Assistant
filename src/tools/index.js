@@ -230,12 +230,16 @@ export const TOOLS = [
       Object.defineProperty(out, '_see', { value: [{ kind: 'image', mime: 'image/jpeg', data: Buffer.from(jpg).toString('base64'), name: 'screenshot of ' + page.url() }], enumerable: false });
       return out;
     } }),
-  { name: 'memory_save', description: 'Remember a fact about THIS person (their name, preferences, things they asked you to remember). Only when they tell you something worth keeping.',
+  { name: 'memory_save', description: 'Save a durable fact about THIS person to long-term memory (name, family, preferences, work, projects, important dates, things they asked you to remember). Save automatically when they share something durable, without being asked. Never save secrets/passwords/PINs.',
     params: { fact: S('The fact, one short sentence') }, required: ['fact'],
     run: async ({ fact }, ctx) => {
+      const clean = String(fact || '').trim().slice(0, 500);
+      if (!clean) return { error: 'Nothing to remember.' };
+      const dup = get('SELECT id FROM memory WHERE user_id=? AND lower(trim(fact))=lower(?)', ctx.userId, clean);
+      if (dup) return { saved: true, id: dup.id, already: true };   // 1.1.37: no duplicate memories
       const n = get('SELECT COUNT(*) AS n FROM memory WHERE user_id=?', ctx.userId).n;
       if (n >= 200) return { error: 'This person already has 200 notes. Ask them which to forget.' };
-      const r = run('INSERT INTO memory(user_id, fact, ts) VALUES(?,?,?)', ctx.userId, String(fact).slice(0, 500), now());
+      const r = run('INSERT INTO memory(user_id, fact, ts) VALUES(?,?,?)', ctx.userId, clean, now());
       return { saved: true, id: Number(r.lastInsertRowid) };
     } },
   { name: 'memory_recall', description: 'Search the notes saved about this person. Empty query lists the latest.',

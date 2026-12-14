@@ -286,6 +286,8 @@ U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
 }, { open: true });
 // 1.1.24: connect WhatsApp with the person's own agent token (sealed, never shown back)
 U('GET', /^\/api\/u\/whatsapp$/, async (req, { usession }) => ({ whatsapp: WA.status(usession.user_id) }));
+U('GET', /^\/api\/u\/memory$/, async (req, { usession }) => ({ notes: all('SELECT id, fact, ts FROM memory WHERE user_id=? ORDER BY id DESC LIMIT 200', usession.user_id) }));   // 1.1.37: what I remember about you
+U('POST', /^\/api\/u\/memory\/(\d+)\/delete$/, async (req, { usession, m }) => ({ deleted: run('DELETE FROM memory WHERE id=? AND user_id=?', Number(m[1]), usession.user_id).changes }));
 U('POST', /^\/api\/u\/whatsapp$/, async (req, { usession, b }) => ({ whatsapp: await WA.connect(usession.user_id, b.token) }));
 U('POST', /^\/api\/u\/whatsapp\/resume$/, async (req, { usession }) => ({ whatsapp: await WA.checkNow(usession.user_id) }));
 U('POST', /^\/api\/u\/whatsapp\/check$/, async (req, { usession }) => ({ whatsapp: await WA.checkNow(usession.user_id) }));

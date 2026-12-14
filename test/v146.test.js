@@ -223,6 +223,7 @@ test('WhatsApp 1.1.33: no inbound = waiting, no send; learned recipient = confir
   assert.equal(conf.messaging_product, 'whatsapp');
   assert.equal(WAAPI.status(ua.id).state, 'connected');
   // failed test send: status must be error with full reason, not Connected
+  db.run('UPDATE users SET whatsapp_hi_sent_at=NULL WHERE id=?', ua.id);   // 1.1.37 dedupe: allow this press to attempt the send
   WA.failSend = "violated JSON schema constraint 'required' for the JSON field 'messaging_product', please check the JSON schema";
   const bad = await WAAPI.testConnection(ua.id);
   assert.equal(bad.ok, false);
@@ -231,6 +232,7 @@ test('WhatsApp 1.1.33: no inbound = waiting, no send; learned recipient = confir
   assert.equal(st.state, 'error', 'card must not claim Connected when the send failed');
   assert.equal(WAAPI.isConnected(ua.id), false);
   WA.failSend = null;
+  db.run('UPDATE users SET whatsapp_hi_sent_at=NULL WHERE id=?', ua.id);
   const good2 = await WAAPI.testConnection(ua.id);
   assert.equal(good2.ok, true);
   assert.equal(WAAPI.status(ua.id).state, 'connected', 'success restores Connected');

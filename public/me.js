@@ -43,7 +43,7 @@ function view(v) {
   document.body.dataset.view = v;
   if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); }
   else if (v === 'stuff') { history.replaceState(null, '', '#stuff'); loadStuff(); }
-  else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); }
+  else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); loadMemory(); }
   else if (v === 'login') { history.replaceState(null, '', '#login'); fillLoginPage(); }
   else { history.replaceState(null, '', location.pathname); const c = $('#chat'); c.scrollTop = c.scrollHeight; }
 }
@@ -61,6 +61,19 @@ function accounts(r) {
   $('#accGoogle').classList.toggle('hidden', r.google_enabled === false || !ready);
 }
 $('#gConnect').onclick = (e) => busy(e.currentTarget, 'Opening Google…', async () => { try { const r = await api('POST', '/api/u/connect/google'); location.href = r.url; } catch (er) { msg($('#accMsg'), er.message); } });
+// 1.1.37: long-term memory — see and delete what the assistant remembers about you
+async function loadMemory() {
+  try {
+    const r = await api('GET', '/api/u/memory');
+    $('#memoryList').innerHTML = (r.notes || []).map(n => `<div class="accrow"><div class="grow">${escapeText(n.fact)}<div class="muted small">remembered ${new Date(n.ts).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}</div></div><button class="ghost small" data-memrm="${n.id}" type="button">Forget</button></div>`).join('')
+      || '<p class="muted small">Nothing yet. Tell the assistant something about yourself — by text, WhatsApp or here — and it will remember.</p>';
+    for (const b of document.querySelectorAll('[data-memrm]')) b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Forgetting…';
+      try { await api('POST', `/api/u/memory/${b.dataset.memrm}/delete`); loadMemory(); }
+      catch (er) { b.disabled = false; b.textContent = 'Forget'; msg($('#brainMsg'), er.message); }
+    };
+  } catch { $('#memoryList').innerHTML = '<p class="muted small">Memory could not be loaded just now.</p>'; }
+}
 // 1.1.4: your own AI keys (the brain) — the admin's switch decides if this card shows at all
 let aiPresets = [];
 async function loadAiKeys() {
@@ -393,17 +406,17 @@ function showWhatsapp(w) {
   const words = !w.connected ? 'Not connected yet.'
     : w.state === 'waiting' ? 'Token works ✓ — now say hi in your WhatsApp agent chat and the assistant will answer there.'
     : w.state === 'connected' ? 'Connected ✓ Talk in your WhatsApp agent chat — the assistant answers there.'
-    : w.state === 'conflict' ? 'Stopped: another program is already reading this agent. WhatsApp allows only one. Turn that off, then press Try again.'
+    : w.state === 'conflict' ? 'WhatsApp is busy — another reader is finishing (WhatsApp allows only one reader). ' + (w.retry_in_seconds > 0 ? 'Retrying automatically in ' + w.retry_in_seconds + 's.' : 'Retrying automatically.')
     : 'Stopped: ' + (w.error || 'WhatsApp refused the token. Paste a new token below.');
   const detail = [];
-  if (w.connected && (w.state === 'connected' || w.state === 'waiting')) {
+  if (w.connected && (w.state === 'connected' || w.state === 'waiting' || w.state === 'conflict')) {
     detail.push(w.last_message_at ? 'Last WhatsApp message received ' + when(w.last_message_at) + '.' : 'No WhatsApp message received yet — say hi in your agent chat.');
     if (w.last_poll_at) detail.push('Last checked WhatsApp ' + new Date(w.last_poll_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '.');
     if (w.last_sent_at) detail.push('Last reply sent ' + when(w.last_sent_at) + '.');
     if (w.agent_label) detail.push('This token belongs to WhatsApp ' + w.agent_label + '.');
   }
   if (w.error && (w.state === 'connected' || w.state === 'waiting')) detail.push(w.error);
-  $('#waState').innerHTML = `<div class="accrow"><span class="dot ${w.connected && w.state === 'connected' ? 'ok' : w.connected && w.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${escapeText(words)}</b>${detail.map(d => `<div class="muted small">${escapeText(d)}</div>`).join('')}</div></div>`;
+  $('#waState').innerHTML = `<div class="accrow"><span class="dot ${w.connected && w.state === 'connected' ? 'ok' : w.connected && (w.state === 'waiting' || w.state === 'conflict') ? 'warn' : 'bad'}"></span><div class="grow"><b>${escapeText(words)}</b>${detail.map(d => `<div class="muted small">${escapeText(d)}</div>`).join('')}</div></div>`;
   $('#waConnect').textContent = w.connected ? 'Replace token' : 'Connect WhatsApp';
   $('#waSteps').classList.toggle('hidden', !(w.connected && w.state === 'waiting'));
   $('#waPair').classList.toggle('hidden', !w.connected);
