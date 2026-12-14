@@ -12,6 +12,10 @@ export default async function mock({ system, items, tools, noTools }) {
     return { text: 'Egged line 982 Tzfat to Jerusalem. Next buses today 13:30 and 15:00, about 40 NIS.', calls: [] };
   if (/how much is a car/i.test(t))
     return { text: 'A private taxi Tzfat to Jerusalem is about 500 to 800 NIS, vs the bus at about 40 NIS.', calls: [] };
+  if (/explain how the gett app works/i.test(t))   // explicit instructions request: allowed
+    return { text: 'The Gett app works like this: you download the app, enter pickup and destination, and a driver is assigned. You pay by card in the app or cash.', calls: [] };
+  if (/how can i order a gett/i.test(t))   // the live 1.1.38 deflection, verbatim in spirit
+    return { text: 'To order a Gett, you will need to download the Gett app on your smartphone, open it, enter your pickup location in Tzfat and your destination. Since Gett relies on the mobile app, you can download it from your phone\'s app store.', calls: [] };
   if (/order me a car/i.test(t))   // the live 1.1.37 refusal, verbatim in spirit
     return { text: 'I cannot book or order a taxi or car ride for you directly. You can easily book a ride using local apps like Gett or by calling a local taxi station in Tzfat.', calls: [] };
   if (!noTools && /pickup/i.test(t) && /passengers/i.test(t))
