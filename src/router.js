@@ -152,7 +152,7 @@ export async function handleIncoming(m) {
         const o = orders.decide(user, d.yes);
         if (d.yes) {
           reply(user.id, 'Thank you — placing your order now.');
-          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place this order now in the browser, exactly as confirmed, using their saved login/payment. If the price, item, or total has changed, do NOT order: call order_confirm again with the new details. When checkout is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel, chatId);
+          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place/book this now in the browser, exactly as confirmed, using their saved login/payment or the confirmed cash-to-driver/provider option. If the price, item/ride, or total has changed, do NOT order: call order_confirm again with the new details. When checkout/booking is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel, chatId);
           return { action: 'order_confirmed', user, order: o };
         }
         reply(user.id, 'Okay, cancelled — nothing was ordered.');

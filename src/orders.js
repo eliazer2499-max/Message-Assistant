@@ -23,7 +23,7 @@ export function pendingFor(userId) {
   return get("SELECT * FROM orders WHERE user_id=? AND status='pending_confirmation' ORDER BY id DESC LIMIT 1", Number(userId)) || null;
 }
 export function questionText(o) {
-  return `Please confirm this order:\n• What: ${o.summary}\n• From: ${o.store || 'the store'}\n• Price: ${o.price_text || '—'}\n• Delivery: ${o.delivery_text || '—'}\n• Total: ${o.total_text || '—'}\n\nReply YES to place this order, or NO to cancel. Nothing is ordered until you reply YES.`;
+  return `Please confirm this order:\n• What: ${o.summary}\n• From: ${o.store || 'the provider'}\n• Price: ${o.price_text || '—'}\n• When / details: ${o.delivery_text || '—'}\n• Total: ${o.total_text || '—'}\n\nReply YES to place this order, or NO to cancel. Nothing is ordered or booked until you reply YES.`;
 }
 /** The assistant prepared everything and asks. Sends the exact question on their channel. */
 export function requestConfirmation(user, { summary, store = '', price = '', delivery = '', total = '', channel = 'text' } = {}) {
@@ -62,7 +62,7 @@ export function placed(user, orderId, confirmation, channel = 'text') {
   if (o.status !== 'confirmed') throw bad(`That order is ${o.status.replace(/_/g, ' ')} — it can only be placed after the person replies YES.`);
   const detail = clean(confirmation, 600) || 'Order placed.';
   run("UPDATE orders SET status='placed', placed_at=?, confirmation_detail=? WHERE id=?", now(), detail, o.id);
-  const text = `Your order is placed ✓\n• ${o.summary}\n• From: ${o.store || 'the store'}\n• Total: ${o.total_text}\n• ${detail}`;
+  const text = `Your order is placed ✓\n• ${o.summary}\n• From: ${o.store || 'the provider'}\n• Total: ${o.total_text}\n• ${detail}`;
   enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(channel) ? channel : 'text' });
   addMessage(user.id, 'assistant', text);
   audit('assistant', 'order.placed', `#${o.id} for user ${user.id}: ${o.summary.slice(0, 120)} — total ${o.total_text}`);
