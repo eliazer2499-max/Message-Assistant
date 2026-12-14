@@ -17,6 +17,7 @@ export const cfg = {
   host: env.MSA_HOST || '127.0.0.1',
   publicUrl: (env.MSA_PUBLIC_URL || 'http://127.0.0.1:8788').replace(/\/+$/, ''),
   testMode: env.MSA_TEST_MODE === '1',
+  batchMs: int(env.MSA_BATCH_MS, env.MSA_TEST_MODE === '1' ? 0 : 3000),   // 1.1.40: consecutive messages within this window = one turn, one answer
   termsGate: env.MSA_TERMS_GATE !== '0',   // 1.1.26: terms agreement gate (env off only for legacy tests; production always on)
   mockModule: env.MSA_MOCK_MODULE || '',
   geminiBase: env.MSA_GEMINI_BASE || '',          // test override

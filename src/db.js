@@ -88,6 +88,7 @@ export function openDb(file) {
   add('users', 'whatsapp_last_message_at', 'INTEGER'); add('users', 'whatsapp_last_sent_at', 'INTEGER');
   add('users', 'whatsapp_agent_id', 'TEXT');   // 1.1.35: agent_id from updates envelope (shown masked; proves which agent a token is)
   add('users', 'whatsapp_hi_sent_at', 'INTEGER');   // 1.1.37: Connected hi sent once per connect/pairing, deduped across test/pair/replay
+  add('users', 'whatsapp_icon_sent_at', 'INTEGER');   // 1.1.40: contact-icon offer sent once per connect
   add('jobs', 'channel', "TEXT DEFAULT 'text'");       // where the answer goes: text | whatsapp | web
   add('outbox', 'channel', "TEXT DEFAULT 'text'");     // whatsapp rows are sent by whatsapp.js, never gmweb
   // 1.1.25: brain key policy per person (NULL/'default' = follow the admin default), Google sign-in
@@ -202,7 +203,8 @@ export const DEFAULTS = {
   sites_max: '5',                               // published sites per person
  portal_enabled: '1',                          // 1.0.2: people can sign in to their own web chat
   new_accounts_approval: '1',                   // 1.1.24: 1 = a new account (or first text) waits for admin approval; 0 = in right away
-  whatsapp_connect_enabled: '1',                // 1.1.24: people may connect WhatsApp (their own agent token) — admin switch, like Google connect
+  whatsapp_connect_enabled: '1',
+  whatsapp_contact_icon: '1',                  // 1.1.40: offer contact icon on first WhatsApp message (default on)                // 1.1.24: people may connect WhatsApp (their own agent token) — admin switch, like Google connect
   brain_key_policy: 'both',                     // 1.1.25: whose AI keys answer by default: system | own | both (own first, system backup = today's behavior)
   login_otp_enabled: '1',                       // 1.1.25: people may sign in with a one-time PIN (text / WhatsApp) — today's way
   login_password_enabled: '1',                  // 1.1.25: people may create their own password and sign in with phone + password

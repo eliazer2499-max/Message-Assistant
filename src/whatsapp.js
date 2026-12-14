@@ -205,7 +205,7 @@ export async function connect(userId, rawToken) {
   // Omitting offset means "head/new only" and a 204 gives no cursor to advance with
   // (whagent receiving docs; FLS live 204-forever on 1.1.34 proved it).
   // 1.1.33: state starts 'waiting' — no recipient is known until an inbound message teaches it.
-  run("UPDATE users SET whatsapp_status='waiting', whatsapp_offset='0', whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_hi_sent_at=NULL, whatsapp_last_message_at=NULL, whatsapp_connected_at=?, whatsapp_error=NULL WHERE id=?", now(), Number(userId));
+  run("UPDATE users SET whatsapp_status='waiting', whatsapp_offset='0', whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_hi_sent_at=NULL, whatsapp_icon_sent_at=NULL, whatsapp_last_message_at=NULL, whatsapp_connected_at=?, whatsapp_error=NULL WHERE id=?", now(), Number(userId));
   audit('user#' + userId, 'whatsapp.connected', 'WhatsApp agent token saved (sealed); waiting for the first message in the agent chat');
   // 1.1.30 (FLS): test it right away so a token that does not work says so here instead
   // of silently never answering. 1.1.33: the test POLLS first (validates the token and
@@ -294,7 +294,7 @@ export function disconnect(userId, actor = null) {
   stopTyping(Number(userId));
   stopLoop(Number(userId));
   setSecret(SEC(userId), '');
-  run("UPDATE users SET whatsapp_status='disconnected', whatsapp_offset=NULL, whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_hi_sent_at=NULL, whatsapp_error=NULL WHERE id=?", Number(userId));
+  run("UPDATE users SET whatsapp_status='disconnected', whatsapp_offset=NULL, whatsapp_recipient=NULL, whatsapp_agent_id=NULL, whatsapp_hi_sent_at=NULL, whatsapp_icon_sent_at=NULL, whatsapp_error=NULL WHERE id=?", Number(userId));
   audit(actor || ('user#' + userId), 'whatsapp.disconnected', 'WhatsApp agent token removed from this server');
   for (const id of owners) if (id !== Number(userId)) startLoop(id);   // next same-token record becomes primary
   return status(userId);
@@ -305,6 +305,29 @@ const plainReason = (e, userId = 0) => e.status === 401 || e.status === 403
   ? 'WhatsApp refused the token (' + e.status + '). Create a new agent token in WhatsApp and paste it here again.'
   : e.conflict ? busyWords(conflictRetrySec(userId))
   : 'WhatsApp could not be reached: ' + redact(e.message);   // full plain reason on the card, never truncated
+/** 1.1.40 (FLS): on first WhatsApp contact, offer the site icon to save in contacts.
+ *  Research: Agent Platform documented sends are text/media only (image/video/audio/
+ *  document/sticker) — no contacts/vCard send type in the manual/SDKs — so the icon
+ *  goes as an image FILE (never a link) with a plain offer caption. Once per connect,
+ *  admin switch whatsapp_contact_icon (default on). Failure never blocks the hi/answer. */
+export async function offerContactIcon(userId) {
+  const k = Number(userId);
+  try {
+    if (setting('whatsapp_contact_icon') === '0') return false;
+    const u = userById(k);
+    if (!u || u.whatsapp_icon_sent_at || !recipientOf(k) || sharedInfo(k).shared) return false;
+    const name = setting('assistant_name') || 'Message Assistant';
+    const icon = new URL('../public/icon-512.png', import.meta.url).pathname;
+    await sendMedia(k, icon, 'message-assistant-icon.png',
+      `Save me in your contacts \u{1F4C7} This is my picture — tap it and save it as the contact picture for ${name}, so you recognize me here. Talk to me in this chat any time.`);
+    run('UPDATE users SET whatsapp_icon_sent_at=? WHERE id=?', now(), k);
+    audit('system', 'whatsapp.contact_icon_sent', `#${k}: contact-icon offer sent (image file, once per connect)`);
+    return true;
+  } catch (e) {
+    audit('system', 'whatsapp.contact_icon_failed', `#${k}: ${redact(e.message).slice(0, 160)}`);
+    return false;
+  }
+}
 /** 1.1.30: prove the token NOW. 1.1.33: proof is a POLL, not a guessed send — Meta only
  *  accepts 'to' as the opaque user:<id> from an inbound message (live 131009 participant
  *  format), so before the first inbound a confirmation cannot be addressed at all.
@@ -340,12 +363,14 @@ export async function testConnection(userId) {
     return { ok: true, shared: true, message: 'Connected \u2713 This token is shared with another account here; one reader serves both.', poll };
   }
   if ((userById(k) || {}).whatsapp_hi_sent_at) {   // 1.1.37: hi already sent for this connect — never twice
+    await offerContactIcon(k);   // 1.1.40: icon offer once, even if hi went in an earlier version
     run("UPDATE users SET whatsapp_status='connected', whatsapp_error=NULL WHERE id=? AND whatsapp_status<>'conflict'", k);
     return { ok: true, message: 'Connected \u2713 Talk in your WhatsApp agent chat — the assistant answers there.', poll };
   }
   try {
     await sendText(k, 'Hi! Connected \u2713 This is your Message-Assistant. Talk to me here and I will answer on WhatsApp.');
     run('UPDATE users SET whatsapp_hi_sent_at=? WHERE id=?', now(), k);
+    await offerContactIcon(k);   // 1.1.40: first message offers the contact icon
     run("UPDATE users SET whatsapp_status='connected', whatsapp_error=NULL WHERE id=? AND whatsapp_status<>'conflict'", k);
     audit('system', 'whatsapp.test_ok', `#${k}: confirmation message accepted by WhatsApp`);
     return { ok: true, message: 'Connected \u2713 Hi sent to your WhatsApp agent chat.', poll };
@@ -986,6 +1011,7 @@ async function pollOnceInner(userId, timeoutSec = cfg.whatsappPollSeconds, diagn
       catch (e) { diag.failed++;
         audit('system', 'whatsapp.handle_failed', `#${userId}: ${redact(e.message).slice(0, 200)}; offset held so it can be retried`); }
     }
+    if (diag.handled > 0) await offerContactIcon(userId);   // 1.1.40: first WhatsApp message -> icon offer (once)
     // 1.1.36: NEVER advance past unread content. Offset moves only when every item
     // was handled or knowingly skipped (duplicate / old / reaction / own echo).
     const blocked = !env.recognized || env.unparsedStructure > 0 || diag.unparsed > 0 || diag.failed > 0;

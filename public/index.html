@@ -330,6 +330,8 @@
         <p class="muted small">People can chat with the assistant on WhatsApp too. Each person creates an <b>agent</b> in their own WhatsApp (Settings → Agents → Create) and pastes the token WhatsApp gives them on their account page — like the secure vault, no setup for you. Only that person can talk to their agent. WhatsApp Agents is new and still rolling out, so some people will not see Agents in their WhatsApp settings yet.</p>
         <label class="check"><input type="checkbox" id="waEnabled" data-s="whatsapp_connect_enabled"> WhatsApp connect is available to people</label>
         <p class="muted small">Turn this off and the WhatsApp card leaves everyone's page and polling stops (saved tokens are kept). Saved with the Save button.</p>
+        <label class="check"><input type="checkbox" data-s="whatsapp_contact_icon" checked> Offer the contact icon on first WhatsApp message</label>
+        <p class="muted small">On a person's first WhatsApp contact, the assistant sends its picture as an image and offers to save it as the contact picture — once per person. Saved with the Save button.</p>
         <p class="muted small" id="waSummary">Nobody has connected WhatsApp yet.</p>
         <button type="button" id="waSeeUsers" class="hidden" aria-expanded="false">See users (0)</button>
         <div id="waPeople" class="hidden"></div>

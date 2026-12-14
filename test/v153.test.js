@@ -1,4 +1,5 @@
-// 1.1.39: "how can I order X" is an order, never app-download instructions.
+// 1.1.39 originally, SUPERSEDED 1.1.40 (FLS final wording): "how can I order means
+// info. Order me or I need one means I need one." Info gets full info + offer.
 // Live evidence (FLS WhatsApp screenshot, 2026-12-14 13:48 IST, on 1.1.38):
 // "Can you order me a local car ride in Jerusalem" correctly got detail-gathering,
 // but earlier "So how can I order a gett?" got "download the Gett app... from your
@@ -32,16 +33,20 @@ const lastJobDone = async (uid, re) => until(() => {
   const t = textsFor(uid); return re.test(t) ? t : null;
 }, 8000, 'reply matching ' + re);
 
-test('prompt + guard units: how-can-I-order is intent, deflection detected, instructions exception', async () => {
+test('prompt + guard units: how-can-I-order is INFO, order-me/I-need is intent', async () => {
   const u = await makeUser('+17185550801');
   const prompt = agent.systemPrompt(u);
-  assert.match(prompt, /"How can I order\/book\/get X\?" in an ordering context/);
-  assert.match(prompt, /never instruct them to download an app, open an app, visit a website, or call anyone themselves/);
+  assert.match(prompt, /is an INFORMATION question/);
+  assert.match(prompt, /order me one/);
+  assert.match(prompt, /IS an order: gather details/);
   assert.match(prompt, /ordering through Gett is YOUR job, not theirs/);
   assert.match(prompt, /secure vault-entry link so they enter it there, then book after their YES/);
   assert.match(prompt, /offer the local taxi alternative with its price instead/);
-  assert.equal(agent.orderIntent('So how can I order a gett?'), true);
-  assert.equal(agent.orderIntent('how do I book a taxi?'), true);
+  assert.equal(agent.orderIntent('So how can I order a gett?'), false, 'info question, not an order (1.1.40)');
+  assert.equal(agent.orderInfoQuestion('So how can I order a gett?'), true);
+  assert.equal(agent.orderIntent('how do I book a taxi?'), false);
+  assert.equal(agent.orderIntent('I need a car'), true);
+  assert.equal(agent.orderIntent('order me one'), true);
   assert.equal(agent.orderIntent('Can you order me a local car ride in Jerusalem'), true);
   assert.equal(agent.orderIntent('how much is a car?'), false, 'price question is not an order');
   assert.equal(agent.orderDeflection("you will need to download the Gett app on your smartphone"), true);
@@ -50,22 +55,19 @@ test('prompt + guard units: how-can-I-order is intent, deflection detected, inst
   assert.equal(agent.orderDeflection('Yes — I can order it for you. Where should it pick you up?'), false);
   assert.equal(agent.wantsInstructions('explain how the Gett app works'), true);
   assert.equal(agent.wantsInstructions('how can I order a gett?'), false);
+  assert.equal(agent.orderInfoQuestion('I need a car'), false);
 });
 
-test('scripted Tzfat context -> "how can I order a gett?": deflection replaced by detail-gathering', async () => {
+test('scripted Tzfat context -> "how can I order a gett?": INFO answer + offer, no detail-gathering', async () => {
   const u = await makeUser('+17185550802');
   await router.handleIncoming({ phone: u.phone, text: "I'm now in Tzfat when is the bus to Jerusalem?", extId: 'v153-1' });
   await lastJobDone(u.id, /line 982/);
   await router.handleIncoming({ phone: u.phone, text: 'So how can I order a gett?', extId: 'v153-2' });
-  const t = await lastJobDone(u.id, /I can order it for you/);
-  assert.doesNotMatch(t, /download the Gett app/, 'no download instructions reach the person');
-  assert.doesNotMatch(t, /app store/, 'no app-store deflection');
-  assert.match(t, /if Gett is the way, I will order through Gett myself/);
-  assert.match(t, /exact pickup place/);
-  assert.match(t, /how many passengers/);
-  assert.match(t, /name and phone number for the driver/);
-  assert.match(t, /ask you to confirm before I book/);
-  assert.ok(db.get("SELECT 1 FROM audit WHERE action='order.deflection_replaced'"), 'guard audited');
+  const t = await lastJobDone(u.id, /order me one/);
+  assert.match(t, /smartphone app/, 'info explained in full');
+  assert.match(t, /500 to 800 NIS/, 'alternative + price in chat');
+  assert.doesNotMatch(t, /exact pickup place/, 'info question does NOT detail-gather');
+  assert.ok(!db.get("SELECT 1 FROM audit WHERE action='order.deflection_replaced'"), 'guard does not fire on info');
 });
 
 test('explicit instructions request stays instructions; ride flow unchanged', async () => {

@@ -135,7 +135,7 @@ test('WhatsApp real-shape round trip: hi before connect is answered, reply shape
   const pic = path.join(fs.mkdtempSync(path.join(HERE, '.tmp-wa-')), 'pic.png');
   fs.writeFileSync(pic, Buffer.from([137, 80, 78, 71]));
   await WA.sendMedia(ua.id, pic, 'pic.png', 'a picture');
-  const mediaSend = agentOf(TOK).sent.find(s => s.type === 'image');
+  const mediaSend = agentOf(TOK).sent.find(s => s.type === 'image' && s.image?.caption === 'a picture');   // 1.1.40: contact icon precedes
   assert.equal(mediaSend.image.id, 'media-up-1');
   assert.equal(mediaSend.image.caption, 'a picture');
   assert.ok(agentOf(TOK).uploads.length >= 1, 'bytes were uploaded to /media first');

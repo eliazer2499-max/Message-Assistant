@@ -246,7 +246,7 @@ test('outgoing picture goes as media; a refused file gets plain words, never a l
   const pic = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'msa-wa-')), 'pic.png');
   fs.writeFileSync(pic, Buffer.from([137, 80, 78, 71]));
   enqueueText({ userId: ua.id, channel: 'whatsapp', kind: 'reply', text: ' ', media: pic, mediaUrl: 'https://x/m/abc/pic.png' });
-  const media = await until(() => agentOf(TOK_A).sent.find(s => s.type === 'image'), 8000, 'picture as media');
+  const media = await until(() => agentOf(TOK_A).sent.find(s => s.type === 'image' && s.media?.filename === 'pic.png'), 8000, 'picture as media');   // 1.1.40: contact icon image may precede it
   assert.ok(media.media.data.length > 0); assert.equal(media.media.filename, 'pic.png');
   agentOf(TOK_A).failMedia = true;
   const before = agentOf(TOK_A).sent.length;
