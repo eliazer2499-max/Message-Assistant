@@ -398,13 +398,14 @@ function showWhatsapp(w) {
   const detail = [];
   if (w.connected && (w.state === 'connected' || w.state === 'waiting')) {
     detail.push(w.last_message_at ? 'Last WhatsApp message received ' + when(w.last_message_at) + '.' : 'No WhatsApp message received yet — say hi in your agent chat.');
-    if (w.last_poll_at) detail.push('Last checked WhatsApp ' + when(w.last_poll_at) + '.');
+    if (w.last_poll_at) detail.push('Last checked WhatsApp ' + new Date(w.last_poll_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '.');
     if (w.last_sent_at) detail.push('Last reply sent ' + when(w.last_sent_at) + '.');
   }
   if (w.error && (w.state === 'connected' || w.state === 'waiting')) detail.push(w.error);
   $('#waState').innerHTML = `<div class="accrow"><span class="dot ${w.connected && w.state === 'connected' ? 'ok' : w.connected && w.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${escapeText(words)}</b>${detail.map(d => `<div class="muted small">${escapeText(d)}</div>`).join('')}</div></div>`;
   $('#waConnect').textContent = w.connected ? 'Replace token' : 'Connect WhatsApp';
-  $('#waResume').classList.toggle('hidden', !w.connected); $('#waResume').textContent = (w.state === 'connected' || w.state === 'waiting') ? 'Check again' : 'Try again';
+  $('#waResume').classList.toggle('hidden', !w.connected); $('#waResume').textContent = 'Check now';
+  $('#waReread').classList.toggle('hidden', !w.connected);
   $('#waDisconnect').classList.toggle('hidden', !w.connected);
   $('#waTest').classList.toggle('hidden', !w.connected);
 }
@@ -418,11 +419,18 @@ $('#waConnect').onclick = (e) => busy(e.currentTarget, 'Connecting\u2026', async
   catch (er) { msg($('#accMsg'), er.message); showResult('Could not connect', er.message, false); }
 });
 $('#waResume').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
-  try { const r = await api('POST', '/api/u/whatsapp/resume'); showWhatsapp(r.whatsapp);
+  try { const r = await api('POST', '/api/u/whatsapp/check'); showWhatsapp(r.whatsapp);
     const ok = !!(r.whatsapp.test && r.whatsapp.test.ok);
     const text = ok ? r.whatsapp.test.message : ('Test failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown'));
     msg($('#accMsg'), text, ok); showResult(ok ? (r.whatsapp.test && r.whatsapp.test.waiting ? 'Token works \u2713' : 'Connected \u2713') : 'WhatsApp test failed', text, ok); }
   catch (er) { msg($('#accMsg'), er.message); showResult('WhatsApp test failed', er.message, false); }
+});
+$('#waReread').onclick = (e) => busy(e.currentTarget, 'Re-reading\u2026', async () => {
+  try { const r = await api('POST', '/api/u/whatsapp/reread'); showWhatsapp(r.whatsapp);
+    const ok = !!(r.whatsapp.test && r.whatsapp.test.ok);
+    const text = ok ? r.whatsapp.test.message : ('Re-read failed: ' + ((r.whatsapp.test && r.whatsapp.test.error) || 'unknown'));
+    msg($('#accMsg'), text, ok); showResult(ok ? 'Re-read done' : 'WhatsApp check failed', text, ok); }
+  catch (er) { msg($('#accMsg'), er.message); showResult('WhatsApp check failed', er.message, false); }
 });
 $('#waTest').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
   try { const r = await api('POST', '/api/u/whatsapp/test'); showWhatsapp(r.whatsapp);

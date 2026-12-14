@@ -287,7 +287,9 @@ U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
 // 1.1.24: connect WhatsApp with the person's own agent token (sealed, never shown back)
 U('GET', /^\/api\/u\/whatsapp$/, async (req, { usession }) => ({ whatsapp: WA.status(usession.user_id) }));
 U('POST', /^\/api\/u\/whatsapp$/, async (req, { usession, b }) => ({ whatsapp: await WA.connect(usession.user_id, b.token) }));
-U('POST', /^\/api\/u\/whatsapp\/resume$/, async (req, { usession }) => ({ whatsapp: await WA.resume(usession.user_id) }));
+U('POST', /^\/api\/u\/whatsapp\/resume$/, async (req, { usession }) => ({ whatsapp: await WA.checkNow(usession.user_id) }));
+U('POST', /^\/api\/u\/whatsapp\/check$/, async (req, { usession }) => ({ whatsapp: await WA.checkNow(usession.user_id) }));
+U('POST', /^\/api\/u\/whatsapp\/reread$/, async (req, { usession }) => ({ whatsapp: await WA.reread(usession.user_id) }));
 U('POST', /^\/api\/u\/whatsapp\/test$/, async (req, { usession }) => ({ whatsapp: { ...WA.status(usession.user_id), test: await WA.testConnection(usession.user_id) } }));
 U('POST', /^\/api\/u\/whatsapp\/disconnect$/, async (req, { usession }) => ({ whatsapp: WA.disconnect(usession.user_id) }));
 U('POST', /^\/api\/u\/login\/verify$/, async (req, { b }) => {

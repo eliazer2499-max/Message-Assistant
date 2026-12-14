@@ -84,10 +84,13 @@ export async function startApp({ channel: given = null, env = process.env, start
       dropTimer.unref?.();
     }
   });
-  if (start && cfg.channel !== 'off') await channel.start();
-  startOutbox(cfg.testMode ? 50 : 3000); startScheduler(cfg.testMode ? 100 : cfg.tickMs); pump();
+  // 1.1.34: WhatsApp/SimpleSender pollers start BEFORE the Google Messages browser —
+  // a slow or hung browser launch must never leave WhatsApp with no poller (FLS live:
+  // token tested fine by direct poll, but his hi never arrived).
   startWhatsapp();   // 1.1.24: one poll loop per person who connected WhatsApp (admin switch inside)
   startSimplesender();   // 1.1.31: SimpleSender polling fallback (webhook is primary) + outbox drain
+  if (start && cfg.channel !== 'off') await channel.start();
+  startOutbox(cfg.testMode ? 50 : 3000); startScheduler(cfg.testMode ? 100 : cfg.tickMs); pump();
   // 1.0.2: a once-a-day update check (a badge + one text to the admin; it never installs), site request expiry
   if (!cfg.testMode) startDailyCheck((text) => { for (const p of adminPhones()) enqueueText({ toPhone: p, text, kind: 'admin' }); });
   const siteTimer = setInterval(() => { try { SITES.expire(); SITES.cleanMedia(); } catch (e) { log('sites', 'tidy failed:', e.message); } }, cfg.testMode ? 200 : 5 * 60000); siteTimer.unref?.();
