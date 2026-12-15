@@ -204,6 +204,7 @@ export const DEFAULTS = {
   google_connect_enabled: '1',                  // 1.1.4: Google connect (each person connects their own Google account) is an admin option
   allow_own_ai_keys: '1',                       // 1.1.4: people may add their OWN AI keys (the brain) and run on them instead of the system's
   google_client_id: '',                         // 1.0.8: the admin's own Google OAuth client (Connect accounts); the secret is sealed
+  google_verify_file_name: '', google_verify_file_content: '', google_verify_meta: '',   // 1.1.43: Google domain verification (HTML file / meta tag), admin-pasted
   sites_mode: 'all',                            // 1.0.2: who can build sites: all | chosen | off
   sites_approval: '0',                          // 1.0.2: 1 = the admin approves every publish too
   sites_quota_mb: '50',                         // per person: workspace + published sites

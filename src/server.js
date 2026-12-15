@@ -143,6 +143,7 @@ on('GET', /^\/api\/integrations$/, async () => ({ google: INTEG.googleSetup(), g
   google_login_enabled: INTEG.googleLoginEnabled(), google_login_ready: INTEG.googleLoginReady(),
   google_login_shown: portal.loginMethods().google, email_allowed: portal.emailAllowed() }));   // 1.1.25; 1.1.31 shown = email on + mail + key
 on('POST', /^\/api\/integrations\/google$/, async (req, { b }) => ({ google: INTEG.setGoogleClient(b || {}) }));
+on('POST', /^\/api\/integrations\/google\/verification$/, async (req, { b }) => (() => { const domain_verification = INTEG.setGoogleDomainVerification(b || {}); return { google: INTEG.googleSetup(), domain_verification }; })());   // 1.1.43
 // 1.1.0: no "My chats" from the dashboard. The admin's own chats are reached only by signing in with his phone number
 // (a code by text); the password sign-in opens the dashboard and nothing private.
 // 1.0.8: speed — where the time of the last replies went
@@ -547,6 +548,17 @@ function serveLegal(req, res, p) {
   return true;
 }
 
+// 1.1.43: Google domain-verification HTML file (no login — Google fetches it).
+// Serves the admin-pasted file name + exact content at the site root.
+function serveGoogleVerification(req, res, p) {
+  let v; try { v = INTEG.googleDomainVerification(); } catch { return false; }   // DB not open yet (boot)
+  if (!v.file_name || p !== '/' + v.file_name) return false;
+  const body = Buffer.from(v.file_content);
+  send(res, 200, req.method === 'HEAD' ? Buffer.alloc(0) : body,
+    { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+  return true;
+}
+
 // ---------- static ----------
 function serveStatic(req, res, p) {
   // 1.1.28: the admin login/dashboard lives at /admin (same page; the page itself shows
@@ -560,6 +572,13 @@ function serveStatic(req, res, p) {
   // 1.0.3: every page asks for its files with ?v=<version>, so a phone can never mix a new page with an old cached
   // style, script or logo (1.0.2 on a phone showed the old logo full width and an old "Checking…").
   if (ext === '.html' || ext === '.webmanifest' || ext === '.js') body = Buffer.from(body.toString('utf8').replaceAll('__V__', encodeURIComponent(VERSION)));
+  // 1.1.43: Google domain-verification meta tag on the homepage head.
+  if (rel === 'index.html') {
+    try { const code = INTEG.googleDomainVerification().meta_code;
+      if (code) body = Buffer.from(body.toString('utf8').replace(/<meta charset="utf-8">/i,
+        '<meta charset="utf-8">\n<meta name="google-site-verification" content="' + escHtml(code) + '">'));
+    } catch {}   // DB not open yet (boot): homepage still loads, meta appears once booted
+  }
   send(res, 200, body, { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' ? 'no-store' : 'no-cache' });
   return true;
 }
@@ -575,6 +594,7 @@ export function handler() {
         // "starting" they can retry — instead of the Bad Gateway the proxy showed for the whole launch,
         // on every restart and every update, forever if the launch hung.
         if (url.pathname === '/healthz') return send(res, 200, { ok: true, starting: true, product: PRODUCT, version: VERSION });
+        if ((req.method === 'GET' || req.method === 'HEAD') && serveGoogleVerification(req, res, url.pathname)) return;   // 1.1.43
         if ((req.method === 'GET' || req.method === 'HEAD') && serveLegal(req, res, url.pathname)) return;   // 1.1.41: public even while starting
         if (req.method === 'GET' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/oauth/') && !/^\/(sites|preview|m)(\/|$)/.test(url.pathname)) { if (serveStatic(req, res, url.pathname)) return; }
         return send(res, 503, { error: 'starting' }, { 'Retry-After': '2' });
@@ -585,6 +605,7 @@ export function handler() {
         const nf = Buffer.from(notFoundPage(url.pathname, null)); res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': nf.length, 'Content-Security-Policy': SANDBOX }); return res.end(nf);
       }
       if (req.method === 'GET' && url.pathname === '/admin/') { res.writeHead(302, { Location: '/admin', 'Cache-Control': 'no-store' }); return res.end(); }   // 1.1.28
+      if ((req.method === 'GET' || req.method === 'HEAD') && serveGoogleVerification(req, res, url.pathname)) return;   // 1.1.43: verification file, no login
       if ((req.method === 'GET' || req.method === 'HEAD') && serveLegal(req, res, url.pathname)) return;   // 1.1.41: /privacy + /terms, no login
       if (req.method === 'GET' && !url.pathname.startsWith('/api/') && url.pathname !== '/healthz' && !url.pathname.startsWith('/oauth/')) { if (serveStatic(req, res, url.pathname)) return; return send(res, 404, 'Not found'); }
       const r = routes.find(x => x.method === req.method && x.re.test(url.pathname));

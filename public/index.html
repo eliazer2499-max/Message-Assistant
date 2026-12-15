@@ -447,6 +447,22 @@
           <div class="copyrow"><span>Authorized redirect URI</span><code id="gRedirect">…</code><button type="button" class="small" data-copy="gRedirect">Copy</button></div>
         </div>
         <p class="muted small">One redirect URI serves both Sign in with Google and Connect Google. The privacy and terms pages are public (no login) and show the same text people agree to — edit them in Settings → Terms &amp; privacy.</p>
+        <h3>Google domain verification</h3>
+        <p class="muted small">Google asks you to prove this domain is yours (for the authorized domain / Search Console). You do <b>not</b> upload anything yourself — paste what Google gives you here, save, then press <b>Verify</b> in Google. Use <b>one</b> of the two ways:</p>
+        <ol class="steps">
+          <li><b>HTML file:</b> in Google, choose the HTML file option. Google shows a file name like <code>google123abc.html</code> and one line of content. Paste both below and Save. Then open the test address shown — you should see that one line. Go back to Google and press Verify.</li>
+          <li><b>Meta tag:</b> in Google, choose the HTML tag option. Paste the whole tag Google shows (or just its code) below and Save — it is added to the home page for you. Then press Verify in Google.</li>
+          <li><b>Or DNS:</b> Google also offers a TXT record — that one goes in Cloudflare (DNS → Add record → TXT, paste Google's value), not here. Any one way is enough.</li>
+        </ol>
+        <p id="gVerifyState" class="state muted">No verification saved yet</p>
+        <div class="fieldgrid">
+          <label>Verification file name<input id="gVerifyName" placeholder="google123abc.html" autocomplete="off"></label>
+          <label>Verification file content<input id="gVerifyContent" placeholder="google-site-verification: google123abc.html" autocomplete="off"></label>
+        </div>
+        <label>Meta tag (or just its code)<input id="gVerifyMeta" placeholder="&lt;meta name=&quot;google-site-verification&quot; content=&quot;…&quot;&gt;" autocomplete="off"></label>
+        <p class="muted small hidden" id="gVerifyUrlRow">Test it: <a id="gVerifyUrl" href="#" target="_blank" rel="noopener"></a></p>
+        <div class="row"><button class="primary" id="gVerifySave" type="button">Save verification</button><button id="gVerifyRemove" type="button">Remove</button></div>
+        <p id="gVerifyMsg" class="msg"></p>
         <h3>APIs to enable in Google Cloud</h3>
         <p class="muted small">Menu → <b>APIs &amp; Services → Library</b>, enable each of these. Connect Google manages Calendar, Drive, Contacts, Tasks, YouTube, Sheets and Docs for the person who connected — <b>not Gmail</b> (left out on purpose: Gmail is a restricted scope and can require a paid security assessment).</p>
         <div class="copyrows">

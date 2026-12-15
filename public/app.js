@@ -705,6 +705,7 @@ async function loadGoogle() {
     $('#gSecret').placeholder = g.has_secret ? '(saved — paste a new one to change)' : 'paste the Client secret';
     $('#gState').textContent = g.ready ? `Key saved ✓ · ${g.connected} Google account${g.connected === 1 ? '' : 's'} connected` : 'No key yet — paste the Client ID and secret below';
     $('#gState').className = 'state ' + (g.ready ? 'ok' : 'muted');
+    showGoogleVerification(g.domain_verification || {});
     $('#gHttps').textContent = g.https ? '' : 'Note: Google only accepts a redirect address that starts with https:// (your dashboard address). Open the dashboard through its https address so this matches.';
   } catch {}
 }
@@ -739,6 +740,45 @@ $('#gSave').onclick = async () => {
     loadGoogle();
   } catch (er) { say(er.message, false); }
 };
+// 1.1.43: Google domain verification — paste file name/content or meta tag,
+// save with working state + result popup (never silent), removable.
+function showGoogleVerification(v) {
+  if (!$('#gVerifyName')) return;
+  $('#gVerifyName').value = v.file_name || '';
+  $('#gVerifyContent').value = v.file_content || '';
+  $('#gVerifyMeta').value = v.meta_code || '';
+  const parts = [];
+  if (v.file_name) parts.push('HTML file saved ✓ (' + v.file_name + ')');
+  if (v.meta_code) parts.push('Meta tag saved ✓ (on the home page)');
+  $('#gVerifyState').textContent = parts.length ? parts.join(' · ') + ' — now press Verify in Google' : 'No verification saved yet';
+  $('#gVerifyState').className = 'state ' + (parts.length ? 'ok' : 'muted');
+  const row = $('#gVerifyUrlRow');
+  if (v.file_url) { $('#gVerifyUrl').textContent = v.file_url; $('#gVerifyUrl').href = '/' + v.file_name; row.classList.remove('hidden'); }
+  else row.classList.add('hidden');
+}
+$('#gVerifySave').onclick = () => busy($('#gVerifySave'), 'Saving…', async () => {
+  const say = (t, ok) => { $('#gVerifyMsg').textContent = t; $('#gVerifyMsg').className = 'msg ' + (ok ? 'ok' : 'err'); };
+  try {
+    const r = await POST('/api/integrations/google/verification', {
+      file_name: $('#gVerifyName').value, file_content: $('#gVerifyContent').value, meta: $('#gVerifyMeta').value });
+    showGoogleVerification(r.domain_verification || {});
+    const v = r.domain_verification || {};
+    const what = [v.file_name ? 'the HTML file at ' + v.file_url : '', v.meta_code ? 'the meta tag on the home page' : ''].filter(Boolean).join(' and ');
+    say(what ? 'Saved ✓ Google can now read ' + what + '.' : 'Saved — verification is empty.', true);
+    showResult('Verification saved ✓', what
+      ? 'Google can now read ' + what + '.\n\nGo back to Google and press Verify.'
+      : 'No verification file or meta tag is saved. Paste what Google gave you, then Save again.', !!what);
+  } catch (er) { say(er.message, false); showResult('Could not save verification', er.message, false); }
+});
+$('#gVerifyRemove').onclick = () => busy($('#gVerifyRemove'), 'Removing…', async () => {
+  try {
+    const r = await POST('/api/integrations/google/verification', { file_name: '', file_content: '', meta: '' });
+    showGoogleVerification(r.domain_verification || {});
+    $('#gVerifyMsg').textContent = 'Removed. The verification file and meta tag are gone.';
+    $('#gVerifyMsg').className = 'msg ok';
+    showResult('Verification removed', 'The HTML file and meta tag are no longer served. If Google already verified the domain, keep in mind Google re-checks from time to time — leaving the verification in place is safer.', true);
+  } catch (er) { showResult('Could not remove', er.message, false); }
+});
 async function loadSpeed() {
   try {
     const d = await GET('/api/speed');

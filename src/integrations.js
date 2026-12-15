@@ -11,7 +11,7 @@
 // silently. Other integrations: a provider is one entry in PROVIDERS.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { all, get, run, now, setting, setSecret, secret, hasSecret, audit, log, redact, rememberSecret } from './db.js';
+import { all, get, run, now, setting, setSetting, setSecret, secret, hasSecret, audit, log, redact, rememberSecret } from './db.js';
 import { cfg } from './config.js';
 import { whenRemoved, addMessage } from './users.js';
 import { enqueueText } from './outbox.js';
@@ -56,6 +56,7 @@ export function googleSetup() {
     public_url: cfg.publicUrl, homepage_url: cfg.publicUrl + '/', privacy_url: cfg.publicUrl + '/privacy',
     terms_url: cfg.publicUrl + '/terms', javascript_origin: origin,
     signin_scopes: ['openid', 'email', 'profile'], connect_scopes: CONNECT_SCOPES, apis: GOOGLE_APIS,
+    domain_verification: googleDomainVerification(),
     connected: get("SELECT COUNT(*) AS n FROM connections WHERE provider='google' AND status='connected'").n };
 }
 export function setGoogleClient({ client_id, client_secret }, actor = 'admin') {
@@ -68,6 +69,64 @@ export function setGoogleClient({ client_id, client_secret }, actor = 'admin') {
   if (client_secret) { const v = String(client_secret).trim(); if (v.length < 10) throw Object.assign(new Error('That secret looks too short.'), { status: 400 }); setSecret(SEC_CLIENT, v); rememberSecret(v); }
   audit(actor, 'google.client', client_secret ? 'Client ID and secret saved' : 'Client ID saved');
   return googleSetup();
+}
+
+// ---------- 1.1.43: Google domain verification (HTML file / meta tag) ----------
+// FLS: "How do I add the html for Google verification?" Google (Search Console /
+// Auth Platform authorized domain) proves domain ownership one of three ways:
+// an HTML file google<hash>.html at the site root with exact content, a
+// <meta name="google-site-verification"> tag on the homepage, or a DNS TXT
+// record (that one lives in Cloudflare, not here). The admin pastes what
+// Google gave him in Settings -> Google; the server serves it. These values
+// are public by design (Google fetches them without login), so plain settings.
+export const GOOGLE_VERIFY_FILE_RE = /^google[0-9A-Za-z_-]+\.html$/;
+export function googleDomainVerification() {
+  const file_name = String(setting('google_verify_file_name') || '').trim();
+  const file_content = String(setting('google_verify_file_content') || '');
+  const meta_code = String(setting('google_verify_meta') || '').trim();
+  return { file_name, file_content,
+    file_url: file_name ? cfg.publicUrl + '/' + file_name : '',
+    meta_code,
+    meta_tag: meta_code ? `<meta name="google-site-verification" content="${meta_code}">` : '' };
+}
+const verifyError = (m) => Object.assign(new Error(m), { status: 400 });
+export function setGoogleDomainVerification({ file_name, file_content, meta } = {}, actor = 'admin') {
+  // Validate EVERYTHING before saving anything, so a bad paste changes nothing.
+  let name, content, code;
+  if (file_name !== undefined || file_content !== undefined) {
+    name = String(file_name ?? '').trim();
+    content = String(file_content ?? '').trim();
+    // Accept a pasted full address/path and keep just the file name.
+    if (name.includes('/')) name = name.split('/').filter(Boolean).pop() || '';
+    // Content alone ("google-site-verification: googleHASH.html") names the file.
+    if (!name && content) { const m = content.match(/google[0-9A-Za-z_-]+\.html/); if (m) name = m[0]; }
+    if (name && !GOOGLE_VERIFY_FILE_RE.test(name))
+      throw verifyError('The verification file name must look like google123abc.html — copy it exactly from Google (it starts with "google" and ends with ".html"). Nothing was saved.');
+    if (name && !content) content = 'google-site-verification: ' + name;   // the standard content Google puts in the file
+    if (content && !name)
+      throw verifyError('Paste the verification file name too (it looks like google123abc.html). Nothing was saved.');
+    if (name && content && !new RegExp('^google-site-verification:\\s*' + name.replace('.', '\\.') + '$').test(content))
+      throw verifyError('The verification file content must be the one line Google shows for this file: google-site-verification: ' + name + ' — paste it exactly, or leave the content box empty and it is filled in for you. Nothing was saved.');
+  }
+  if (meta !== undefined) {
+    code = String(meta ?? '').trim();
+    const m = code.match(/content\s*=\s*["']([^"']+)["']/i);   // whole meta tag pasted: keep the code
+    if (m) code = m[1].trim();
+    if (code && !/^[0-9A-Za-z_-]{10,200}$/.test(code))
+      throw verifyError('That does not look like a google-site-verification code. Paste the whole meta tag Google shows, or just its content code. Nothing was saved.');
+  }
+  const saved = [];
+  if (name !== undefined) {
+    setSetting('google_verify_file_name', name);
+    setSetting('google_verify_file_content', name ? content : '');
+    saved.push(name ? 'HTML file ' + name : 'HTML file removed');
+  }
+  if (code !== undefined) {
+    setSetting('google_verify_meta', code);
+    saved.push(code ? 'meta tag saved' : 'meta tag removed');
+  }
+  if (saved.length) audit(actor, 'google.domain_verification', saved.join('; '));
+  return googleDomainVerification();
 }
 
 // 1.1.4 (corrected): Google connect is per person — everyone connects their OWN Google account — and the
