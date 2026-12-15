@@ -9,7 +9,7 @@ import * as B from '../browser.js';
 import { SITE_TOOLS } from './sites.js';
 import { MEDIA_TOOLS } from './media.js';
 import * as VAULT from '../vault.js';
-import { allowed as sitesAllowed } from '../sites.js';
+import { allowed as sitesAllowed, saveMedia } from '../sites.js';
 import { userById } from '../users.js';
 import * as orders from '../orders.js';   // 1.1.26: order confirmation gate
 import * as INTEG from '../integrations.js';
@@ -299,16 +299,115 @@ export const TOOLS = [
       if (a.timezone) { try { new Date().toLocaleString('en-US', { timeZone: a.timezone }); } catch { return { error: 'Unknown timezone; use one like America/New_York' }; } }
       return { saved: setUserSettings(ctx.userId, a) };
     } },
-  // 1.0.8: his own connected Google account (read only). Only offered when he connected one on his page.
-  { name: 'google_calendar_upcoming', google: true, description: "This person's own upcoming Google Calendar events (read only). Use for \"what's on my calendar\", \"am I free tomorrow\".",
+  // 1.1.42: his own connected Google account, FULL management (no Gmail — FLS left it
+  // out). Reads answer right away; every change asks the person YES first and the
+  // server executes it after YES (google_actions) — the brain cannot change anything
+  // silently. Only offered when he connected Google on his page.
+  { name: 'google_calendar_upcoming', google: true, description: "This person's own upcoming Google Calendar events, with event ids. Use for \"what's on my calendar\", \"am I free tomorrow\".",
     params: { days: N('How many days ahead (1-60, default 7)') },
     run: async ({ days }, ctx) => ({ events: await INTEG.calendarUpcoming(ctx.userId, { days: days || 7 }) }) },
-  { name: 'gmail_recent', google: true, description: "This person's own Gmail (read only): recent or matching emails with sender, subject, date and a short snippet. query uses Gmail search words (e.g. 'is:unread', 'from:amazon', 'newer_than:2d').",
-    params: { query: S('Gmail search words, default in:inbox'), max: N('How many (1-15, default 8)') },
-    run: async ({ query, max }, ctx) => ({ emails: await INTEG.gmailRecent(ctx.userId, { query, max: max || 8 }) }) },
-  { name: 'drive_find', google: true, description: "Find files in this person's own Google Drive by name (read only): names, type, date and link.",
+  { name: 'google_calendar_create', google: true, description: 'Add an event to this person\'s Google Calendar. Sends them a confirmation question first; the event is created only after they reply YES. Give ISO start/end with timezone offset (call current_time if unsure).',
+    params: { title: S('Event title'), start: S('ISO start, e.g. 2026-12-20T10:00:00+02:00'), end: S('ISO end'), where: S('Place (optional)'), description: S('Notes (optional)') }, required: ['title', 'start', 'end'],
+    run: async (a, ctx) => googleAsk(ctx, `Add to your Google Calendar: "${a.title}" from ${a.start} to ${a.end}${a.where ? ' at ' + a.where : ''}.`,
+      { kind: 'calendar_create', title: a.title, start: a.start, end: a.end, where: a.where, description: a.description }) },
+  { name: 'google_calendar_update', google: true, description: 'Change an event on this person\'s Google Calendar (event_id from google_calendar_upcoming). Confirmation question first; changed only after YES.',
+    params: { event_id: S('Event id'), title: S('New title (optional)'), start: S('New ISO start (optional)'), end: S('New ISO end (optional)'), where: S('New place (optional)') }, required: ['event_id'],
+    run: async (a, ctx) => googleAsk(ctx, `Change your calendar event ${a.title ? '"' + a.title + '"' : a.event_id}${a.start ? ' to start ' + a.start : ''}${a.where ? ' at ' + a.where : ''}.`,
+      { kind: 'calendar_update', event_id: a.event_id, title: a.title, start: a.start, end: a.end, where: a.where }) },
+  { name: 'google_calendar_delete', google: true, description: 'Delete an event from this person\'s Google Calendar (event_id from google_calendar_upcoming). Confirmation question first; deleted only after YES.',
+    params: { event_id: S('Event id'), title: S('Event title, so the person knows which one') }, required: ['event_id'],
+    run: async (a, ctx) => googleAsk(ctx, `Delete from your Google Calendar: "${a.title || a.event_id}".`,
+      { kind: 'calendar_delete', event_id: a.event_id, title: a.title }) },
+  { name: 'drive_find', google: true, description: "Find files in this person's own Google Drive by name: names, ids, type, date, size. Answer in full in chat; do not send links unless asked.",
     params: { name: S('Part of the file name (empty = newest files)') },
-    run: async ({ name }, ctx) => ({ files: await INTEG.driveFind(ctx.userId, { name }) }) }
+    run: async ({ name }, ctx) => ({ files: await INTEG.driveFind(ctx.userId, { name }) }) },
+  { name: 'drive_download', google: true, description: 'Send this person a file from their own Google Drive as an attachment in this chat (never a link). file_id from drive_find. Google Docs/Sheets come as text/CSV.',
+    params: { file_id: S('Drive file id from drive_find') }, required: ['file_id'],
+    run: async ({ file_id }, ctx) => {
+      const f = await INTEG.driveDownload(ctx.userId, file_id);
+      const ext = (f.name.match(/\.([\w]{1,8})$/)?.[1] || (f.mime === 'text/plain' ? 'txt' : f.mime === 'text/csv' ? 'csv' : 'bin')).toLowerCase();
+      const media = saveMediaFile(ctx, f.buf, ext, f.name.includes('.') ? f.name : f.name + '.' + ext);
+      return { sent_as_attachment: f.name, size_kb: Math.round(f.buf.length / 1024), note: 'The file itself is attached right after your answer. Tell them in one short line what it is; do NOT send any link.' };
+    } },
+  { name: 'drive_upload', google: true, description: 'Upload a file this person sent here (or one you made for them, in My Stuff) to their Google Drive. Confirmation question first; uploaded only after YES. file_name = the name as they sent it / as in My Stuff.',
+    params: { file_name: S('Name of the file here'), name: S('Name to save in Drive (optional)'), folder_id: S('Drive folder id (optional)') }, required: ['file_name'],
+    run: async (a, ctx) => { const m = INTEG.findUserMedia(ctx.userId, a.file_name);
+      if (!m) return { error: `I cannot find a file called "${a.file_name}" here. Ask them to send the file in this chat first.` };
+      return googleAsk(ctx, `Upload "${a.name || m.name}" to your Google Drive.`,
+        { kind: 'drive_upload', media_token: m.token, name: a.name || m.name, mime: m.mime, folder_id: a.folder_id }); } },
+  { name: 'drive_create_folder', google: true, description: 'Create a folder in this person\'s Google Drive. Confirmation question first; created only after YES.',
+    params: { name: S('Folder name') }, required: ['name'],
+    run: async (a, ctx) => googleAsk(ctx, `Create a folder in your Google Drive: "${a.name}".`, { kind: 'drive_create_folder', name: a.name }) },
+  { name: 'drive_delete', google: true, description: 'Move a file in this person\'s Google Drive to trash (file_id from drive_find). Confirmation question first; only after YES.',
+    params: { file_id: S('Drive file id'), name: S('File name, so the person knows which one') }, required: ['file_id'],
+    run: async (a, ctx) => googleAsk(ctx, `Move to your Drive trash: "${a.name || a.file_id}".`, { kind: 'drive_delete', file_id: a.file_id, name: a.name }) },
+  { name: 'contacts_search', google: true, description: "Search this person's own Google Contacts by name/phone/email (empty query = recent contacts). Answer with the numbers/emails in full in chat.",
+    params: { query: S('Name or part of it (empty = recent)') },
+    run: async ({ query }, ctx) => ({ contacts: await INTEG.contactsSearch(ctx.userId, { query }) }) },
+  { name: 'contacts_add', google: true, description: 'Add a contact to this person\'s Google Contacts. Confirmation question first; added only after YES.',
+    params: { name: S('Full name'), phone: S('Phone number (optional)'), email: S('Email (optional)') }, required: ['name'],
+    run: async (a, ctx) => googleAsk(ctx, `Add to your Google Contacts: ${a.name}${a.phone ? ', ' + a.phone : ''}${a.email ? ', ' + a.email : ''}.`,
+      { kind: 'contacts_add', name: a.name, phone: a.phone, email: a.email }) },
+  { name: 'contacts_update', google: true, description: 'Change a contact in this person\'s Google Contacts (resource_name from contacts_search). Confirmation question first; changed only after YES.',
+    params: { resource_name: S('Contact resource name from contacts_search'), name: S('New name (optional)'), phone: S('New phone (optional)'), email: S('New email (optional)') }, required: ['resource_name'],
+    run: async (a, ctx) => googleAsk(ctx, `Update your Google Contact ${a.name || a.resource_name}${a.phone ? ' — phone ' + a.phone : ''}${a.email ? ' — email ' + a.email : ''}.`,
+      { kind: 'contacts_update', resource_name: a.resource_name, name: a.name, phone: a.phone, email: a.email }) },
+  { name: 'tasks_lists', google: true, description: "This person's Google Tasks lists (ids and titles).",
+    params: {}, run: async (_, ctx) => ({ lists: await INTEG.tasksLists(ctx.userId) }) },
+  { name: 'tasks_list', google: true, description: "Tasks in one of this person's Google Tasks lists (default: their first list), with task ids and status.",
+    params: { list_id: S('List id from tasks_lists (optional)') },
+    run: async ({ list_id }, ctx) => INTEG.tasksList(ctx.userId, { list_id }) },
+  { name: 'tasks_add', google: true, description: 'Add a task to this person\'s Google Tasks. Confirmation question first; added only after YES.',
+    params: { title: S('Task title'), list_id: S('List id (optional, default first list)'), notes: S('Notes (optional)'), due: S('Due date ISO (optional)') }, required: ['title'],
+    run: async (a, ctx) => googleAsk(ctx, `Add to your Google Tasks: "${a.title}"${a.due ? ' (due ' + a.due + ')' : ''}.`,
+      { kind: 'tasks_add', title: a.title, list_id: a.list_id, notes: a.notes, due: a.due }) },
+  { name: 'tasks_complete', google: true, description: 'Mark a Google Task done (list_id + task_id from tasks_list). Confirmation question first; only after YES.',
+    params: { list_id: S('List id'), task_id: S('Task id'), title: S('Task title, so the person knows which one') }, required: ['list_id', 'task_id'],
+    run: async (a, ctx) => googleAsk(ctx, `Mark done in your Google Tasks: "${a.title || a.task_id}".`,
+      { kind: 'tasks_complete', list_id: a.list_id, task_id: a.task_id, title: a.title }) },
+  { name: 'tasks_delete', google: true, description: 'Delete a Google Task (list_id + task_id from tasks_list). Confirmation question first; only after YES.',
+    params: { list_id: S('List id'), task_id: S('Task id'), title: S('Task title') }, required: ['list_id', 'task_id'],
+    run: async (a, ctx) => googleAsk(ctx, `Delete from your Google Tasks: "${a.title || a.task_id}".`,
+      { kind: 'tasks_delete', list_id: a.list_id, task_id: a.task_id, title: a.title }) },
+  { name: 'youtube_search_api', google: true, description: "Search YouTube with this person's connected Google account (official YouTube search): titles, channels, dates, video ids. For sending them audio, youtube_audio is still the tool.",
+    params: { query: S('What to search for') }, required: ['query'],
+    run: async ({ query }, ctx) => ({ videos: await INTEG.youtubeSearch(ctx.userId, { query }) }) },
+  { name: 'youtube_channel', google: true, description: "This person's own YouTube channel: title, subscribers, video count, views.",
+    params: {}, run: async (_, ctx) => INTEG.youtubeChannel(ctx.userId) },
+  { name: 'youtube_my_videos', google: true, description: "Videos on this person's own YouTube channel, newest first.",
+    params: {}, run: async (_, ctx) => INTEG.youtubeMyVideos(ctx.userId) },
+  { name: 'youtube_upload', google: true, description: 'Upload a video file this person sent here (or in My Stuff) to THEIR YouTube channel. Confirmation question first (title + privacy); uploaded only after YES. Default privacy private — ask them if unsure.',
+    params: { file_name: S('Name of the video file here'), title: S('Video title'), description: S('Description (optional)'), privacy: S('private (default), unlisted or public') }, required: ['file_name', 'title'],
+    run: async (a, ctx) => { const m = INTEG.findUserMedia(ctx.userId, a.file_name);
+      if (!m) return { error: `I cannot find a video file called "${a.file_name}" here. Ask them to send the video in this chat first.` };
+      const privacy = ['private', 'unlisted', 'public'].includes(a.privacy) ? a.privacy : 'private';
+      return googleAsk(ctx, `Upload to your YouTube channel: "${a.title}" (${privacy}).`,
+        { kind: 'youtube_upload', media_token: m.token, title: a.title, description: a.description, privacy, mime: m.mime }); } },
+  { name: 'sheets_read', google: true, description: "Read this person's Google Sheet: without range, its title and tab names; with range (e.g. Sheet1!A1:D20), the cell values. spreadsheet_id is in the sheet address / from drive_find.",
+    params: { spreadsheet_id: S('Spreadsheet id'), range: S('Range like Sheet1!A1:D20 (optional)') }, required: ['spreadsheet_id'],
+    run: async (a, ctx) => INTEG.sheetsRead(ctx.userId, a) },
+  { name: 'sheets_append', google: true, description: 'Add rows to this person\'s Google Sheet. values = JSON array of rows, e.g. [["2026-12-15","milk",3]]. Confirmation question first; added only after YES.',
+    params: { spreadsheet_id: S('Spreadsheet id'), range: S('Range/tab, e.g. Sheet1!A1'), values: S('JSON array of rows') }, required: ['spreadsheet_id', 'values'],
+    run: async (a, ctx) => { const v = parseValues(a.values); if (v.error) return v;
+      return googleAsk(ctx, `Add ${v.values.length} row(s) to your Google Sheet (${a.range || 'A1'}): ${JSON.stringify(v.values).slice(0, 200)}`,
+        { kind: 'sheets_append', spreadsheet_id: a.spreadsheet_id, range: a.range, values: v.values }); } },
+  { name: 'sheets_update', google: true, description: 'Write cells in this person\'s Google Sheet (replaces what is in that range). values = JSON array of rows. Confirmation question first; written only after YES.',
+    params: { spreadsheet_id: S('Spreadsheet id'), range: S('Range like Sheet1!A1:B2'), values: S('JSON array of rows') }, required: ['spreadsheet_id', 'range', 'values'],
+    run: async (a, ctx) => { const v = parseValues(a.values); if (v.error) return v;
+      return googleAsk(ctx, `Write to your Google Sheet at ${a.range}: ${JSON.stringify(v.values).slice(0, 200)}`,
+        { kind: 'sheets_update', spreadsheet_id: a.spreadsheet_id, range: a.range, values: v.values }); } },
+  { name: 'docs_read', google: true, description: "Read this person's Google Doc as text (document_id from drive_find). Answer/summarize in full in chat.",
+    params: { document_id: S('Document id') }, required: ['document_id'],
+    run: async (a, ctx) => INTEG.docsRead(ctx.userId, a) },
+  { name: 'docs_create', google: true, description: 'Create a Google Doc in this person\'s account, optionally with text. Confirmation question first; created only after YES.',
+    params: { title: S('Doc title'), text: S('Text to put in it (optional)') }, required: ['title'],
+    run: async (a, ctx) => googleAsk(ctx, `Create a Google Doc: "${a.title}"${a.text ? ' with the text you gave' : ''}.`,
+      { kind: 'docs_create', title: a.title, text: a.text }) },
+  { name: 'docs_append', google: true, description: 'Add text to the end of this person\'s Google Doc. Confirmation question first; added only after YES.',
+    params: { document_id: S('Document id'), text: S('Text to add'), title: S('Doc title, so the person knows which one (optional)') }, required: ['document_id', 'text'],
+    run: async (a, ctx) => googleAsk(ctx, `Add text to your Google Doc${a.title ? ` "${a.title}"` : ''}: "${String(a.text).slice(0, 120)}"`,
+      { kind: 'docs_append', document_id: a.document_id, text: a.text, title: a.title }) }
+
 ];
 TOOLS.push(...SITE_TOOLS);     // 1.0.2
 TOOLS.push(...MEDIA_TOOLS);    // 1.1.1: extract audio from a video, media info (ffmpeg on the server)
@@ -434,6 +533,25 @@ TOOLS.push(
     } },
 );
 
+
+// 1.1.42: Google change tools only ASK. The confirmation question goes to the
+// person; on YES the server executes (integrations.decideGoogle). End the turn.
+function googleAsk(ctx, summary, action) {
+  const a = INTEG.requestGoogleConfirmation(userById(ctx.userId), { summary, action, channel: ctx?.channel || 'text', chatId: ctx?.chatId || null });
+  return { note: `Confirmation question sent (Google change #${a.id}). Nothing has changed yet and you cannot change it yourself — end your turn with one short line like "I sent you the details to confirm." The person replies YES and it is done for them; they are told the result.` };
+}
+function parseValues(v) {
+  let values = v;
+  if (typeof v === 'string') { try { values = JSON.parse(v); } catch { return { error: 'values must be a JSON array of rows, e.g. [["a","b"],["c","d"]]' }; } }
+  if (!Array.isArray(values) || !values.every(r => Array.isArray(r))) return { error: 'values must be a JSON array of rows, e.g. [["a","b"],["c","d"]]' };
+  return { values: values.slice(0, 100).map(r => r.slice(0, 26).map(x => (typeof x === 'number' || typeof x === 'boolean') ? x : String(x ?? '').slice(0, 500))) };
+}
+function saveMediaFile(ctx, buf, ext, name) {
+  const media = saveMedia(buf, { userId: ctx.userId, ext, name });
+  ctx.files = [...(ctx.files || []), { media, type: 'application/octet-stream' }];
+  return media;
+}
+
 /** The tools offered for one person (site tools only when the admin allows sites for them). */
 export function declarations(list = TOOLS, user = null) {
   const sites = user ? sitesAllowed(user) : false;
@@ -451,6 +569,7 @@ export async function execTool(name, args, ctx) {
   if (!t) return { error: `No tool named ${name}` };
   if (t.site && !sitesAllowed(userById(ctx.userId))) return { error: 'Building sites is not turned on for this person. Tell them the admin can turn it on.' };
   if (t.google && !(INTEG.googleEnabled() && INTEG.hasGoogle(ctx.userId))) return { error: 'No Google account is connected for this person. They can connect one on their web page (Connected accounts).' };
+  if (t.google && INTEG.googleNeedsReconnect(ctx.userId)) return { error: INTEG.RECONNECT_TEXT };
   if (t.vault && !VAULT.vaultEnabled()) return { error: 'The secure vault is turned off by the admin.' };
   if (t.googleLogin && !INTEG.googleLoginForSites(userById(ctx.userId))) return { error: 'Sign in with Google is not set up for this person, so it cannot be used here.' };
   try { return await t.run(args || {}, ctx); }

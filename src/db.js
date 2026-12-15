@@ -117,6 +117,12 @@ export function openDb(file) {
     summary TEXT NOT NULL, store TEXT, price_text TEXT, delivery_text TEXT, total_text TEXT,
     status TEXT NOT NULL DEFAULT 'pending_confirmation', created INTEGER, expires INTEGER,
     confirmed_at INTEGER, placed_at INTEGER, confirmation_detail TEXT)`);
+  // 1.1.42: Google full management — every change (create/edit/delete/upload) waits
+  // for the person's explicit YES, exactly like an order. The action payload is
+  // stored server-side and executed by the server on YES; the brain cannot run it.
+  db.exec(`CREATE TABLE IF NOT EXISTS google_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+    summary TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending_confirmation',
+    channel TEXT, chat_id INTEGER, created INTEGER, expires INTEGER, decided_at INTEGER, result TEXT)`);
   // 1.1.27: multiple chats per person. The DEFAULT chat is the one text & WhatsApp use.
   // Existing history becomes the first/default chat ("Main chat") — rows only gain a
   // chat_id, nothing is moved, copied or deleted. Media gains kind/direction so the

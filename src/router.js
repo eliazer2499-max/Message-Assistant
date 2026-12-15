@@ -12,6 +12,7 @@ import { PRODUCT } from './config.js';
 import { handleUserText as siteDecision, parseDecision } from './siteflow.js';
 import * as terms from './terms.js';        // 1.1.26: must agree before use
 import * as orders from './orders.js';      // 1.1.26: order YES/NO gate
+import * as INTEG from './integrations.js'; // 1.1.42: Google change YES/NO gate
 import { audioToMp3, lastConvertError } from './audioconv.js';
 import * as S from './sites.js';
 import { defaultChatId, resolveChatId, createChat } from './chats.js';   // 1.1.27: multiple chats; text & WhatsApp use the default
@@ -139,6 +140,30 @@ export async function handleIncoming(m) {
     if (/^(terms|privacy)\b/i.test(text)) { reply(user.id, terms.fullText()); return { action: 'terms_text', user }; }
     reply(user.id, terms.promptText(setting('assistant_name') || PRODUCT));
     return { action: 'terms_prompt', user };
+  }
+  // 1.1.42: a Google change waiting for YES/NO (calendar/drive/contacts/tasks/
+  // youtube/sheets/docs). On YES the server executes it and tells the result.
+  // A bare YES is the Google change's unless an order/site question also waits —
+  // then YES GOOGLE / YES ORDER says which.
+  if (text) {
+    const pendingGoogle = INTEG.pendingGoogleFor(user.id);
+    if (pendingGoogle) {
+      const d = parseDecision(text);
+      const explicit = /\bgoogle\b/i.test(text) && d;
+      const others = orders.pendingFor(user.id) || S.waitingForUser(user.id).length;
+      if (d && (explicit || !others)) {
+        addMessage(user.id, 'user_cmd', text, m.extId || null, chatId);
+        if (d.yes) reply(user.id, 'Thank you — doing it in your Google account now.');
+        const done = await INTEG.decideGoogle(user, d.yes);
+        reply(user.id, done.resultText);
+        addMessage(user.id, 'assistant', done.resultText, null, chatId);
+        return { action: d.yes ? 'google_done' : 'google_cancelled', user, googleAction: done.action };
+      }
+      if (d && others && !explicit) {
+        reply(user.id, `Two things are waiting: reply YES GOOGLE for the Google change (${pendingGoogle.summary}), or YES ORDER for the order. NO GOOGLE cancels the Google change.`);
+        return { action: 'google_which', user };
+      }
+    }
   }
   // 1.1.26: an order waiting for YES/NO. A bare YES is the order's unless a site publish
   // question is also waiting — then YES ORDER / YES S<id> says which.

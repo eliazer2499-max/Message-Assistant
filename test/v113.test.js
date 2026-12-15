@@ -26,13 +26,12 @@ const fakeG = http.createServer(async (req, res) => {
     const f = new URLSearchParams(b);
     const okPair = (f.get('client_id') === 'sys-1.apps.googleusercontent.com' && f.get('client_secret') === 'system-secret-123') || (f.get('client_id') === 'own-1.apps.googleusercontent.com' && f.get('client_secret') === 'own-secret-12345');
     if (!okPair) return j({ error: 'invalid_client' }, 401);
-    if (f.get('grant_type') === 'authorization_code') { G.tokenClient.push(f.get('client_id')); return j({ access_token: 'ya29.fake', refresh_token: '1//fake-refresh', expires_in: 1, scope: 'openid email', token_type: 'Bearer' }); }
+    if (f.get('grant_type') === 'authorization_code') { G.tokenClient.push(f.get('client_id')); return j({ access_token: 'ya29.fake', refresh_token: '1//fake-refresh', expires_in: 1, scope: 'openid email profile https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/documents', token_type: 'Bearer' }); }
     if (f.get('grant_type') === 'refresh_token') { G.refreshClient.push(f.get('client_id')); return j({ access_token: 'ya29.fake2', expires_in: 3600, token_type: 'Bearer' }); }
     return j({ error: 'unsupported_grant_type' }, 400);
   }
   if (u.pathname === '/userinfo') return j({ email: 'moshe@example.com' });
-  if (u.pathname === '/gmail/v1/users/me/messages') return j({ messages: [{ id: 'm1' }] });
-  if (u.pathname === '/gmail/v1/users/me/messages/m1') return j({ snippet: 'Hi', labelIds: [], payload: { headers: [{ name: 'From', value: 'Shop' }, { name: 'Subject', value: 'Shipped' }, { name: 'Date', value: 'today' }] } });
+  if (u.pathname === '/tasks/v1/users/@me/lists') return j({ items: [{ id: 'L1', title: 'My Tasks' }] });
   j({ error: 'nope' }, 404);
 });
 await new Promise(r => fakeG.listen(0, '127.0.0.1', r));
@@ -65,8 +64,8 @@ test('Google connect: each person connects their OWN Google account with the sys
   const fin = await INTEG.finishGoogle({ code: 'any', state: st.state });
   assert.equal(fin.account, 'moshe@example.com');
   assert.deepEqual(G.tokenClient, ['sys-1.apps.googleusercontent.com'], 'the code was exchanged with the system client');
-  const mail = await INTEG.gmailRecent(u.id);           // access token is already "expired" (expires_in 1) → refresh with the system client
-  assert.equal(mail.length, 1);
+  const lists = await INTEG.tasksLists(u.id);           // access token is already "expired" (expires_in 1) → refresh with the system client
+  assert.equal(lists.length, 1); assert.equal(lists[0].title, 'My Tasks');
   assert.deepEqual(G.refreshClient, ['sys-1.apps.googleusercontent.com']);
   // the admin option off: connect refuses, the page hides the card (google_enabled=false)
   db.setSetting('google_connect_enabled', '0');

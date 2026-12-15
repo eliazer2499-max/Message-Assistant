@@ -62,7 +62,7 @@ export async function askUser(r, { picSent = false, channel = 'text' } = {}) {
 // ---------- YES / NO ----------
 const YES = new Set(['yes', 'y', 'yeah', 'yep', 'yup', 'sure', 'ok', 'okay', 'approve', 'approved', 'publish', 'confirm', 'confirmed']);
 const NO = new Set(['no', 'n', 'nope', 'cancel', 'reject', 'deny', 'refuse', 'dont', 'stop']);
-const FILL = new Set(['please', 'pls', 'publish', 'it', 'go', 'ahead', 'do', 'thanks', 'thank', 'you', 'now', 'live', 'put', 'online', 'site', 'the', 'not', 'dont', 'yes', 'ok', 'sure']);
+const FILL = new Set(['please', 'pls', 'publish', 'it', 'go', 'ahead', 'do', 'thanks', 'thank', 'you', 'now', 'live', 'put', 'online', 'site', 'the', 'not', 'dont', 'yes', 'ok', 'sure', 'order', 'google']);
 /** "YES", "yes please", "Yes S12", "no thanks" → { yes, id } ; anything else → null. */
 export function parseDecision(text) {
   const first = String(text || '').split(/\r?\n/)[0].toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9#\s]/g, ' ').trim();

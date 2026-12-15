@@ -16,7 +16,7 @@ const fakeG = http.createServer(async (req, res) => {
   if (u.pathname === '/token') {
     const f = new URLSearchParams(b);
     if (f.get('client_secret') !== 'test-secret-1234567') return j({ error: 'invalid_client' }, 401);
-    if (f.get('grant_type') === 'authorization_code') { if (f.get('code') !== 'good-code') return j({ error: 'invalid_grant' }, 400); G.tokens++; return j({ access_token: 'ya29.fake-access-' + G.tokens, refresh_token: '1//fake-refresh-token', expires_in: 1, scope: 'openid email gmail.readonly', token_type: 'Bearer' }); }
+    if (f.get('grant_type') === 'authorization_code') { if (f.get('code') !== 'good-code') return j({ error: 'invalid_grant' }, 400); G.tokens++; return j({ access_token: 'ya29.fake-access-' + G.tokens, refresh_token: '1//fake-refresh-token', expires_in: 1, scope: 'openid email profile https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/documents', token_type: 'Bearer' }); }
     if (f.get('grant_type') === 'refresh_token') { G.refreshes++; return j({ access_token: 'ya29.fake-access-r' + G.refreshes, expires_in: 3600 }); }
     return j({ error: 'unsupported_grant_type' }, 400);
   }
@@ -25,8 +25,7 @@ const fakeG = http.createServer(async (req, res) => {
   const auth = req.headers.authorization || '';
   if (!/^Bearer ya29\.fake-access-/.test(auth)) return j({ error: { message: 'no token' } }, 401);
   if (u.pathname === '/calendar/v3/calendars/primary/events') return j({ items: [{ summary: 'Dentist', start: { dateTime: '2026-11-13T10:00:00-05:00' }, end: { dateTime: '2026-11-13T11:00:00-05:00' }, location: 'Main St' }] });
-  if (u.pathname === '/gmail/v1/users/me/messages') return j({ messages: [{ id: 'm1' }] });
-  if (u.pathname === '/gmail/v1/users/me/messages/m1') return j({ snippet: 'Your order shipped', labelIds: ['UNREAD'], payload: { headers: [{ name: 'From', value: 'Shop <s@shop.com>' }, { name: 'Subject', value: 'Shipped!' }, { name: 'Date', value: 'Thu, 12 Nov 2026' }] } });
+  if (u.pathname === '/people/v1/people:searchContacts') return j({ results: [{ person: { resourceName: 'people/c1', names: [{ displayName: 'David Levi' }], phoneNumbers: [{ value: '050-1234567' }], emailAddresses: [{ value: 'david@example.com' }] } }] });
   if (u.pathname === '/drive/v3/files') return j({ files: [{ name: 'Budget 2026', mimeType: 'application/vnd.google-apps.spreadsheet', modifiedTime: '2026-11-01T00:00:00Z', webViewLink: 'https://docs.example/x' }] });
   if (u.pathname === '/html/') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<a class="result__a" href="https://example.com/a">A result</a><a class="result__snippet">snippet</a>'); }
   j({ error: 'nope' }, 404);
@@ -149,7 +148,7 @@ test('the admin signs in by phone like anyone and sees his chats; admin itself o
   assert.notEqual((await d.get('/api/u/me')).data.signed_in, true, 'the dashboard sign-in does not open his own chats');
 });
 
-test('Connect accounts: admin adds his Google client; the person connects Google; the assistant reads it (read only); disconnect', async () => {
+test('Connect accounts: admin adds his Google client; the person connects Google (full management, no Gmail); disconnect', async () => {
   const c = pc;
   let me = (await c.get('/api/u/me')).data;
   assert.equal(me.google_ready, false);
@@ -163,7 +162,7 @@ test('Connect accounts: admin adds his Google client; the person connects Google
   const au = new URL(st.url);
   assert.equal(au.searchParams.get('client_id'), '123456789012-abc.apps.googleusercontent.com');
   assert.equal(au.searchParams.get('redirect_uri'), 'https://msg.example.com/oauth/google/callback');
-  assert.match(au.searchParams.get('scope'), /gmail\.readonly/); assert.doesNotMatch(au.searchParams.get('scope'), /gmail\.send|gmail\.modify|auth\/calendar(\s|$)|auth\/drive(\s|$)/);
+  assert.equal(au.searchParams.get('scope'), INTEG.CONNECT_SCOPES.join(' ')); assert.doesNotMatch(au.searchParams.get('scope'), /gmail/);
   assert.equal(au.searchParams.get('access_type'), 'offline');
   // a wrong / old state does nothing
   let cb = await fetch(base + '/oauth/google/callback?code=good-code&state=forged', { redirect: 'manual' });
@@ -177,15 +176,15 @@ test('Connect accounts: admin adds his Google client; the person connects Google
   assert.equal(raw.includes('fake-refresh-token') || raw.includes('test-secret-1234567'), false);
   // the AI gets the Google tools only for him, and they read
   assert.ok(TOOLS.every(Boolean), 'no holes in the tool list');
-  assert.ok(declarations(undefined, users.userById(u.id)).some(t => t.name === 'gmail_recent'));
+  assert.ok(declarations(undefined, users.userById(u.id)).some(t => t.name === 'contacts_search'));
   const other = users.userByPhone(ADMIN);
-  assert.equal(declarations(undefined, other).some(t => t.name === 'gmail_recent'), false, 'not for someone who did not connect');
-  assert.match(String((await execTool('gmail_recent', {}, { userId: other.id })).error), /No Google account/);
+  assert.equal(declarations(undefined, other).some(t => t.name === 'contacts_search'), false, 'not for someone who did not connect');
+  assert.match(String((await execTool('contacts_search', {}, { userId: other.id })).error), /No Google account/);
   await sleep(1100);          // the first access token (1 s) runs out: it is refreshed by itself
   const cal = await execTool('google_calendar_upcoming', { days: 3 }, { userId: u.id });
   assert.equal(cal.events[0].title, 'Dentist'); assert.equal(G.refreshes, 1);
-  const mail = await execTool('gmail_recent', { query: 'is:unread' }, { userId: u.id });
-  assert.equal(mail.emails[0].subject, 'Shipped!'); assert.equal(mail.emails[0].unread, true);
+  const contacts = await execTool('contacts_search', { query: 'David' }, { userId: u.id });
+  assert.equal(contacts.contacts[0].name, 'David Levi'); assert.equal(contacts.contacts[0].phones[0], '050-1234567');
   const files = await execTool('drive_find', { name: 'Budget' }, { userId: u.id });
   assert.equal(files.files[0].name, 'Budget 2026');
   // disconnect: revoked at Google and gone here

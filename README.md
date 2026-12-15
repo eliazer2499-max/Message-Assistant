@@ -104,7 +104,7 @@ sudo messageassistant uninstall       # keeps data; add --purge to delete it
 
 ## Your page: chats and connected accounts (1.0.8)
 Everyone (people and the admin) signs in at `/me` with their phone number and a 6-digit code by text. They see all their chats with the assistant (day by day, "Show earlier messages" goes back to the start) and can chat from there.
-**Connected accounts → Connect Google** lets each person connect their own Google account, read only (Gmail, Calendar, Drive file names). The admin turns it on once: Settings → Google → paste a Client ID and secret from console.cloud.google.com (free; the steps are on that card; the redirect address shown there must be added exactly). Tokens are sealed in the database like the AI keys. Disconnect removes them and tells Google.
+**Connected accounts → Connect Google** lets each person connect their own Google account for full management — Calendar, Drive, Contacts, Tasks, YouTube, Sheets and Docs (not Gmail). Reads answer in chat; every change waits for the person's YES. The admin turns it on once: Settings → Google → paste a Client ID and secret from console.cloud.google.com (free; the steps are on that card; the redirect address shown there must be added exactly). Tokens are sealed in the database like the AI keys. Disconnect removes them and tells Google.
 The admin's page has **Manage system** (goes to /admin for the admin-code sign-in); the dashboard has **My chats**.
 **Access until a date:** People → Settings → Access: 1 month, a date, or no end date. After it, one polite "access ended" text, then no answers.
 

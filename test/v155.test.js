@@ -44,9 +44,12 @@ test('public /privacy and /terms: 200 without login, designed, default text', as
   assert.match(priv, /sealed \(encrypted\) in the secure vault/);
   assert.match(priv, /not sold/);
   // Google verification disclosure: exact data, read-only, Limited Use
-  assert.match(priv, /Gmail messages \(to find and read emails you ask about\)/);
-  assert.match(priv, /Google Calendar events/);
-  assert.match(priv, /Google Drive file names and basic file details \(metadata only/);
+  assert.match(priv, /Google Calendar \(see, add, change and delete events\)/);
+  assert.match(priv, /Google Drive \(find, download, upload/);
+  assert.match(priv, /Google Contacts/); assert.match(priv, /Google Tasks/);
+  assert.match(priv, /YouTube/); assert.match(priv, /Google Sheets/); assert.match(priv, /Google Docs/);
+  assert.match(priv, /Gmail is not accessed/);
+  assert.match(priv, /only after you confirm it by replying YES/);
   assert.match(priv, /used only to answer you/);
   assert.match(priv, /never sold, never shared/);
   assert.match(priv, /Google API Services User Data Policy, including the Limited Use requirements/);
@@ -60,7 +63,7 @@ test('public /privacy and /terms: 200 without login, designed, default text', as
   const aboutHtml = await about.text();
   assert.match(aboutHtml, /multi-user AI assistant/);
   assert.match(aboutHtml, /Why Google access is requested/);
-  assert.match(aboutHtml, /read-only/);
+  assert.match(aboutHtml, /Gmail is not accessed/); assert.match(aboutHtml, /replies YES/);
   assert.match(aboutHtml, /href="\/privacy"/);
   const head = await fetch(base + '/privacy', { method: 'HEAD' });
   assert.equal(head.status, 200); assert.equal(await head.text(), '');
@@ -94,22 +97,25 @@ test('admin Google setup values are exact for the public address', async () => {
   assert.equal(g.redirect_uri, 'https://msg.soft-tech.net/oauth/google/callback',
     'ONE redirect URI for sign-in and connect');
   assert.deepEqual(g.signin_scopes, ['openid', 'email', 'profile']);
-  assert.deepEqual(g.connect_scopes, ['openid', 'email',
-    'https://www.googleapis.com/auth/gmail.readonly',
-    'https://www.googleapis.com/auth/calendar.readonly',
-    'https://www.googleapis.com/auth/drive.metadata.readonly']);
+  assert.deepEqual(g.connect_scopes, ['openid', 'email', 'profile',
+    'https://www.googleapis.com/auth/calendar', 'https://www.googleapis.com/auth/drive',
+    'https://www.googleapis.com/auth/contacts', 'https://www.googleapis.com/auth/tasks',
+    'https://www.googleapis.com/auth/youtube', 'https://www.googleapis.com/auth/youtube.upload',
+    'https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/documents']);
+  assert.deepEqual(g.apis, ['Google Calendar API', 'Google Drive API', 'People API', 'Google Tasks API',
+    'YouTube Data API v3', 'Google Sheets API', 'Google Docs API']);
   const home = await (await fetch(base + '/')).text();
   for (const id of ['gHome', 'gPrivacy', 'gTerms', 'gOrigin', 'gRedirect'])
     assert.match(home, new RegExp(`id="${id}"`), id);
   assert.ok((home.match(/data-copy=/g) || []).length >= 10, 'Copy buttons: setup values + APIs + scopes + webhook');
-  for (const id of ['gApiGmail', 'gApiCal', 'gApiDrive', 'gScopesSignin', 'gScopesConnect'])
+  for (const id of ['gApiCal', 'gApiDrive', 'gApiPeople', 'gApiTasks', 'gApiYt', 'gApiSheets', 'gApiDocs', 'gScopesSignin', 'gScopesConnect'])
     assert.match(home, new RegExp(`id="${id}"`), id);
-  assert.match(home, /Gmail API/); assert.match(home, /Google Calendar API/); assert.match(home, /Google Drive API/);
+  assert.match(home, /People API/); assert.match(home, /YouTube Data API v3/); assert.doesNotMatch(home, /id="gApiGmail"/);
   assert.match(home, /Testing mode works now/);
-  assert.match(home, /restricted[\s\S]{0,80}verification/);
+  assert.match(home, /sensitive[\s\S]{0,80}verification/);
   assert.match(home, /Google verification — checklist/);
   assert.match(home, /CASA security assessment/);
-  for (const id of ['gJustGmail', 'gJustCal', 'gJustDrive', 'gJustContacts', 'gJustTasks', 'gJustYt', 'gJustSheets', 'gJustDocs'])
+  for (const id of ['gJustCal', 'gJustDrive', 'gJustContacts', 'gJustTasks', 'gJustYt', 'gJustYtUp', 'gJustSheets', 'gJustDocs'])
     assert.match(home, new RegExp(`id="${id}"`), id);
   assert.match(home, /Demo video script/);
   assert.match(home, /href="\/privacy"/, 'sign-in page links the public pages');
@@ -142,8 +148,9 @@ test('real Chromium: /privacy on a phone + admin Google card copy rows', { skip:
     assert.equal(await p.evaluate(() => document.querySelector('#simplesenderCard').classList.contains('hidden')), true, 'only Google open');
     assert.equal(await p.evaluate(() => document.querySelector('#setMenu').classList.contains('hidden')), true, 'menu closed in subpage');
     await p.waitForFunction(() => document.querySelector('#gPrivacy')?.textContent === 'https://msg.soft-tech.net/privacy');
-    assert.match(await p.textContent('#gScopesConnect'), /gmail\.readonly/);
-    assert.match(await p.textContent('#gScopesConnect'), /drive\.metadata\.readonly/);
+    assert.match(await p.textContent('#gScopesConnect'), /auth\/calendar(\s|$)/);
+    assert.match(await p.textContent('#gScopesConnect'), /youtube\.upload/);
+    assert.doesNotMatch(await p.textContent('#gScopesConnect'), /gmail/);
     assert.equal(await p.textContent('#gHome'), 'https://msg.soft-tech.net/');
     assert.equal(await p.textContent('#gTerms'), 'https://msg.soft-tech.net/terms');
     assert.equal(await p.textContent('#gOrigin'), 'https://msg.soft-tech.net');
