@@ -384,9 +384,23 @@ on('GET', /^\/oauth\/google\/callback$/, async (req, { url }) => {
 }, { open: true });
 U('POST', /^\/api\/u\/send$/, async (req, { usession, b }) => {
   const text = String(b.text || '').trim().slice(0, 4000);
-  if (!text) throw Object.assign(new Error('Type a message first.'), { status: 400 });
+  // 1.1.41: attach files / recorded voice notes from the /me composer (any type)
+  const rawMedia = Array.isArray(b.media) ? b.media.slice(0, 4) : [];
+  const media = [];
+  for (const m of rawMedia) {
+    const data = String(m?.data || '');
+    if (!data) continue;
+    const bytes = Math.floor(data.length * 3 / 4);
+    if (bytes > 15 * 1024 * 1024) throw Object.assign(new Error('That file is too big (15 MB max per file).'), { status: 413 });
+    const name = String(m.name || 'attachment').slice(0, 120);
+    const mime = String(m.mime || '').slice(0, 80);
+    const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio'
+      : mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'pdf' : 'file';
+    media.push({ data, name, mime, kind });
+  }
+  if (!text && !media.length) throw Object.assign(new Error('Type a message or attach a file first.'), { status: 400 });
   if (!portal.canSend(usession.user_id)) throw Object.assign(new Error('Too many messages in a minute. Wait a moment.'), { status: 429 });
-  const r = await handleWebText(users.userById(usession.user_id), text, b.chat_id ? Number(b.chat_id) : null);
+  const r = await handleWebText(users.userById(usession.user_id), text, b.chat_id ? Number(b.chat_id) : null, media);
   return { ok: true, action: r.action };
 });
 
@@ -418,11 +432,25 @@ function serveSitesPaths(req, res, url) {
     const r = SITES.mediaByToken(m[1]);
     if (!r) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found'); return true; }
     const ext = path.extname(r.file).toLowerCase();
-    const img = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' }[ext];
+    // 1.1.41: pictures, audio/voice notes, video and PDFs play/view inline in the
+    // chat (correct type, no attachment); anything else is a plain download.
+    const inline = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+      '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav',
+      '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.pdf': 'application/pdf' }[ext];
     const buf = fs.readFileSync(r.file);
-    // a picture shows; any other file is a plain-text download (it never runs on this address)
-    res.writeHead(200, { 'Content-Type': img || 'text/plain; charset=utf-8', 'Content-Length': buf.length, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': SANDBOX, 'Cache-Control': 'private, no-store',
-      'Referrer-Policy': 'no-referrer', ...(img ? {} : { 'Content-Disposition': `attachment; filename="${String(r.name || 'file.txt').replace(/[^A-Za-z0-9._-]/g, '_')}"` }) });
+    const headers = { 'Content-Type': inline || 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': SANDBOX, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer',
+      'Accept-Ranges': 'bytes',
+      ...(inline ? {} : { 'Content-Disposition': `attachment; filename="${String(r.name || 'file.txt').replace(/[^A-Za-z0-9._-]/g, '_')}"` }) };
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+    if (range && req.method !== 'HEAD') {
+      const start = range[1] ? Number(range[1]) : 0;
+      const end = range[2] ? Math.min(Number(range[2]), buf.length - 1) : buf.length - 1;
+      if (start > end || start >= buf.length) { res.writeHead(416, { 'Content-Range': `bytes */${buf.length}` }); return res.end(); }
+      res.writeHead(206, { ...headers, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${buf.length}` });
+      return res.end(buf.subarray(start, end + 1));
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': buf.length });
     res.end(req.method === 'HEAD' ? undefined : buf);
     return true;
   }
@@ -435,6 +463,89 @@ on('GET', /^\/api\/messages\/screen$/, async () => { const jpg = CH ? await CH.s
 on('POST', /^\/api\/messages\/input$/, async (req, { b }) => { if (b.type === 'text') audit('admin', 'messages.typed', `${String(b.text || '').length} characters into the Messages browser`); if (b.type === 'pair') audit('admin', 'messages.pair', 'started pairing (QR code)'); return CH.input(b); });
 on('POST', /^\/api\/messages\/restart$/, async () => { audit('admin', 'messages.restart', ''); return CH.restart(); });
 on('POST', /^\/api\/messages\/signout$/, async () => { audit('admin', 'messages.signout', 'Google sign-in and pairing removed'); return CH.signOut(); });
+
+
+// 1.1.41: public Privacy Policy + Terms pages (no login). Google's OAuth consent
+// screen requires a public privacy policy URL (and a terms URL); these serve the
+// same admin-edited text as the agreement popup, so there is one source of truth.
+const escHtml = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function legalPage(kind) {
+  const cur = TERMS.current();
+  const name = setting('assistant_name') || PRODUCT;
+  const title = kind === 'privacy' ? 'Privacy Policy' : 'Terms of Use';
+  const text = kind === 'privacy' ? cur.privacy_text : cur.terms_text;
+  const contact = String(setting('smtp_from') || '').trim();
+  const updated = cur.updated_at ? new Date(cur.updated_at).toISOString().slice(0, 10) : null;
+  const blocks = String(text).split(/\n{2,}/).map(b => b.trim()).filter(Boolean)
+    .filter((b, i) => !(i === 0 && b.toLowerCase() === title.toLowerCase()))
+    .map(b => `<p>${escHtml(b).replace(/\n/g, '<br>')}</p>`).join('\n      ');
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escHtml(title)} — ${escHtml(name)}</title>
+<meta name="description" content="${escHtml(title)} for ${escHtml(name)}, an AI assistant you use by text, WhatsApp, or its web page.">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css?v=${encodeURIComponent(VERSION)}">
+</head>
+<body class="legal">
+<header><img class="logo" src="/icon-192.png" alt=""><span id="brand">${escHtml(name)}</span></header>
+<main class="legalmain">
+  <div class="card legalcard">
+    <h1>${escHtml(title)}</h1>
+    <p class="muted small">${escHtml(name)} · Version ${cur.version}${updated ? ` · Last updated ${updated}` : ''}</p>
+      ${blocks}
+    ${contact ? `<p>Contact: <a href="mailto:${escHtml(contact)}">${escHtml(contact)}</a></p>` : ''}
+    <p class="legalnav"><a href="/">Home</a> · <a href="/about">About</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></p>
+  </div>
+</main>
+</body>
+</html>
+`;
+}
+
+// 1.1.41: public About page — Google OAuth verification checks that the app
+// homepage clearly describes the app and why Google access is requested.
+function aboutPage() {
+  const name = setting('assistant_name') || PRODUCT;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About ${escHtml(name)}</title>
+<meta name="description" content="${escHtml(name)} is a multi-user AI assistant people use by text, WhatsApp, or its web page.">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css?v=${encodeURIComponent(VERSION)}">
+</head>
+<body class="legal">
+<header><img class="logo" src="/icon-192.png" alt=""><span id="brand">${escHtml(name)}</span></header>
+<main class="legalmain">
+  <div class="card legalcard">
+    <h1>About ${escHtml(name)}</h1>
+    <p>${escHtml(name)} is a multi-user AI assistant that people use by <b>texting</b> (SMS/RCS), on <b>WhatsApp</b>, or on its web page — built for people who mostly have no internet access, so answers are given in full in the chat. It answers questions, looks things up, keeps notes, long-term memory and reminders, sends pictures and voice notes as files, and — only after the person confirms — places orders for them.</p>
+    <h2>Why Google access is requested</h2>
+    <p><b>Sign in with Google</b> uses only the person's Google account email address and basic profile to prove who they are and link that identity to their phone-number account.</p>
+    <p><b>Connect Google</b> is optional and read-only. A person who connects their own Google account can ask the assistant about their own <b>Gmail</b> (find and read emails), <b>Google Calendar</b> (what is coming up), and <b>Google Drive</b> (find files by name and basic details). That data is used only to answer that person, never sold or shared, and the assistant never sends, changes, or deletes anything in their Google account. They can disconnect at any time.</p>
+    <p class="legalnav"><a href="/">Sign in</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Use</a></p>
+  </div>
+</main>
+</body>
+</html>
+`;
+}
+function serveLegal(req, res, p) {
+  if (p === '/privacy-policy' || p === '/privacy/' || p === '/terms/') {
+    res.writeHead(302, { Location: p.startsWith('/privacy') ? '/privacy' : '/terms', 'Cache-Control': 'no-store' }); res.end(); return true;
+  }
+  if (p !== '/privacy' && p !== '/terms' && p !== '/about') return false;
+  let body; try { body = Buffer.from(p === '/about' ? aboutPage() : legalPage(p === '/privacy' ? 'privacy' : 'terms')); }
+  catch { return false; }   // database not open yet (first seconds of boot): caller answers "starting"
+  send(res, 200, req.method === 'HEAD' ? Buffer.alloc(0) : body,
+    { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': body.length, 'Cache-Control': 'public, max-age=300' });
+  return true;
+}
 
 // ---------- static ----------
 function serveStatic(req, res, p) {
@@ -464,6 +575,7 @@ export function handler() {
         // "starting" they can retry — instead of the Bad Gateway the proxy showed for the whole launch,
         // on every restart and every update, forever if the launch hung.
         if (url.pathname === '/healthz') return send(res, 200, { ok: true, starting: true, product: PRODUCT, version: VERSION });
+        if ((req.method === 'GET' || req.method === 'HEAD') && serveLegal(req, res, url.pathname)) return;   // 1.1.41: public even while starting
         if (req.method === 'GET' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/oauth/') && !/^\/(sites|preview|m)(\/|$)/.test(url.pathname)) { if (serveStatic(req, res, url.pathname)) return; }
         return send(res, 503, { error: 'starting' }, { 'Retry-After': '2' });
       }
@@ -473,6 +585,7 @@ export function handler() {
         const nf = Buffer.from(notFoundPage(url.pathname, null)); res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': nf.length, 'Content-Security-Policy': SANDBOX }); return res.end(nf);
       }
       if (req.method === 'GET' && url.pathname === '/admin/') { res.writeHead(302, { Location: '/admin', 'Cache-Control': 'no-store' }); return res.end(); }   // 1.1.28
+      if ((req.method === 'GET' || req.method === 'HEAD') && serveLegal(req, res, url.pathname)) return;   // 1.1.41: /privacy + /terms, no login
       if (req.method === 'GET' && !url.pathname.startsWith('/api/') && url.pathname !== '/healthz' && !url.pathname.startsWith('/oauth/')) { if (serveStatic(req, res, url.pathname)) return; return send(res, 404, 'Not found'); }
       const r = routes.find(x => x.method === req.method && x.re.test(url.pathname));
       if (!r) return send(res, 404, { error: 'Not found' });
@@ -489,7 +602,7 @@ export function handler() {
         if (origin === 'null') return send(res, 403, { error: 'Wrong origin' });
         if (!r.open && req.headers['x-csrf-token'] !== who.csrf) return send(res, 403, { error: 'Please reload the page' });
       }
-      const b = req.method === 'POST' ? await body(req) : {};
+      const b = req.method === 'POST' ? await body(req, url.pathname === '/api/u/send' ? 22 * 1024 * 1024 : 64 * 1024) : {};   // 1.1.41: attachments ride base64 in the send body
       const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid, ck });
       if (out && out.__raw) return send(res, out.__status || 200, out.__raw, { 'Content-Type': out.__type || 'application/octet-stream', ...(out.__headers || {}) });
       if (out && out.__status === 204) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }

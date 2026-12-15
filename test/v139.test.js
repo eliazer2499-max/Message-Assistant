@@ -42,7 +42,7 @@ async function rawPost(path, body) {
 
 test('home page: small Admin word, no Admin tab; main sign-in has no temp PIN; /admin shows sign in as user or admin', async () => {
   const html = await (await fetch(base + '/')).text();
-  assert.match(html, /class="adminword"><a class="link small" id="adminWord" href="\/admin">Admin<\/a>/);   // 1.1.28
+  assert.match(html, /class="adminword">.*<a class="link small" id="adminWord" href="\/admin">Admin<\/a>/);   // 1.1.28 (1.1.41: Privacy/Terms links beside it)
   assert.doesNotMatch(html, /id="loginTabs"/);
   assert.ok(html.indexOf('id="adminWord"') > html.indexOf('id="loginHelp"'), 'Admin word is at the bottom of the card');
   assert.match(html, /id="adminLogin" class="hidden"/);
@@ -55,7 +55,7 @@ test('home page: small Admin word, no Admin tab; main sign-in has no temp PIN; /
   assert.match(adminPart, /Sign in as Admin/);
   assert.match(adminPart, /Get text message/);
   const me = await (await fetch(base + '/me')).text();
-  assert.match(me, /class="adminword"><a class="link small" href="\/admin">Admin<\/a>/);   // 1.1.28
+  assert.match(me, /class="adminword">.*<a class="link small" href="\/admin">Admin<\/a>/);   // 1.1.28 (1.1.41: Privacy/Terms links beside it)
   assert.match(me, /Add a login/, 'account page offers adding a login in the vault');
 });
 
@@ -117,7 +117,7 @@ test('PIN login is a people session for everyone, admin number included; admin A
 
 test('Settings tab organized: section chips, admin phones in People & accounts, every 1.1.25 control still there', async () => {
   const html = await (await fetch(base + '/')).text();
-  assert.match(html, /class="setbar"/); assert.match(html, /id="setJump"/);   // 1.1.28: sticky drop-down
+  assert.match(html, /id="setMenu"/); assert.match(html, /id="setJump"/);   // 1.1.41: Settings menu + subpages (was 1.1.28 sticky drop-down over one long page)
   for (const id of ['accountsCard', 'brainCard', 'whatsappCard', 'googleCard', 'setForm', 'updCard', 'adminPwCard', 'activityCard'])
     assert.ok(html.includes(`id="${id}"`), 'settings section: ' + id);
   const accounts = html.slice(html.indexOf('id="accountsCard"'), html.indexOf('id="brainCard"'));

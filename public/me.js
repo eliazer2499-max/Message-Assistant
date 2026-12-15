@@ -143,7 +143,17 @@ function bubble(it) {
   d.className = 'row ' + (it.who === 'me' ? 'mine' : 'theirs');
   d.dataset.id = it.id; d.dataset.ts = it.ts;
   let inner = '';
-  if (it.img) inner += `<a href="${it.img}" target="_blank" rel="noopener"><img class="pic" src="${it.img}" alt="Picture"></a>`;
+  // 1.1.41: media plays/views in the chat itself — audio/voice notes inline,
+  // pictures viewable, video inline, other files as an open/download chip.
+  const media = (it.media && it.media.length) ? it.media
+    : (it.img ? [{ kind: 'image', name: 'Picture', url: it.img }] : []);
+  for (const m of media) {
+    if (!m.url) { inner += `<div class="b mediaexpired">${escapeText(m.name || 'File')} — file expired (kept 7 days)</div>`; continue; }
+    if (m.kind === 'image') inner += `<a href="${m.url}" target="_blank" rel="noopener"><img class="pic" src="${m.url}" alt="${escapeText(m.name || 'Picture')}"></a>`;
+    else if (m.kind === 'audio') inner += `<div class="b mediabubble"><audio class="chataudio" controls preload="metadata" src="${m.url}"></audio><div class="muted small">${escapeText(m.name || 'Voice note')}</div></div>`;
+    else if (m.kind === 'video') inner += `<div class="b mediabubble"><video class="chatvideo" controls preload="metadata" src="${m.url}"></video><div class="muted small">${escapeText(m.name || 'Video')}</div></div>`;
+    else inner += `<div class="b"><a href="${m.url}" target="_blank" rel="noopener">📎 ${escapeText(m.name || 'File')}</a></div>`;
+  }
   if (it.text) inner += `<div class="b">${it.who === 'me' ? escapeText(it.text) : renderMarkdown(it.text)}</div>`;
   inner += `<div class="t">${when(it.ts)}${it.who === 'bot' && it.status === 'sending' ? ' · sending' : ''}</div>`;
   d.innerHTML = inner;
@@ -186,16 +196,102 @@ async function load() {
   if ((added && atEnd) || first) box.scrollTop = box.scrollHeight;
   first = false;
 }
+// 1.1.41: attach files + record voice notes from the composer. Files stage as
+// chips (remove before sending); a recording stages as a playable voice note.
+// Everything rides the same incoming-media pipeline as WhatsApp/text media.
+let stagedFiles = [];   // { file, url }
+function renderStaged() {
+  const bar = $('#attachBar');
+  bar.classList.toggle('hidden', !stagedFiles.length);
+  bar.innerHTML = stagedFiles.map((s, i) => {
+    const kind = s.file.type.startsWith('image/') ? '🖼' : s.file.type.startsWith('audio/') ? '🎤' : s.file.type.startsWith('video/') ? '🎬' : '📎';
+    const preview = s.file.type.startsWith('audio/') ? `<audio controls preload="metadata" src="${s.url}"></audio>`
+      : s.file.type.startsWith('image/') ? `<img src="${s.url}" alt="">` : '';
+    return `<span class="attachchip">${kind} <b>${escapeText(s.file.name)}</b> ${preview}<button type="button" data-unstage="${i}" aria-label="Remove ${escapeText(s.file.name)}">✕</button></span>`;
+  }).join('');
+  for (const b of bar.querySelectorAll('[data-unstage]')) b.onclick = () => {
+    const [gone] = stagedFiles.splice(Number(b.dataset.unstage), 1);
+    if (gone) URL.revokeObjectURL(gone.url);
+    renderStaged();
+  };
+}
+function stageFiles(files) {
+  for (const file of files) {
+    if (stagedFiles.length >= 4) { msg($('#sendMsg'), 'Up to 4 files at a time.'); break; }
+    if (file.size > 15 * 1024 * 1024) { msg($('#sendMsg'), '"' + file.name + '" is too big (15 MB max per file).'); continue; }
+    stagedFiles.push({ file, url: URL.createObjectURL(file) });
+  }
+  renderStaged();
+}
+$('#attachBtn').onclick = () => $('#attachInput').click();
+$('#attachInput').onchange = (e) => { stageFiles([...e.target.files]); e.target.value = ''; };
+// microphone recording (MediaRecorder); permission problems said plainly
+let recorder = null, recordChunks = [], recordStream = null, recordTimer = null, recordStarted = 0, recordCancelled = false;
+function stopRecordUi() {
+  clearInterval(recordTimer); recordTimer = null;
+  $('#recordBar').classList.add('hidden');
+  $('#micBtn').classList.remove('recording'); $('#micBtn').textContent = '🎤';
+  if (recordStream) { recordStream.getTracks().forEach(t => t.stop()); recordStream = null; }
+}
+$('#micBtn').onclick = async () => {
+  if (recorder && recorder.state === 'recording') { recorder.stop(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    msg($('#sendMsg'), 'Voice recording is not available in this browser. You can still attach an audio file with 📎.');
+    return;
+  }
+  try {
+    recordStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    msg($('#sendMsg'), 'Microphone permission was not given, so I cannot record. Allow the microphone in your browser, or attach an audio file with 📎.');
+    return;
+  }
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+    .find(m => MediaRecorder.isTypeSupported(m)) || '';
+  recorder = new MediaRecorder(recordStream, mime ? { mimeType: mime } : undefined);
+  recordChunks = []; recordCancelled = false;
+  recorder.ondataavailable = (e) => { if (e.data.size) recordChunks.push(e.data); };
+  recorder.onstop = () => {
+    const type = recorder.mimeType || mime || 'audio/webm';
+    stopRecordUi(); recorder = null;
+    if (recordCancelled || !recordChunks.length) return;
+    const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+    const blob = new Blob(recordChunks, { type });
+    stageFiles([new File([blob], 'voice-note.' + ext, { type })]);
+    msg($('#sendMsg'), 'Voice note attached — press Send.', true);
+  };
+  recorder.start();
+  recordStarted = Date.now();
+  $('#recordBar').classList.remove('hidden');
+  $('#micBtn').classList.add('recording'); $('#micBtn').textContent = '⏹';
+  const tick = () => { const sec = Math.floor((Date.now() - recordStarted) / 1000);
+    $('#recordWords').textContent = 'Recording… ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+  tick(); recordTimer = setInterval(tick, 500);
+};
+$('#recordStop').onclick = () => { if (recorder && recorder.state === 'recording') recorder.stop(); };
+$('#recordCancel').onclick = () => { recordCancelled = true; if (recorder && recorder.state === 'recording') recorder.stop(); else stopRecordUi(); };
+const fileToBase64 = (file) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1] || '');
+  r.onerror = () => reject(new Error('Could not read ' + file.name));
+  r.readAsDataURL(file);
+});
 $('#compose').onsubmit = async (e) => {
   e.preventDefault();
-  const t = $('#text').value.trim(); if (!t) return;
-  $('#sendBtn').disabled = true;
+  const t = $('#text').value.trim();
+  if (!t && !stagedFiles.length) return;
+  const btn = $('#sendBtn'); const was = btn.textContent;
+  btn.disabled = true; btn.textContent = stagedFiles.length ? 'Sending file…' : 'Sending…';
   try {
-    await api('POST', '/api/u/send', { text: t, chat_id: currentChat });
+    const media = [];
+    for (const s of stagedFiles)
+      media.push({ name: s.file.name, mime: s.file.type || 'application/octet-stream', data: await fileToBase64(s.file) });
+    await api('POST', '/api/u/send', { text: t, chat_id: currentChat, ...(media.length ? { media } : {}) });
     $('#text').value = ''; msg($('#sendMsg'), '');
+    for (const s of stagedFiles) URL.revokeObjectURL(s.url);
+    stagedFiles = []; renderStaged();
     await load(); $('#chat').scrollTop = $('#chat').scrollHeight;
   } catch (er) { msg($('#sendMsg'), er.message); }
-  finally { $('#sendBtn').disabled = false; $('#text').focus(); }
+  finally { btn.disabled = false; btn.textContent = was; $('#text').focus(); }
 };
 $('#text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#compose').requestSubmit(); } });
 async function askPin(via) {
@@ -629,14 +725,16 @@ async function loadStuff() {
   const icon = { image: '🖼', audio: '🎵', video: '🎬', pdf: '📄', file: '📎' };
   $('#stuffMedia').innerHTML = (r.media || []).map(m => {
     const whenText = new Date(m.created).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-    const dir = m.direction === 'in' ? 'You sent' : 'Assistant sent';
+    const dir = 'Assistant made';   // 1.1.41: My stuff = assistant-made only
     const thumb = m.kind === 'image' && m.url ? `<a href="${m.url}" target="_blank" rel="noopener"><img class="stuffthumb" src="${m.url}" alt="${escapeText(m.name)}" loading="lazy"></a>`
       : `<div class="stuffthumb stufficon" aria-hidden="true">${icon[m.kind] || '📎'}</div>`;
+    const player = m.kind === 'audio' && m.url ? `<div><audio class="chataudio" controls preload="metadata" src="${m.url}"></audio></div>`
+      : m.kind === 'video' && m.url ? `<div><video class="chatvideo" controls preload="metadata" src="${m.url}"></video></div>` : '';
     const open = m.url ? `<a class="ghost small stuffopen" href="${m.url}" target="_blank" rel="noopener" download>Open / download</a>`
       : '<span class="muted small">File expired (kept 7 days) — ask the assistant to send it again</span>';
     return `<div class="stuffitem">${thumb}<div class="grow"><b>${escapeText(m.name)}</b>
-      <div class="muted small">${dir} · ${whenText}</div><div>${open}</div></div></div>`;
-  }).join('') || '<p class="muted small">Nothing yet. Pictures, voice notes and files from your chats will show here.</p>';
+      <div class="muted small">${dir} · ${whenText}</div>${player}<div>${open}</div></div></div>`;
+  }).join('') || '<p class="muted small">Nothing yet. Pictures, audio and files the assistant makes for you will show here.</p>';
   $('#stuffNote').textContent = r.note || '';
 }
 

@@ -102,16 +102,15 @@ test('browser: dashboard order, broadcast popup send, temp + terms popups, stick
         await p.waitForFunction(() => /Cancelled/.test(document.querySelector('#tempMsg').textContent));
         await p.click('#tempClose');
         await p.waitForFunction(() => document.querySelector('#tempModal').classList.contains('hidden'));
-        // settings: cards in drop-down order, sticky bar while scrolled, tap-through
+        // settings: menu order = drop-down order (1.1.41 subpages); open one, sticky bar while scrolled
         await p.click('#nav button[data-v="settings"]');
         await p.waitForSelector('#v-settings:not(.hidden)');
-        await p.waitForTimeout(500);
-        const cardOrder = await p.evaluate(() => [...document.querySelectorAll('#setJump option')].map(o => {
-          const el = document.getElementById(o.value);
-          return { id: o.value, y: el.getBoundingClientRect().top + window.scrollY };
-        }));
-        const ys = cardOrder.map(c => c.y);
-        assert.deepEqual(ys, [...ys].sort((a, b2) => a - b2), `${w}: settings cards in drop-down order ` + JSON.stringify(cardOrder));
+        await p.waitForSelector('#setMenu:not(.hidden)');
+        const menuOrder = await p.evaluate(() => [...document.querySelectorAll('#setMenu [data-setpage]')].map(b => b.dataset.setpage));
+        const dropOrder = await p.evaluate(() => [...document.querySelectorAll('#setJump option')].map(o => o.value));
+        assert.deepEqual(menuOrder, dropOrder, `${w}: settings menu in drop-down order`);
+        await p.click('[data-setpage="accountsCard"]');
+        await p.waitForSelector('#accountsCard:not(.hidden)');
         await p.evaluate(() => window.scrollTo(0, 2600));
         await sleep(450);
         const bar = await p.evaluate(() => {
@@ -127,7 +126,7 @@ test('browser: dashboard order, broadcast popup send, temp + terms popups, stick
         await p.evaluate(() => { const s = document.querySelector('#setJump'); s.value = 'termsCard'; s.dispatchEvent(new Event('change', { bubbles: true })); });
         await p.waitForFunction(() => {
           const r = document.querySelector('#termsCard').getBoundingClientRect();
-          return r.top >= 110 && r.top < innerHeight;
+          return !document.querySelector('#termsCard').classList.contains('hidden') && r.top >= 100 && r.top < innerHeight;
         }, null, { timeout: 10000 });
         await p.click('#termsOpen');
         await p.waitForSelector('#termsAdminModal:not(.hidden)');

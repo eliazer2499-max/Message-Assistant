@@ -30,7 +30,14 @@ const SEC_TOK = (id) => 'conn_token_' + id;
 // ---------- the admin's Google client ----------
 export function googleSetup() {
   const id = String(setting('google_client_id') || '').trim();
+  // 1.1.41: every exact value Google Cloud Console asks for, computed from the site's
+  // public address, so the admin copies them instead of guessing. ONE redirect URI
+  // serves both Sign in with Google and Connect Google (state tells them apart).
+  let origin = cfg.publicUrl; try { origin = new URL(cfg.publicUrl).origin; } catch {}
   return { client_id: id, has_secret: hasSecret(SEC_CLIENT), ready: !!(id && hasSecret(SEC_CLIENT)), redirect_uri: redirectUri(), https: cfg.publicUrl.startsWith('https://'),
+    public_url: cfg.publicUrl, homepage_url: cfg.publicUrl + '/', privacy_url: cfg.publicUrl + '/privacy',
+    terms_url: cfg.publicUrl + '/terms', javascript_origin: origin,
+    signin_scopes: ['openid', 'email', 'profile'], connect_scopes: PROVIDERS.google.scopes,
     connected: get("SELECT COUNT(*) AS n FROM connections WHERE provider='google' AND status='connected'").n };
 }
 export function setGoogleClient({ client_id, client_secret }, actor = 'admin') {

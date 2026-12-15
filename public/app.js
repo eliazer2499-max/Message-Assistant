@@ -295,7 +295,7 @@ $$('#nav button').forEach(b => b.onclick = () => go(b.dataset.v));
 function go(v) {
   VIEW = v; $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); $$('.view').forEach(s => s.classList.toggle('hidden', s.id !== 'v-' + v));
   clearInterval(screenTimer); screenTimer = null;
-  if (v === 'home') { refreshOverview(); loadBulkRecent(); } if (v === 'analytics') loadAnalytics(); if (v === 'people') loadPeople(); if (v === 'keys') loadKeys(); if (v === 'settings') loadSettings(); if (v === 'sites') loadSites();
+  if (v === 'home') { refreshOverview(); loadBulkRecent(); } if (v === 'analytics') loadAnalytics(); if (v === 'people') loadPeople(); if (v === 'keys') loadKeys(); if (v === 'settings') { showSettingsMenu(); loadSettings(); } if (v === 'sites') loadSites();
   if (v === 'connect') { loadConnect(); screenTimer = setInterval(loadConnect, 1500); }
 }
 const STATE_CLASS = { connected: 'ok', phone_offline: 'warn', pairing: 'warn', signed_out: 'warn', signin_blocked: 'bad', error: 'bad', other_tab: 'warn' };
@@ -696,6 +696,11 @@ async function loadGoogle() {
     GOOGLE_HAS_SECRET = !!g.has_secret;
     GOOGLE_KEY_READY = !!g.ready; GOOGLE_LOGIN_ON = !!google_login_enabled;
     showGoogleLoginWarn();
+    // 1.1.41: exact Google Cloud values, computed server-side from the public address
+    $('#gHome').textContent = g.homepage_url || ''; $('#gPrivacy').textContent = g.privacy_url || '';
+    $('#gTerms').textContent = g.terms_url || ''; $('#gOrigin').textContent = g.javascript_origin || '';
+    if ($('#gScopesConnect')) $('#gScopesConnect').textContent = (g.connect_scopes || []).join(' ');
+    if ($('#gScopesSignin')) $('#gScopesSignin').textContent = (g.signin_scopes || ['openid','email','profile']).join(' ');
     $('#gRedirect').textContent = g.redirect_uri; $('#gId').value = g.client_id || '';
     $('#gSecret').placeholder = g.has_secret ? '(saved — paste a new one to change)' : 'paste the Client secret';
     $('#gState').textContent = g.ready ? `Key saved ✓ · ${g.connected} Google account${g.connected === 1 ? '' : 's'} connected` : 'No key yet — paste the Client ID and secret below';
@@ -710,6 +715,18 @@ function showGoogleLoginWarn() {
   for (const id of ['#googleLoginWarn', '#googleLoginWarn2']) { const n = $(id); if (n) n.classList.toggle('hidden', !show); }
 }
 $('#loginGoogle').onchange = showGoogleLoginWarn;
+// 1.1.41: Copy buttons for the Google setup values — press shows it worked (or says why not)
+for (const btn of $$('[data-copy]')) btn.onclick = async () => {
+  const text = ($('#' + btn.dataset.copy) || {}).textContent || '';
+  const was = btn.textContent;
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); if (!ok) throw new Error('copy refused'); }
+    btn.textContent = 'Copied ✓';
+  } catch { btn.textContent = 'Copy failed'; showResult('Could not copy', 'Copy this value by hand:\n' + text, false); }
+  setTimeout(() => { btn.textContent = was; }, 1800);
+};
 $('#gSave').onclick = async () => {
   const say = (t, ok) => { $('#gMsg').textContent = t; $('#gMsg').className = 'msg ' + (ok ? 'ok' : 'err'); $('#gMsg').scrollIntoView({ block: 'nearest' }); };
   const id = $('#gId').value.trim(), sec = $('#gSecret').value;
@@ -812,7 +829,7 @@ async function saveSettings(ev) {
   const b = { admin_phones: $('#adminPhones').value };
   $$('#v-settings [data-s]').forEach(i => { b[i.dataset.s] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
   const say = (t, ok) => { msg($('#setMsg'), t, ok); $$('.setMsg2').forEach(n => msg(n, t, ok)); };
-  try { await POST('/api/settings', b); say('Saved \u2713', true); loadWhatsapp(); loadGoogle(); }
+  try { await POST('/api/settings', b); say('Saved \u2713', true); setSettingsDirty(false); loadWhatsapp(); loadGoogle(); }
   catch (er) { say(er.message, false); showResult('Could not save', er.message, false); }
   });
 }
@@ -837,7 +854,7 @@ $('#pwSave').onclick = async () => {
     if (q.get('connect_error')) { msg($('#loginMsg'), q.get('connect_error')); history.replaceState(null, '', location.pathname); }
   } catch { showLogin(); }
 })();
-$('#toBrainSettings').onclick = () => { go('settings'); setTimeout(() => $('#brainCard').scrollIntoView({ behavior: 'smooth' }), 50); };
+$('#toBrainSettings').onclick = () => openSettingsSection('brainCard');
 
 // 1.1.24: temporary login password + WhatsApp connect (admin side)
 function showTemp(t) {
@@ -1012,34 +1029,51 @@ $('#termsPublish').onclick = async () => {
 };
 
 
-// 1.1.28: Settings sections as a drop-down that stays at the top while scrolling.
-// Choosing a section jumps to it; scrolling updates the drop-down to the section in view.
-function openSettingsSection(id) {
-  go('settings');
-  const jump = $('#setJump'); if (jump) jump.value = id;
-  setTimeout(() => {
-    const card = document.getElementById(id);
-    if (card) window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - 150, behavior: 'smooth' });
-  }, 60);
+// 1.1.41 (FLS): Settings is a menu of sections; tapping one opens ONLY that
+// section as its own subpage (back button to the menu) — no endless mixed
+// scrolling. Cards stay in the page (hidden) so Save still collects every
+// setting and nothing is lost. The drop-down in the sticky bar switches
+// subpage directly. Assistant = Assistant + Speed; Updates = Updates + source.
+const SET_PAGES = {
+  accountsCard: ['accountsCard'], brainCard: ['brainCard'], whatsappCard: ['whatsappCard'],
+  simplesenderCard: ['simplesenderCard'], emailCard: ['emailCard'], googleCard: ['googleCard'],
+  setForm: ['setForm', 'speedCard'], updCard: ['updCard', 'usrcCard'],
+  adminPwCard: ['adminPwCard'], termsCard: ['termsCard'], activityCard: ['activityCard'],
+};
+let SET_PAGE = null, SET_DIRTY = false;
+function setSettingsDirty(on) { SET_DIRTY = !!on; const n = $('#setDirty'); if (n) n.classList.toggle('hidden', !SET_DIRTY); }
+function showSettingsMenu() {
+  SET_PAGE = null;
+  $('#setMenu').classList.remove('hidden'); $('#setIntro').classList.remove('hidden');
+  $('#setBar').classList.add('hidden'); $('#setSaveCard').classList.add('hidden');
+  for (const ids of Object.values(SET_PAGES)) for (const id of ids) document.getElementById(id)?.classList.add('hidden');
+  setSettingsDirty(SET_DIRTY);
 }
+function showSettingsPage(id) {
+  if (!SET_PAGES[id]) id = 'accountsCard';
+  SET_PAGE = id;
+  $('#setMenu').classList.add('hidden'); $('#setIntro').classList.add('hidden');
+  $('#setBar').classList.remove('hidden'); $('#setSaveCard').classList.remove('hidden');
+  for (const [page, ids] of Object.entries(SET_PAGES))
+    for (const cid of ids) document.getElementById(cid)?.classList.toggle('hidden', page !== id);
+  const jump = $('#setJump'); if (jump && jump.value !== id) { jump.value = id; jump.dispatchEvent(new Event('change', { bubbles: true })); }
+  window.scrollTo(0, 0);
+}
+function openSettingsSection(id) { go('settings'); showSettingsPage(id); }
+$$('#setMenu [data-setpage]').forEach(b => b.onclick = () => showSettingsPage(b.dataset.setpage));
+$$('[data-gosetpage]').forEach(b => b.onclick = () => openSettingsSection(b.dataset.gosetpage));
+$('#setBack').onclick = () => { showSettingsMenu(); window.scrollTo(0, 0); };
 (function () {
   const jump = $('#setJump');
   if (!jump) return;
-  jump.onchange = () => openSettingsSection(jump.value);
-  let ticking = false;
-  window.addEventListener('scroll', () => {
-    if (ticking || VIEW !== 'settings') return;
-    ticking = true;
-    requestAnimationFrame(() => {
-      ticking = false;
-      let current = jump.value;
-      for (const opt of jump.options) {
-        const card = document.getElementById(opt.value);
-        if (card && card.getBoundingClientRect().top <= 170) current = opt.value;
-      }
-      if (jump.value !== current) jump.value = current;
-    });
-  }, { passive: true });
+  jump.onchange = () => { if (VIEW === 'settings' && SET_PAGE !== jump.value) showSettingsPage(jump.value); };
+  // unsaved-changes note on the menu (edits are kept in the page until Save)
+  $('#v-settings').addEventListener('input', (e) => {
+    if (e.target.matches('[data-s], #adminPhones')) setSettingsDirty(true);
+  });
+  $('#v-settings').addEventListener('change', (e) => {
+    if (e.target.matches('[data-s], #adminPhones')) setSettingsDirty(true);
+  });
 })();
 
 // 1.1.28: admin Home dashboard tiles — each opens its screen (Alert all users opens
@@ -1099,6 +1133,14 @@ function showSimplesender(x) {
   pick.innerHTML = '<option value="">SimpleSender default</option>' +
     (x.numbers || []).map(n => `<option value="${esc(n.phoneNumber)}">${esc(n.phoneNumber)}${n.name ? ' — ' + esc(n.name) : ''}${n.isDefault ? ' (default there)' : ''}</option>`).join('');
   pick.value = (x.numbers || []).some(n => n.phoneNumber === x.number) ? x.number : '';
+  // 1.1.41: the dedicated numbers themselves, in the SimpleSender environment
+  $('#ssNumbers').innerHTML = (x.numbers || []).length
+    ? (x.numbers || []).map(n => `<div class="ssnumber"><span><b>${esc(n.phoneNumber)}</b>${n.name ? ' — ' + esc(n.name) : ''}${n.isDefault ? ' <span class="muted">(default there)</span>' : ''}${x.number === n.phoneNumber ? ' <span class="state ok">people text this one ✓</span>' : ''}</span><button type="button" class="small" data-ssnumber="${esc(n.phoneNumber)}">Use this number</button></div>`).join('')
+    : '<p class="muted small">No numbers yet — save and test the API key and your SimpleSender numbers show here.</p>';
+  $$('#ssNumbers [data-ssnumber]').forEach(b => b.onclick = () => {
+    $('#ssNumber').value = b.dataset.ssnumber; $('#ssNumberPick').value = b.dataset.ssnumber;
+    msg($('#ssMsg'), 'Number chosen — press Save + test the key to use it.', true);
+  });
   $('#ssNumber').value = x.number || '';
   $('#ssWebhookUrl').textContent = x.webhook_url;
   $('#ssSecretWords').textContent = x.webhook_secret
@@ -1122,6 +1164,7 @@ function showSimplesender(x) {
 }
 async function loadSimplesender() {
   try { showSimplesender((await GET('/api/simplesender')).simplesender); } catch {}
+  loadSsUsers();
 }
 $('#ssNumberPick').onchange = () => { if ($('#ssNumberPick').value) $('#ssNumber').value = $('#ssNumberPick').value; };
 $('#ssSave').onclick = (e) => busy(e.currentTarget, 'Saving + testing\u2026', async () => {
@@ -1157,9 +1200,45 @@ $('#ssCreditsSave').onclick = (e) => busy(e.currentTarget, 'Saving\u2026', async
     const r = await POST('/api/simplesender', { credits_default_start: $('#ssStart').value,
       credits_per_segment: $('#ssPerSeg').value, credits_mms_cost: $('#ssMms').value });
     showSimplesender(r.simplesender);
-    msg($('#ssCreditsMsg'), 'Credit settings saved \u2713 Starting credits apply to people who have not started yet; top up one person in People \u2192 Settings.', true);
+    msg($('#ssCreditsMsg'), 'Credit settings saved \u2713 Starting credits apply to people who have not started yet; top up one person under Credits per person below.', true);
   } catch (er) { msg($('#ssCreditsMsg'), er.message); showResult('Could not save', er.message, false); }
 });
+// 1.1.41: credits per person inside the SimpleSender subpage (See users pattern)
+let SS_USERS_OPEN = false;
+async function loadSsUsers() {
+  try {
+    const { users } = await GET('/api/users');
+    const list = (users || []).filter(u => u.status === 'approved');
+    $('#ssSeeUsers').textContent = (SS_USERS_OPEN ? 'Hide users' : 'See users') + ' (' + list.length + ')';
+    $('#ssSeeUsers').setAttribute('aria-expanded', SS_USERS_OPEN ? 'true' : 'false');
+    $('#ssPeople').classList.toggle('hidden', !SS_USERS_OPEN);
+    if (!SS_USERS_OPEN) return;
+    $('#ssPeople').innerHTML = list.length ? list.map(u => `
+      <div class="ssperson" data-ssperson="${u.id}">
+        <div class="sspersonhead"><span><b>${esc(u.label)}</b> <span class="muted small">${esc(u.phone)}</span></span>
+        <b>${u.credits === null || u.credits === undefined ? 'not started yet' : esc(String(u.credits)) + ' credits'}</b></div>
+        <div class="row wrap">
+          <label class="inline">Add<input inputmode="decimal" placeholder="e.g. 100" data-ssadd></label>
+          <button type="button" data-ssaddbtn>Add</button>
+          <label class="inline">Set balance to<input inputmode="decimal" data-ssset></label>
+          <button type="button" data-sssetbtn>Set</button>
+        </div>
+      </div>`).join('') : '<p class="muted small">No approved people yet.</p>';
+    $$('#ssPeople [data-ssperson]').forEach(row => {
+      const id = row.dataset.ssperson;
+      const goCredits = (btn, body) => busy(btn, 'Saving\u2026', async () => {
+        try {
+          const r = await POST(`/api/users/${id}/credits`, body);
+          msg($('#ssPeopleMsg'), 'Done \u2713 balance is now ' + r.balance + ' credits.', true);
+          loadSsUsers();
+        } catch (er) { msg($('#ssPeopleMsg'), er.message, false); showResult('Could not change credits', er.message, false); }
+      });
+      row.querySelector('[data-ssaddbtn]').onclick = (e) => goCredits(e.currentTarget, { add: row.querySelector('[data-ssadd]').value });
+      row.querySelector('[data-sssetbtn]').onclick = (e) => goCredits(e.currentTarget, { set: row.querySelector('[data-ssset]').value });
+    });
+  } catch (er) { msg($('#ssPeopleMsg'), er.message, false); }
+}
+$('#ssSeeUsers').onclick = () => { SS_USERS_OPEN = !SS_USERS_OPEN; loadSsUsers(); };
 function showMail(x) {
   if (!x) return;
   $('#mailMethod').value = x.method || '';

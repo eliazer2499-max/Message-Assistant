@@ -18,7 +18,7 @@ test('sign-in pages and dashboard carry the 1.0.5 layout: brand panel, one sign-
   assert.match(admin, /class="authside"[\s\S]*class="card narrow authcard"/);
   // 1.1.26: the people's sign-in is the card; a small "Admin" word at the bottom opens the admin login
   assert.match(admin, /<p class="authtitle" id="loginTitle">Sign in<\/p>/);
-  assert.match(admin, /class="adminword"><a class="link small" id="adminWord" href="\/admin">Admin<\/a>/);   // 1.1.28: Admin word links to /admin
+  assert.match(admin, /class="adminword">.*<a class="link small" id="adminWord" href="\/admin">Admin<\/a>/);   // 1.1.28: Admin word links to /admin (1.1.41: Privacy/Terms links sit beside it)
   assert.doesNotMatch(admin, /id="loginTabs"/);
   assert.doesNotMatch(admin, /id="myChats"/);
   const nav = admin.slice(admin.indexOf('<nav id="nav">'), admin.indexOf('</nav>'));

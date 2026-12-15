@@ -128,6 +128,7 @@ export function openDb(file) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_chats_user ON chats(user_id, archived, is_default)');
   add('messages', 'chat_id', 'INTEGER'); add('jobs', 'chat_id', 'INTEGER'); add('outbox', 'chat_id', 'INTEGER');
   add('media', 'kind', 'TEXT'); add('media', 'mime', 'TEXT'); add('media', 'direction', "TEXT DEFAULT 'out'");
+  add('media', 'message_id', 'INTEGER');   // 1.1.41: incoming media belongs to its chat message (playable in chat, not My stuff)
   db.exec('CREATE INDEX IF NOT EXISTS idx_msg_chat ON messages(chat_id, id)');
   for (const u of all('SELECT id, created FROM users')) {
     let c = get('SELECT id FROM chats WHERE user_id=? AND is_default=1 ORDER BY id LIMIT 1', u.id)
@@ -216,6 +217,7 @@ export const DEFAULTS = {
   terms_reagree_required: '1',                  // 1.1.26: 1 = everyone must agree to the current version; 0 = only new accounts
   terms_text: '',                               // blank = the built-in draft in terms.js (admin-editable)
   privacy_text: '',
+  terms_updated_at: '',                         // 1.1.41: when Terms/Privacy were last published (public pages show it)
   update_notify: '1',                           // 1.0.2: text the admin once when a new version is out
   simplesender_enabled: '0',                    // 1.1.31: SimpleSender texting (admin API key sealed in secrets)
   simplesender_number: '',                      // dedicated number people text (chosen from their list or typed)

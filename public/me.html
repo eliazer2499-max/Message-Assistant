@@ -92,7 +92,7 @@
       <button type="button" class="link" id="codeBack">Use another number</button>
     </form>
     <p id="loginMsg" class="msg"></p>
-    <p class="adminword"><a class="link small" href="/admin">Admin</a></p>
+    <p class="adminword"><a class="link small" href="/about">About</a> · <a class="link small" href="/privacy">Privacy Policy</a> · <a class="link small" href="/terms">Terms of Use</a> · <a class="link small" href="/admin">Admin</a></p>
   </div>
 </div>
 <div id="app" class="screen hidden">
@@ -119,20 +119,28 @@
         <p id="chatMsg" class="msg"></p>
       </div>
       <div id="chat" class="chat"><button id="earlier" class="ghost small earlier hidden" type="button">Show earlier messages</button></div>
-      <form id="compose" class="compose"><textarea id="text" rows="1" placeholder="Message" autocomplete="off"></textarea><button class="primary" type="submit" id="sendBtn">Send</button></form>
+      <div id="attachBar" class="attachbar hidden"></div>
+      <div id="recordBar" class="recordbar hidden"><span class="recdot" aria-hidden="true"></span><span id="recordWords">Recording… 0:00</span><button type="button" id="recordCancel" class="ghost small">Cancel</button><button type="button" id="recordStop" class="primary small">Stop &amp; attach</button></div>
+      <form id="compose" class="compose">
+        <button type="button" id="attachBtn" class="composebtn" title="Attach a file" aria-label="Attach a file">📎</button>
+        <input type="file" id="attachInput" class="hidden" multiple>
+        <textarea id="text" rows="1" placeholder="Message" autocomplete="off"></textarea>
+        <button type="button" id="micBtn" class="composebtn" title="Record a voice note" aria-label="Record a voice note">🎤</button>
+        <button class="primary" type="submit" id="sendBtn">Send</button>
+      </form>
       <p id="sendMsg" class="msg center"></p>
     </section>
     <section id="v-stuff" class="meview hidden">
       <div class="accpage">
         <h1 class="h1">My stuff</h1>
-        <p class="muted">Pictures, voice notes and files from your chats, and the sites and projects built for you. Only yours — nobody else sees this page.</p>
+        <p class="muted">Only what the assistant made for you: pictures, audio and files it created, and the sites and projects built for you. Voice notes and pictures you sent stay in the chat, where they play and show. Only yours — nobody else sees this page.</p>
         <p id="stuffMsg" class="msg"></p>
         <div class="card acc" id="stuffSitesCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">🌐</span><div><b>My sites &amp; projects</b><div class="muted small">Websites built for you</div></div></div>
           <div id="stuffSites"></div>
         </div>
         <div class="card acc">
-          <div class="acchead"><span class="gmark other" aria-hidden="true">🖼</span><div><b>Pictures, voice notes &amp; files</b><div class="muted small">Newest first</div></div></div>
+          <div class="acchead"><span class="gmark other" aria-hidden="true">🖼</span><div><b>Pictures, audio &amp; files the assistant made</b><div class="muted small">Newest first</div></div></div>
           <div id="stuffMedia" class="stuffgrid"></div>
           <p class="muted small" id="stuffNote"></p>
         </div>

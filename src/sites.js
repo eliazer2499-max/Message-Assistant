@@ -184,7 +184,7 @@ function copyTree(src, dst) {
 // ---------------- private media / preview links ----------------
 const token = () => crypto.randomBytes(18).toString('base64url');
 /** Save a picture (or a file to send) and give it a private, unguessable link (7 days). */
-export function saveMedia(buf, { userId = null, ext = 'png', name = null, kind = null, mime = null, direction = 'out' } = {}) {
+export function saveMedia(buf, { userId = null, ext = 'png', name = null, kind = null, mime = null, direction = 'out', messageId = null } = {}) {
   fs.mkdirSync(dirs.media(), { recursive: true, mode: 0o700 });
   const t = token();
   const e = String(ext).replace(/[^a-z0-9]/gi, '').slice(0, 8);
@@ -194,8 +194,8 @@ export function saveMedia(buf, { userId = null, ext = 'png', name = null, kind =
   const k = kind || (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(e.toLowerCase()) ? 'image'
     : ['mp3', 'm4a', 'ogg', 'wav', 'opus'].includes(e.toLowerCase()) ? 'audio'
     : ['mp4', 'webm', 'mov'].includes(e.toLowerCase()) ? 'video' : e.toLowerCase() === 'pdf' ? 'pdf' : 'file');
-  run('INSERT INTO media(token, file, name, user_id, created, expires, kind, mime, direction) VALUES(?,?,?,?,?,?,?,?,?)',
-    t, file, name, userId, now(), now() + 7 * 24 * 3600 * 1000, k, mime, direction === 'in' ? 'in' : 'out');
+  run('INSERT INTO media(token, file, name, user_id, created, expires, kind, mime, direction, message_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    t, file, name, userId, now(), now() + 7 * 24 * 3600 * 1000, k, mime, direction === 'in' ? 'in' : 'out', messageId);
   return { token: t, file, url: `${cfg.publicUrl}/m/${t}/${encodeURIComponent(name || path.basename(file))}` };
 }
 export function mediaByToken(t) {

@@ -27,7 +27,7 @@ export const DEFAULT_TERMS = `Terms of Use
 
 export const DEFAULT_PRIVACY = `Privacy Policy
 
-1. What is stored. To work, the service stores on the operator's server: your phone number and name, your chat history with the assistant, notes and reminders you ask it to keep, your settings, and usage counts. Logins, tokens, passwords, and AI keys you save are stored sealed (encrypted) in the secure vault — the assistant's AI never sees them and they are never shown in a chat.
+1. What is stored. To work, the service stores on the operator's server: your phone number and name, your chat history with the assistant, notes, long-term memory facts and reminders you ask it to keep (or that it saves so it can help you later — you can see and forget them on your page), your settings, and usage counts. Logins, tokens, passwords, and AI keys you save are stored sealed (encrypted) in the secure vault — the assistant's AI never sees them and they are never shown in a chat.
 
 2. Who can see it. The admin can see the list of users, usage counts, and activity records (for example when an order was confirmed or a login link was used), but not your chat contents in the dashboard, and never your vault secrets. Your chats are yours; the assistant never shares one person's information with another.
 
@@ -35,13 +35,23 @@ export const DEFAULT_PRIVACY = `Privacy Policy
 
 4. WhatsApp. If you connect WhatsApp with an agent token, that chat is NOT end-to-end encrypted: messages pass through Meta's service to this server. Your normal WhatsApp chats are unaffected. Only you can talk to your agent.
 
-5. Google. If you connect Google, the assistant can read your Gmail, Calendar, and Drive file names (read only) to answer your questions. It never sends, changes, or deletes anything. You can disconnect at any time on your page.
+5. Google. Sign in with Google uses only your Google account email address and basic profile (name) to prove who you are and link that identity to your phone-number account.
+
+Separately, if you choose to connect your Google account, the assistant accesses — read only — your Gmail messages (to find and read emails you ask about), your Google Calendar events (to tell you what is coming up), and your Google Drive file names and basic file details (metadata only, to find files you ask about). This Google data is used only to answer you, the person who connected the account, and only for the things you ask. It is never sold, never shared with anyone else, never used for advertising, and never shown to another user. The assistant never sends, changes, or deletes anything in your Google account. You can disconnect Google at any time on your page, and disconnecting revokes the assistant's access.
+
+Storage and sharing of Google data: Google access tokens are stored sealed (encrypted) on the operator's server and are used only to fetch what you ask about; email, calendar and Drive contents are read to answer your question and are not sold, not shared with anyone else, and not used for advertising or to train models. Your chat history (including answers that mention your Google data) is stored as described above; ask the admin to delete your account to remove it.
+
+Deleting or revoking Google access: disconnect Google on your page at any time (this revokes the assistant's tokens), or revoke access yourself at myaccount.google.com/permissions. Ask the admin to remove your account and your stored data (history, notes, reminders, vault, keys, Google connection) is deleted; server backups may keep copies for a limited time.
+
+This service's use and transfer of information received from Google APIs will adhere to the Google API Services User Data Policy, including the Limited Use requirements.
 
 6. Orders and websites. When the assistant uses a website for you, that site sees what any visitor or account holder would show it, under that site's own privacy policy.
 
 7. Deletion. Ask the admin to remove your account and your data (history, notes, reminders, vault, keys) is deleted. Backups on the server may keep copies for a limited time.
 
-8. No selling. Your information is not sold. It is used only to run this assistant for you.`;
+8. No selling. Your information is not sold. It is used only to run this assistant for you.
+
+9. Contact. For privacy questions, or to ask for your account and data to be removed, contact the operator who gave you access to this assistant.`;
 
 export function current() {
   return {
@@ -50,6 +60,7 @@ export function current() {
     terms_text: String(setting('terms_text') || '') || DEFAULT_TERMS,
     privacy_text: String(setting('privacy_text') || '') || DEFAULT_PRIVACY,
     is_default: !String(setting('terms_text') || '') && !String(setting('privacy_text') || ''),
+    updated_at: Number(setting('terms_updated_at')) || null,   // 1.1.41: shown on the public /privacy + /terms pages
   };
 }
 /** Publish edited text as a new version. requireReagree: everyone must agree again. */
@@ -61,6 +72,7 @@ export function publish({ terms_text, privacy_text, require_reagree } = {}, acto
   setSetting('terms_text', t.slice(0, 30000));
   setSetting('privacy_text', p.slice(0, 30000));
   setSetting('terms_version', String(v));
+  setSetting('terms_updated_at', String(now()));
   setSetting('terms_reagree_required', require_reagree ? '1' : '0');
   audit(actor, 'terms.published', `Terms/Privacy version ${v} published${require_reagree ? ' — everyone must agree again' : ' — only new accounts must agree'}`);
   return current();

@@ -123,7 +123,7 @@
     </div>
     <p id="loginMsg" class="msg"></p>
     <p class="authalt muted small" id="loginHelp">Sign in the way the admin allows — a 6-digit one-time PIN (by text, or on WhatsApp if you connected it), your own password, or Google. Then you see your own chat and can chat in the app.</p>
-    <p class="adminword"><a class="link small" id="adminWord" href="/admin">Admin</a></p>
+    <p class="adminword"><a class="link small" href="/about">About</a> · <a class="link small" href="/privacy">Privacy Policy</a> · <a class="link small" href="/terms">Terms of Use</a> · <a class="link small" id="adminWord" href="/admin">Admin</a></p>
   </div>
 </div>
 
@@ -251,11 +251,26 @@
     </section>
 
     <section id="v-settings" class="view hidden">
-      <div class="setintro pagehead">
-        <div><h2>Settings</h2><p class="muted small">One place per thing, in plain words. Changes save when you press Save.</p></div>
+      <div class="setintro pagehead" id="setIntro">
+        <div><h2>Settings</h2><p class="muted small">Tap a section — it opens on its own page, with only its own settings. Changes save when you press Save.</p></div>
         </div>
       <p id="setMsg" class="msg"></p>
-      <div class="setbar" role="navigation" aria-label="Settings sections">
+      <p id="setDirty" class="muted small warnline hidden">You have unsaved changes — open any section and press Save.</p>
+      <div id="setMenu" class="setmenu" role="navigation" aria-label="Settings menu">
+        <button type="button" class="setmenuitem" data-setpage="accountsCard"><span class="tileicon" aria-hidden="true">👥</span><span class="setmenutext"><b>People &amp; accounts</b><span>Who can join, how people sign in, temporary PIN</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="brainCard"><span class="tileicon" aria-hidden="true">🧠</span><span class="setmenutext"><b>Brain</b><span>Whose AI keys answer people</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="whatsappCard"><span class="tileicon" aria-hidden="true">💬</span><span class="setmenutext"><b>WhatsApp</b><span>People connect their own agent, contact icon</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="simplesenderCard"><span class="tileicon" aria-hidden="true">✉️</span><span class="setmenutext"><b>SimpleSender</b><span>Texting number, API key, numbers, credits, webhook</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="emailCard"><span class="tileicon" aria-hidden="true">📧</span><span class="setmenutext"><b>Email</b><span>Outgoing mail for sign-in codes</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="googleCard"><span class="tileicon" aria-hidden="true">🔗</span><span class="setmenutext"><b>Google</b><span>Connect + sign in, the one-time key, setup values</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="setForm"><span class="tileicon" aria-hidden="true">🤖</span><span class="setmenutext"><b>Assistant</b><span>Name, texts, limits, browser, alerts, speed</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="updCard"><span class="tileicon" aria-hidden="true">⬆️</span><span class="setmenutext"><b>Updates</b><span>Check, install, update source</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="adminPwCard"><span class="tileicon" aria-hidden="true">🔑</span><span class="setmenutext"><b>Admin password</b><span>Username and password for /admin</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="termsCard"><span class="tileicon" aria-hidden="true">📜</span><span class="setmenutext"><b>Terms &amp; privacy</b><span>What everyone must agree to, public pages</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="activityCard"><span class="tileicon" aria-hidden="true">🕘</span><span class="setmenutext"><b>Activity</b><span>What happened, and any problems</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+      </div>
+      <div class="setbar hidden" id="setBar" role="navigation" aria-label="Settings sections">
+        <button type="button" id="setBack" class="setback">‹ Settings</button>
         <label class="setjump"><span>Section</span>
           <select id="setJump" aria-label="Settings section">
             <option value="accountsCard">People &amp; accounts</option>
@@ -272,7 +287,7 @@
           </select></label>
         <button class="primary saveSettingsBtn" id="saveSettings" type="button">Save</button>
       </div>
-      <div class="card" id="accountsCard">
+      <div class="card hidden" id="accountsCard">
         <h2>People &amp; accounts</h2>
         <p class="muted small">Who can join, and how people sign in to their page. An account is a phone number.</p>
         <h3>Admin phone number(s)</h3>
@@ -295,12 +310,8 @@
         <label class="check"><input type="checkbox" data-s="email_phone_verify_required"> Phone number must be verified when creating an account with email</label>
         <p class="muted small">On (recommended): creating with email also texts a PIN to the phone, and email sign-in works only after the number is proven — so nobody can attach their email to someone else's number. Saved with the Save button.</p>
         <h3>Where login PINs come from</h3>
-        <label>Login PINs come from
-          <select data-s="otp_source">
-            <option value="google">Google Messages (the paired phone)</option>
-            <option value="simplesender">SimpleSender number (the number people text)</option>
-          </select></label>
-        <p class="muted small">This covers every login PIN: people signing in, the admin texted PIN, and phone-number verification. Pick <b>SimpleSender number</b> and the PIN arrives <b>from the same number people text</b> to chat with the assistant. If SimpleSender cannot send, the PIN falls back to Google Messages and Activity says so — a code is never lost silently. Login PINs never use a person's credits. Saved with the Save button.</p>
+        <p class="muted small">Login PINs come from Google Messages or from your SimpleSender number — that choice lives with everything SimpleSender, in its own section.</p>
+        <div class="row"><button type="button" data-gosetpage="simplesenderCard">Open SimpleSender settings</button></div>
         <h3>Admin sign-in</h3>
         <label class="check"><input type="checkbox" data-s="admin_code_enabled"> Admin sign-in by texted 6-digit PIN</label>
         <p class="muted small">On: at <b>/admin</b> → <b>Sign in as Admin</b> there is a “Get text message” line — it texts a 6-digit PIN to the admin number above and opens a popup to type it. Off: that line does not show at all; admin signs in with username + password only. Saved with the Save button.</p>
@@ -312,7 +323,7 @@
         <label class="check"><input type="checkbox" data-s="vault_enabled"> Secure vault — people keep logins &amp; tokens for the assistant to use</label>
         <p class="muted small">On: each person has a Secure vault under Connected accounts, and when the assistant needs a login it does not have, it sends a one-time secure link to enter it there (never by text). Off: the vault card and those tools leave; saved entries stay sealed on the server. Saved with the Save button.</p>
       </div>
-      <div class="card" id="brainCard">
+      <div class="card hidden" id="brainCard">
         <h2>Brain — whose AI keys answer</h2>
         <p class="muted small">The brain is the AI that answers people. It runs on AI keys: your system keys (AI keys tab), each person's own keys (they add them under Brain on their page), or both.</p>
         <label>For new accounts, the brain runs on
@@ -325,7 +336,7 @@
         <label class="check"><input type="checkbox" data-s="allow_own_ai_keys"> People may add their own AI keys</label>
         <p class="muted small">The master switch for own keys. Turn it off and nobody's own keys are used — everyone runs on the system keys (a person set to “their own keys only” then has no brain until you turn this back on or change their setting).</p>
       </div>
-      <div class="card" id="whatsappCard">
+      <div class="card hidden" id="whatsappCard">
         <h2>WhatsApp — connect</h2>
         <p class="muted small">People can chat with the assistant on WhatsApp too. Each person creates an <b>agent</b> in their own WhatsApp (Settings → Agents → Create) and pastes the token WhatsApp gives them on their account page — like the secure vault, no setup for you. Only that person can talk to their agent. WhatsApp Agents is new and still rolling out, so some people will not see Agents in their WhatsApp settings yet.</p>
         <label class="check"><input type="checkbox" id="waEnabled" data-s="whatsapp_connect_enabled"> WhatsApp connect is available to people</label>
@@ -337,13 +348,15 @@
         <div id="waPeople" class="hidden"></div>
         <p id="waMsg" class="msg"></p>
       </div>
-      <div class="card" id="simplesenderCard">
+      <div class="card hidden" id="simplesenderCard">
         <h2>SimpleSender — texting number + credits</h2>
         <p class="muted small">People text your SimpleSender number and chat with the same assistant — same person by phone number, same default chat, brain and history as text/WhatsApp/app. Replies go back by SimpleSender and use the person's <b>credits</b> (below). Pictures go as MMS; voice notes/files cannot go on this number, so the person is told in plain words (never a link). Off: people never hear about SimpleSender or credits.</p>
         <p id="ssState" class="state"></p>
         <label class="check"><input type="checkbox" id="ssEnabled"> SimpleSender texting is on</label>
         <label>API key<input id="ssKey" type="password" autocomplete="off" placeholder="paste the SimpleSender API key"></label>
         <p class="muted small">From your SimpleSender developer page. The key is stored sealed, never shown again, and <b>tested as soon as you save it</b> — you see right away whether it works, with the credits left there.</p>
+        <h3>Numbers</h3>
+        <div id="ssNumbers" class="ssnumbers"><p class="muted small">No numbers yet — save and test the API key and your SimpleSender numbers show here.</p></div>
         <label>Number people text (dedicated number)
           <select id="ssNumberPick"><option value="">SimpleSender default</option></select></label>
         <label>…or type a number<input id="ssNumber" placeholder="+1 800 555 0100" autocomplete="off"></label>
@@ -352,12 +365,12 @@
         <div id="ssStatus" class="kv"></div>
         <h3>Receiving messages (webhook)</h3>
         <p class="muted small">In SimpleSender's dashboard → Webhook settings, paste this address so incoming texts reach the assistant right away:</p>
-        <p><code id="ssWebhookUrl">…</code></p>
+        <div class="copyrows"><div class="copyrow"><span>Webhook URL</span><code id="ssWebhookUrl">…</code><button type="button" class="small" data-copy="ssWebhookUrl">Copy</button></div></div>
         <p class="muted small">If SimpleSender lets you add a secret/header, generate one here and paste it there too (header <code>x-webhook-secret</code>). A webhook carrying the wrong secret is refused; one with no secret is still accepted and flagged in Activity, so texting cannot break silently. Even without the webhook, the server checks SimpleSender for new messages every 30 seconds.</p>
         <div class="row wrap"><button id="ssSecretBtn" type="button">Generate webhook secret</button></div>
         <p class="muted small" id="ssSecretWords"></p>
         <h3>Credits (SimpleSender only)</h3>
-        <p class="muted small">Each text segment in <b>and</b> out costs credits (a short English text = 1 segment; long or emoji/Hebrew texts = more segments). A picture costs the flat MMS amount. Texting <b>BALANCE</b> is free. A message that crosses zero is still answered; after that, no service until you top the person up in <b>People → that person → Settings</b>. Your own admin number never uses credits. Google Messages / WhatsApp / app chat never cost credits.</p>
+        <p class="muted small">Each text segment in <b>and</b> out costs credits (a short English text = 1 segment; long or emoji/Hebrew texts = more segments). A picture costs the flat MMS amount. Texting <b>BALANCE</b> is free. A message that crosses zero is still answered; after that, no service until you top the person up below (<b>Credits per person</b>) or in <b>People → that person → Settings</b>. Your own admin number never uses credits. Google Messages / WhatsApp / app chat never cost credits.</p>
         <div class="fieldgrid">
           <label>Starting credits (each person, once)<input id="ssStart" inputmode="decimal"></label>
           <label>Credits per segment (in + out)<input id="ssPerSeg" inputmode="decimal"></label>
@@ -365,8 +378,20 @@
         </div>
         <div class="row"><button class="primary" id="ssCreditsSave" type="button">Save credit settings</button></div>
         <p id="ssCreditsMsg" class="msg"></p>
+        <h3>Credits per person</h3>
+        <p class="muted small">See each person's balance and add or set credits here — the same balances as in People.</p>
+        <button type="button" id="ssSeeUsers" aria-expanded="false">See users (0)</button>
+        <div id="ssPeople" class="hidden"></div>
+        <p id="ssPeopleMsg" class="msg"></p>
+        <h3>Where login PINs come from</h3>
+        <label>Login PINs come from
+          <select data-s="otp_source">
+            <option value="google">Google Messages (the paired phone)</option>
+            <option value="simplesender">SimpleSender number (the number people text)</option>
+          </select></label>
+        <p class="muted small">This covers every login PIN: people signing in, the admin texted PIN, and phone-number verification. Pick <b>SimpleSender number</b> and the PIN arrives <b>from the same number people text</b> to chat with the assistant. If SimpleSender cannot send, the PIN falls back to Google Messages and Activity says so — a code is never lost silently. Login PINs never use a person's credits. Saved with the Save button at the top.</p>
       </div>
-      <div class="card" id="emailCard">
+      <div class="card hidden" id="emailCard">
         <h2>Email — outgoing mail</h2>
         <p class="muted small">Used for email sign-in codes, email verification and password reset. Every email goes out <b>designed</b> (branded HTML with the code big in a box) with a plain-text version alongside — press <b>Test send</b> to see it in your inbox. The email sign-in switch itself is in <b>People &amp; accounts</b> above; email fields show to people only when that switch is on <b>and</b> mail here is set up. Saving SMTP tests the connection + sign-in right away.</p>
         <p id="mailState" class="state"></p>
@@ -403,7 +428,7 @@
         <div class="row wrap"><button id="mailTest" type="button">Test send</button></div>
         <p id="mailMsg" class="msg"></p>
       </div>
-      <div class="card" id="googleCard">
+      <div class="card hidden" id="googleCard">
         <h2>Google — connect + sign in</h2>
         <p class="muted small">Two things use Google here: people <b>connecting</b> their Google account (so the assistant can read their Gmail, Calendar and Drive for them), and <b>signing in</b> with Google (the switch is in People &amp; accounts above). Both need the same one-time Google key below. The master switch for Google connect: <b>You do not connect your own account here</b> — each person connects <b>their own</b> Google account on their page, so the assistant can read their Gmail, Calendar and Drive for them (read only).</p>
         <label class="check"><input type="checkbox" id="gEnabled" data-s="google_connect_enabled"> Google connect is available to people</label>
@@ -412,14 +437,72 @@
         <p class="muted small">Google will not let people connect at all until the app itself has a key (an “OAuth client”, free, made once in Google Cloud). It is <b>not</b> an account and not a password — it is the app's ID card. Paste it once, below, and the switch above can do its work.</p>
         <p id="gState" class="state"></p>
         <p class="muted small warnline hidden" id="googleLoginWarn2">Google sign-in is on, but it needs the one-time Google key below before anyone can use it.</p>
+        <h3>Exact values to paste into Google Cloud</h3>
+        <p class="muted small">Google asks for these addresses when you set up the key. They are computed from this site's public address — press Copy and paste each one exactly as shown.</p>
+        <div class="copyrows" id="gSetupValues">
+          <div class="copyrow"><span>Application home page</span><code id="gHome">…</code><button type="button" class="small" data-copy="gHome">Copy</button></div>
+          <div class="copyrow"><span>Privacy policy URL</span><code id="gPrivacy">…</code><button type="button" class="small" data-copy="gPrivacy">Copy</button></div>
+          <div class="copyrow"><span>Terms of service URL</span><code id="gTerms">…</code><button type="button" class="small" data-copy="gTerms">Copy</button></div>
+          <div class="copyrow"><span>Authorized JavaScript origin</span><code id="gOrigin">…</code><button type="button" class="small" data-copy="gOrigin">Copy</button></div>
+          <div class="copyrow"><span>Authorized redirect URI</span><code id="gRedirect">…</code><button type="button" class="small" data-copy="gRedirect">Copy</button></div>
+        </div>
+        <p class="muted small">One redirect URI serves both Sign in with Google and Connect Google. The privacy and terms pages are public (no login) and show the same text people agree to — edit them in Settings → Terms &amp; privacy.</p>
+        <h3>APIs to enable in Google Cloud</h3>
+        <p class="muted small">Menu → <b>APIs &amp; Services → Library</b>, enable each of these (Connect Google reads Gmail, Calendar and Drive file names for the person who connected):</p>
+        <div class="copyrows">
+          <div class="copyrow"><span>Gmail</span><code id="gApiGmail">Gmail API</code><button type="button" class="small" data-copy="gApiGmail">Copy</button></div>
+          <div class="copyrow"><span>Calendar</span><code id="gApiCal">Google Calendar API</code><button type="button" class="small" data-copy="gApiCal">Copy</button></div>
+          <div class="copyrow"><span>Drive</span><code id="gApiDrive">Google Drive API</code><button type="button" class="small" data-copy="gApiDrive">Copy</button></div>
+        </div>
+        <h3>Exact scopes</h3>
+        <p class="muted small">If Google asks which scopes (permissions) the app uses, these are the exact ones. Sign-in only proves who the person is; Connect is read-only.</p>
+        <div class="copyrows">
+          <div class="copyrow"><span>Sign in with Google</span><code id="gScopesSignin">openid email profile</code><button type="button" class="small" data-copy="gScopesSignin">Copy</button></div>
+          <div class="copyrow"><span>Connect Google (read only)</span><code id="gScopesConnect">…</code><button type="button" class="small" data-copy="gScopesConnect">Copy</button></div>
+        </div>
+        <p class="muted small"><b>Testing mode works now:</b> keep the consent screen in <b>Testing</b>, add each person's Gmail under <b>Test users</b> (up to 100), and Google connect + sign-in work right away — people reconnect about every 7 days. <b>Publishing</b> the app removes the 7-day limit, but the Gmail read scope is a <b>restricted</b> scope: Google then requires app <b>verification</b> (privacy policy page above, a demo video, and their review) before the public can connect Gmail. Sign-in alone (openid/email/profile) does not need that verification.</p>
+
+        <h3>Google verification — checklist</h3>
+        <p class="muted small">To publish the app for everyone (not only test users), Google reviews it. Everything below is prepared; the submission itself is in your Google Cloud console (<b>Google Auth Platform → Verification Center → Prepare for verification</b>) — Google decides. Note: the Gmail read scope is <b>restricted</b>, so Google may also require a <b>CASA security assessment</b> by an approved assessor; that is Google's process and cost, not something this page can do for you.</p>
+        <ol class="steps">
+          <li>Consent screen (Branding): app name, support email, home page, privacy policy and terms URLs — Copy rows above. The public <a href="/about">/about</a> page describes the app and why Google access is requested; link it as the home page if Google asks for more description.</li>
+          <li>Authorized domains: add this site's domain (the domain in the URLs above).</li>
+          <li>Data access: add exactly the scopes above — no more than the app uses.</li>
+          <li>Scope justifications: paste the ready texts below, one per scope.</li>
+          <li>Demo video: record the steps below, upload it (unlisted is fine), paste the link.</li>
+          <li>Submit and answer Google's emails; keep Testing + test users until they approve.</li>
+        </ol>
+        <h3>Scope justification texts (copy-ready)</h3>
+        <div class="copyrows">
+          <div class="copyrow"><span>gmail.readonly</span><code id="gJustGmail">Message Assistant is a texting AI assistant for users who mostly have no internet. A user who connects their own Google account asks the assistant by text/WhatsApp, e.g. "any important email today?" The app reads that user's Gmail (read-only) to find and summarize the messages they asked about and answers in the chat. It never sends, modifies or deletes mail. A narrower scope cannot search and read message content, which is the feature the user requested.</code><button type="button" class="small" data-copy="gJustGmail">Copy</button></div>
+          <div class="copyrow"><span>calendar.readonly</span><code id="gJustCal">The same connected user asks by text/WhatsApp, e.g. "what do I have tomorrow?" The app reads that user's primary Google Calendar events (read-only) and answers with their upcoming events in the chat. It never creates, changes or deletes events.</code><button type="button" class="small" data-copy="gJustCal">Copy</button></div>
+          <div class="copyrow"><span>drive.metadata.readonly</span><code id="gJustDrive">The same connected user asks by text/WhatsApp, e.g. "find my lease document". The app searches that user's Google Drive file names and basic metadata (read-only, metadata scope only — not file contents) and answers with the matching file names. It never downloads, changes, shares or deletes files.</code><button type="button" class="small" data-copy="gJustDrive">Copy</button></div>
+          <div class="copyrow"><span>contacts.readonly (next release)</span><code id="gJustContacts">Planned: the connected user asks by text/WhatsApp for a contact's phone number or email. The app would read that user's Google Contacts (read-only) and answer in the chat. It would never create, change or delete contacts. This scope is not requested until the feature ships.</code><button type="button" class="small" data-copy="gJustContacts">Copy</button></div>
+          <div class="copyrow"><span>tasks.readonly (next release)</span><code id="gJustTasks">Planned: the connected user asks by text/WhatsApp what is on their task list. The app would read that user's Google Tasks (read-only) and answer in the chat. This scope is not requested until the feature ships.</code><button type="button" class="small" data-copy="gJustTasks">Copy</button></div>
+          <div class="copyrow"><span>youtube.readonly (next release)</span><code id="gJustYt">Planned: the connected user asks by text/WhatsApp about channels they subscribe to or videos they saved. The app would read that user's YouTube account data (read-only) and answer in the chat. This scope is not requested until the feature ships.</code><button type="button" class="small" data-copy="gJustYt">Copy</button></div>
+          <div class="copyrow"><span>spreadsheets.readonly (next release)</span><code id="gJustSheets">Planned: the connected user asks by text/WhatsApp about a spreadsheet they own. The app would read that spreadsheet's values (read-only) and answer in the chat. It would never edit sheets. This scope is not requested until the feature ships.</code><button type="button" class="small" data-copy="gJustSheets">Copy</button></div>
+          <div class="copyrow"><span>documents.readonly (next release)</span><code id="gJustDocs">Planned: the connected user asks by text/WhatsApp about a document they own. The app would read that Google Doc (read-only) and answer/summarize in the chat. It would never edit documents. This scope is not requested until the feature ships.</code><button type="button" class="small" data-copy="gJustDocs">Copy</button></div>
+        </div>
+        <p class="muted small">Contacts / Tasks / YouTube / Sheets / Docs are <b>not</b> in the app yet — do not add those scopes in Google Cloud now; each will need its own justification (prepared above) when that feature ships.</p>
+        <details class="help"><summary>Demo video script — what to record for Google</summary>
+          <ol class="steps">
+            <li>Show the app home page and the public <b>/about</b> and <b>/privacy</b> pages; say the app name and that it is a texting AI assistant.</li>
+            <li>Sign in as a person (phone PIN or Sign in with Google) and show their page.</li>
+            <li>Tap <b>Connect Google</b>; show the Google consent screen with the exact scopes; approve with a test account.</li>
+            <li>Back in the chat, ask: <b>"Any important email today?"</b> — show the assistant answering from Gmail.</li>
+            <li>Ask: <b>"What do I have on my calendar tomorrow?"</b> — show the answer from Calendar.</li>
+            <li>Ask: <b>"Find my document in Drive"</b> (a file name that exists) — show the answer from Drive metadata.</li>
+            <li>Show disconnecting Google on the person's page, and say access is read-only and revocable any time.</li>
+          </ol>
+        </details>
         <details class="help"><summary>How to get the Client ID and secret (about 10 minutes)</summary>
           <ol class="steps">
             <li>On a computer, open <b>console.cloud.google.com</b> and sign in with your Google account. Make a new project (top left → New project → name it “Message Assistant”).</li>
-            <li>Menu → <b>APIs &amp; Services → Library</b>. Turn on (Enable): <b>Gmail API</b>, <b>Google Calendar API</b>, <b>Google Drive API</b>.</li>
-            <li>Menu → <b>APIs &amp; Services → OAuth consent screen</b> (Google Auth Platform). App name: Message Assistant. User type: <b>External</b>. Your email as support and contact email. Save.</li>
+            <li>Menu → <b>APIs &amp; Services → Library</b>. Turn on (Enable): <b>Gmail API</b>, <b>Google Calendar API</b>, <b>Google Drive API</b>. (For sign-in only these are not needed, but Connect Google reads them.)</li>
+            <li>Menu → <b>APIs &amp; Services → OAuth consent screen</b> (Google Auth Platform → Branding). App name: Message Assistant. User type: <b>External</b>. Your email as support and contact email. Paste the <b>Application home page</b>, <b>Privacy policy URL</b> and <b>Terms of service URL</b> from the Copy rows above. Save.</li>
             <li>On the consent screen, <b>Audience</b>: either add each person’s Gmail under <b>Test users</b> (up to 100; Google then asks them to connect again every 7 days), or press <b>Publish app</b> (no 7-day limit; people see a “Google hasn’t verified this app” page once and tap Advanced → Continue).</li>
-            <li><b>Credentials → Create credentials → OAuth client ID</b>. Type: <b>Web application</b>. Under <b>Authorized redirect URIs</b> add exactly: <code id="gRedirect">…</code></li>
-            <li>Press Create. Copy the <b>Client ID</b> and the <b>Client secret</b> into the boxes below and press Save.</li>
+            <li><b>Credentials → Create credentials → OAuth client ID</b>. Type: <b>Web application</b>. Under <b>Authorized JavaScript origins</b> add the origin above; under <b>Authorized redirect URIs</b> add the redirect URI above — exactly as shown.</li>
+            <li>Press Create. Copy the <b>Client ID</b> and the <b>Client secret</b> into the boxes below and press Save the key.</li>
           </ol>
           <p class="muted small" id="gHttps"></p>
         </details>
@@ -430,7 +513,7 @@
         <div class="row"><button class="primary" id="gSave">Save the key</button></div>
         <p id="gMsg" class="msg"></p>
       </div>
-      <div class="card" id="setForm">
+      <div class="card hidden" id="setForm">
         <h2>Assistant</h2>
         <p class="muted small">The assistant itself: its name, its texts, and its limits.</p>
         <h3>The assistant</h3>
@@ -462,12 +545,12 @@
           <select data-s="connection_texts"><option value="once">Once: a single text per outage, when it is back for good (recommended)</option><option value="off">Never: only the dashboard banner and the alert address</option><option value="every">Every time it drops or comes back</option></select></label>
         <div class="row"><button id="backupBtn" type="button">Back up now</button></div>
       </div>
-      <div class="card" id="speedCard">
+      <div class="card hidden" id="speedCard">
         <h2>Speed</h2>
         <p class="muted small">The last replies: how many AI calls each used and where the time went.</p>
         <div id="speedBox" class="kv"></div>
       </div>
-      <div class="card" id="updCard">
+      <div class="card hidden" id="updCard">
         <h2>Updates</h2>
         <p id="updVer" class="updstat">Not checked yet</p>
         <p id="updSub" class="muted small"></p>
@@ -478,7 +561,7 @@
         <pre id="updLog" class="log hidden"></pre>
         <p id="updMsg" class="msg"></p>
       </div>
-      <div class="card" id="usrcCard">
+      <div class="card hidden" id="usrcCard">
         <h2>Update source</h2>
         <label>Get updates from<select id="usrc"><option value="default">GitHub (default)</option><option value="custom">Another address</option></select></label>
         <div id="usrcBox"><label>Address<input id="usrcLink" placeholder="https://updates.example.com/docs" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"></label>
@@ -488,7 +571,7 @@
         <div class="row"><button class="primary" id="usrcSave">Save</button><button id="usrcReset">Reset to default</button></div>
         <p id="usrcMsg" class="msg"></p>
       </div>
-      <div class="card" id="adminPwCard">
+      <div class="card hidden" id="adminPwCard">
         <h2>Admin password</h2>
         <div class="fieldgrid">
           <label>Username<input id="pwUser" autocomplete="username"></label>
@@ -498,14 +581,14 @@
         <button id="pwSave">Change password</button>
         <p id="pwMsg" class="msg"></p>
       </div>
-      <div class="card" id="termsCard">
+      <div class="card hidden" id="termsCard">
         <h2>Terms &amp; privacy</h2>
-        <p class="muted small">Every user must agree before using the assistant — a popup in the app, or replying AGREE by text/WhatsApp. Edit the text here and publish a new version. <span id="termsVersionWords"></span> This is a plain-language draft — review the wording yourself; it is not legal advice.</p>
+        <p class="muted small">Every user must agree before using the assistant — a popup in the app, or replying AGREE by text/WhatsApp. Edit the text here and publish a new version. The same text is public (no login) at <a href="/privacy">/privacy</a> and <a href="/terms">/terms</a> — the privacy page Google asks for. <span id="termsVersionWords"></span> This is a plain-language draft — review the wording yourself; it is not legal advice.</p>
         <div class="actionrow"><p class="muted small" id="termsSummary">Review or edit the exact wording people agree to.</p><button class="primary" id="termsOpen" type="button">Edit terms &amp; privacy</button></div>
         <p id="termsMsg" class="msg"></p>
       </div>
-      <div class="card" id="activityCard"><h2>Activity</h2><div id="activity" class="activity"></div></div>
-      <div class="card setintro savecard">
+      <div class="card hidden" id="activityCard"><h2>Activity</h2><div id="activity" class="activity"></div></div>
+      <div class="card setintro savecard hidden" id="setSaveCard">
         <div><b>Done changing settings?</b><p class="muted small">Nothing above is saved until you press Save.</p></div>
         <button class="primary saveSettingsBtn" type="button">Save</button>
       </div>

@@ -117,9 +117,9 @@ test('dashboard tiles in the page; overview carries the tile numbers (recorded d
   portal.cancelTempPassword('admin');
 });
 
-test('settings drop-down markup + sticky CSS; every control still reachable', async () => {
+test('settings menu/subpage markup + sticky CSS; every control still reachable', async () => {
   const html = await (await fetch(base + '/')).text();
-  assert.match(html, /<div class="setbar" role="navigation" aria-label="Settings sections">/);
+  assert.match(html, /id="setMenu"/); assert.match(html, /<div class="setbar hidden" id="setBar" role="navigation" aria-label="Settings sections">/);
   assert.match(html, /<select id="setJump"[^>]*>/);
   assert.doesNotMatch(html, /class="setnav"/);
   for (const id of ['accountsCard', 'brainCard', 'whatsappCard', 'googleCard', 'setForm', 'speedCard', 'updCard', 'usrcCard', 'adminPwCard', 'termsCard', 'activityCard',
@@ -222,10 +222,12 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p2.evaluate(() => window.scrollTo(0, 0));
       await p2.click('[data-tile="people"]');
       await p2.waitForSelector('#v-people:not(.hidden)');
-      // Settings: sticky drop-down stays at top while scrolled; jump works; controls tappable
+      // Settings: menu first (1.1.41 subpages); open a section, sticky bar stays at top; switch works
       await p2.click('#nav button[data-v="settings"]');
       await p2.waitForSelector('#v-settings:not(.hidden)');
-      await p2.waitForSelector('#setJump');
+      await p2.waitForSelector('#setMenu:not(.hidden)');
+      await p2.click('[data-setpage="accountsCard"]');
+      await p2.waitForSelector('#accountsCard:not(.hidden)');
       await p2.evaluate(() => window.scrollTo(0, 2500));
       await sleep(400);
       const bar = await p2.evaluate(() => {
@@ -237,7 +239,7 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p2.evaluate(() => { const s = document.querySelector('#setJump'); s.value = 'termsCard'; s.dispatchEvent(new Event('change', { bubbles: true })); });
       await p2.waitForFunction(() => {
         const r = document.querySelector('#termsCard').getBoundingClientRect();
-        return r.top >= 120 && r.top < window.innerHeight;
+        return !document.querySelector('#termsCard').classList.contains('hidden') && r.top >= 100 && r.top < window.innerHeight;
       }, null, { timeout: 10000 });
       await p2.click('#termsOpen');   // 1.1.29: terms editor is a popup
       await p2.waitForSelector('#termsAdminModal:not(.hidden)');

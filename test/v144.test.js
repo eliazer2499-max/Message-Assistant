@@ -233,9 +233,12 @@ test('browser: /admin choice, error popup design, custom drop-down open/select/k
         await p.fill('#lPass', 'admin-pass-144');
         await p.click('#fPass button[type=submit]');
         await p.waitForSelector('#v-home:not(.hidden)');
-        // settings: custom drop-down in the sticky bar — open, pick by tap, value + jump follow
+        // settings: menu first (1.1.41); open a subpage, custom drop-down in the sticky bar switches section
         await p.click('#nav button[data-v="settings"]');
         await p.waitForSelector('#v-settings:not(.hidden)');
+        await p.waitForSelector('#setMenu:not(.hidden)');
+        await p.click('[data-setpage="accountsCard"]');
+        await p.waitForSelector('#accountsCard:not(.hidden)');
         await p.waitForSelector('.setbar .dd-btn');
         const nativeHidden = await p.evaluate(() => {
           const s = document.querySelector('#setJump');
@@ -249,7 +252,9 @@ test('browser: /admin choice, error popup design, custom drop-down open/select/k
         await p.waitForFunction(() => document.querySelector('#setJump').value === 'brainCard');
         await p.waitForFunction(() => {
           const r = document.querySelector('#brainCard').getBoundingClientRect();
-          return r.top >= 100 && r.top < innerHeight;
+          return !document.querySelector('#brainCard').classList.contains('hidden')
+            && document.querySelector('#accountsCard').classList.contains('hidden')
+            && r.top >= 100 && r.top < innerHeight;
         }, null, { timeout: 10000 });
         assert.equal(await p.evaluate(() => document.querySelector('.dd-list').classList.contains('hidden')), true, 'list closes after pick');
         // keyboard: focus button, ArrowDown opens, Escape closes

@@ -145,10 +145,11 @@ test('My stuff: only own media and sites/projects; expired files labeled, not li
     ua.id, 'bakery', 'ay-bakery', 'bakery', 1234, Date.now(), Date.now());
   const stuff = portal.myStuff(ua.id);
   const names = stuff.media.map(m => m.name);
-  assert.ok(names.includes('cat.png') && names.includes('song.mp3') && names.includes('voice-note.mp3'));
+  assert.ok(names.includes('cat.png') && names.includes('song.mp3'));
+  assert.ok(!names.includes('voice-note.mp3'), '1.1.41: incoming voice note is NOT My stuff');
   assert.ok(!names.includes('bee-only.png'), "another person's media never shows");
   assert.equal(stuff.media.find(m => m.name === 'cat.png').kind, 'image');
-  assert.equal(stuff.media.find(m => m.name === 'voice-note.mp3').direction, 'in');
+  assert.ok(stuff.media.every(m => m.direction !== 'in'), 'My stuff = assistant-made only');
   const expired = stuff.media.find(m => m.name === 'old.pdf');
   assert.equal(expired.expired, true); assert.equal(expired.url, null, 'no dead link');
   assert.ok(stuff.sites.some(s => s.name === 'bakery' && /ay-bakery/.test(s.url)));
@@ -156,7 +157,7 @@ test('My stuff: only own media and sites/projects; expired files labeled, not li
   // through the API, as the signed-in person
   const viaApi = await uc.get('/api/u/stuff');
   assert.equal(viaApi.status, 200);
-  assert.ok(viaApi.data.media.length >= 4);
+  assert.ok(viaApi.data.media.length >= 3);
   // sites off for everyone → no sites section data (only allowed options shown)
   db.setSetting('sites_mode', 'off');
   const off = portal.myStuff(ua.id);
@@ -203,10 +204,11 @@ test('analytics: active today/7/30, new vs returning, hours, key split, people c
   });
 });
 
-test('admin Settings top navigation: sticky drop-down, every control still reachable', async () => {
+test('admin Settings: menu + subpages, every control still reachable', async () => {
   const html = await (await fetch(base + '/')).text();
-  // 1.1.28: FLS asked for a drop-down that stays at the top while scrolling (was: 1.1.27 card grid)
-  assert.match(html, /<div class="setbar" role="navigation" aria-label="Settings sections">/);   // a div, not <nav>: the bottom-nav styles are on the nav element
+  // 1.1.41: Settings is a menu; each section opens as its own subpage (back + drop-down + Save bar)
+  assert.match(html, /id="setMenu"/); assert.match(html, /id="setBack"/);
+  assert.match(html, /<div class="setbar hidden" id="setBar" role="navigation" aria-label="Settings sections">/);
   assert.match(html, /<select id="setJump"[^>]*>/);
   for (const [value, label] of [['accountsCard', 'People &amp; accounts'], ['brainCard', 'Brain'], ['whatsappCard', 'WhatsApp'],
     ['googleCard', 'Google'], ['setForm', 'Assistant'], ['updCard', 'Updates'], ['adminPwCard', 'Admin password'],

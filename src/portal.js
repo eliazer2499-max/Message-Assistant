@@ -171,12 +171,40 @@ export function chat(userId, after = 0, limit = 200, before = 0, chatId = null) 
   const u = userById(userId); if (!u) return [];
   const cid = resolveChatId(u.id, chatId);   // 1.1.27: one conversation at a time
   const b = Number(before) || 9e15, a = Number(after) || 0;
-  const mine = all("SELECT id, text, ts FROM messages WHERE user_id=? AND chat_id=? AND role IN ('user','user_cmd') AND ts>? AND ts<? ORDER BY id DESC LIMIT ?", u.id, cid, a, b, limit)
-    .map(m => ({ id: 'm' + m.id, who: 'me', text: m.text, ts: m.ts }));
+  // 1.1.41: media plays/views IN the chat — incoming voice notes/pictures on the
+  // person's own bubbles, assistant-made audio/pictures/files on its bubbles.
+  const mediaOf = (rows) => rows.map(m => {
+    const ext = String(m.name || '').split('.').pop().toLowerCase();
+    const kind = m.kind || (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext) ? 'image'
+      : ['mp3', 'm4a', 'ogg', 'wav', 'opus'].includes(ext) ? 'audio'
+      : ['mp4', 'webm', 'mov'].includes(ext) ? 'video' : ext === 'pdf' ? 'pdf' : 'file');
+    return { kind, name: m.name || 'file', url: m.expires > now() ? `/m/${m.token}/${encodeURIComponent(m.name || 'file')}` : null, expired: !(m.expires > now()) };
+  });
+  const mineRows = all("SELECT id, text, ts FROM messages WHERE user_id=? AND chat_id=? AND role IN ('user','user_cmd') AND ts>? AND ts<? ORDER BY id DESC LIMIT ?", u.id, cid, a, b, limit);
+  const inMedia = all("SELECT token, name, kind, mime, created, expires, message_id FROM media WHERE user_id=? AND direction='in' AND created>? AND created<? ORDER BY created DESC LIMIT 400",
+    u.id, a - 300000, Math.min(b, now() + 300000));
+  const mine = mineRows.map(m => {
+    let rows = inMedia.filter(x => x.message_id === m.id);
+    if (!rows.length) {   // legacy rows saved before message_id: nearest unlinked, within 2 minutes
+      const near = inMedia.filter(x => !x.message_id && Math.abs(x.created - m.ts) < 120000)
+        .sort((x, y) => Math.abs(x.created - m.ts) - Math.abs(y.created - m.ts))[0];
+      if (near) { rows = [near]; near.message_id = m.id; }
+    }
+    return { id: 'm' + m.id, who: 'me', text: m.text, ts: m.ts, media: mediaOf(rows) };
+  });
   const out = all(`SELECT id, text, media_url, status, created FROM outbox WHERE (user_id=? OR (user_id IS NULL AND to_phone=?)) AND chat_id=? AND kind<>'code' AND status IN ('queued','sending','unconfirmed','sent') AND created>? AND created<? ORDER BY id DESC LIMIT ?`,
     u.id, u.phone, cid, a, b, limit)
-    .map(o => { const tk = /\/m\/([A-Za-z0-9_-]{20,40})\//.exec(o.media_url || ''); return { id: 'o' + o.id, who: 'bot', text: o.text || '', img: tk ? `/m/${tk[1]}/picture` : null, ts: o.created, status: o.status === 'sent' ? 'sent' : 'sending' }; })
-    .filter(o => o.text || o.img);
+    .map(o => {
+      const tk = /\/m\/([A-Za-z0-9_-]{20,40})\//.exec(o.media_url || '');
+      let media = [];
+      if (tk) {
+        const row = get('SELECT token, name, kind, mime, created, expires FROM media WHERE token=?', tk[1]);
+        media = row ? mediaOf([row]) : [{ kind: 'image', name: 'picture', url: `/m/${tk[1]}/picture`, expired: false }];
+      }
+      const img = media.find(m => m.kind === 'image' && m.url)?.url || null;
+      return { id: 'o' + o.id, who: 'bot', text: o.text || '', img, media, ts: o.created, status: o.status === 'sent' ? 'sent' : 'sending' };
+    })
+    .filter(o => o.text || o.img || (o.media && o.media.length));
   // his texts are kept in "messages"; older answers may only be there too (the outbox keeps 30 days)
   const oldBot = all("SELECT id, text, ts FROM messages WHERE user_id=? AND chat_id=? AND role='assistant' AND ts>? AND ts<? ORDER BY id DESC LIMIT ?", u.id, cid, a, b, limit)
     .filter(m => !out.some(o => o.text === m.text && Math.abs(o.ts - m.ts) < 600000)).map(m => ({ id: 'a' + m.id, who: 'bot', text: m.text, ts: m.ts, status: 'sent' }));
@@ -191,12 +219,14 @@ export function oldestTs(userId, chatId = null) {
   const both = [a, b].filter(Boolean);
   return both.length ? Math.min(...both) : 0;
 }
-/** 1.1.27: My stuff — the person's own media (images created/sent, voice notes, files)
- *  and projects (sites they built), newest first. Only their own rows, ever. Media files
- *  expire after 7 days; the record stays and says so plainly instead of a dead link. */
+/** 1.1.27: My stuff — ONLY what the assistant made for the person (pictures, audio,
+ *  files it created/sent, sites/projects), newest first. 1.1.41 (FLS): incoming
+ *  voice notes/media the person sent are NOT My stuff — they live in the chat.
+ *  Only their own rows, ever. Media files expire after 7 days; the record stays
+ *  and says so plainly instead of a dead link. */
 export function myStuff(userId) {
   const u = userById(userId); if (!u) return { media: [], sites: [], sites_allowed: false };
-  const media = all('SELECT token, name, kind, mime, direction, created, expires FROM media WHERE user_id=? ORDER BY created DESC LIMIT 200', u.id)
+  const media = all("SELECT token, name, kind, mime, direction, created, expires FROM media WHERE user_id=? AND (direction IS NULL OR direction<>'in') ORDER BY created DESC LIMIT 200", u.id)
     .map(m => {
       const ext = String(m.name || '').split('.').pop().toLowerCase();
       const kind = m.kind || (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext) ? 'image'
@@ -212,7 +242,7 @@ export function myStuff(userId) {
   let projects = [];
   if (sitesAllowed) { try { projects = SITES.listProjects(u.id); } catch { projects = []; } }
   return { media, sites, projects, sites_allowed: sitesAllowed,
-    note: 'Pictures and files are kept for 7 days. After that the record stays here, but the file itself is gone — ask the assistant to make or send it again.' };
+    note: 'Only files the assistant made for you are kept here. Pictures and files are kept for 7 days. After that the record stays here, but the file itself is gone — ask the assistant to make or send it again.' };
 }
 export { listChats };
 export function me(s) {

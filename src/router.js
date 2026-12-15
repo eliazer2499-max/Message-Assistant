@@ -210,7 +210,7 @@ export async function handleIncoming(m) {
           else audit('system', 'media.audio_unconverted', `${name || 'voice note'} (${mime}) kept in its original format — the MP3 conversion failed: ${lastConvertError || 'unknown reason'}`);
         }
         const ext = (name && /\.([\p{L}\d]{1,8})$/u.exec(name)?.[1]) || EXT_OF_MIME[mime] || 'bin';
-        const saved = S.saveMedia(buf, { userId: user.id, ext, name: name || ('attachment.' + ext), kind: mm.kind, mime, direction: 'in' });
+        const saved = S.saveMedia(buf, { userId: user.id, ext, name: name || ('attachment.' + ext), kind: mm.kind, mime, direction: 'in', messageId: inMsgId });
         jobMedia.push({ token: saved.token, kind: mm.kind, name: name || 'attachment', mime });
       } catch {}
     }
@@ -221,8 +221,13 @@ export async function handleIncoming(m) {
 }
 
 /** 1.0.2: a text typed in the person's web chat: exactly like a text from their phone (the answer is texted too). */
-export function handleWebText(user, text, chatId = null) {
-  return handleIncoming({ phone: user.phone.startsWith('conv:') ? '' : user.phone, convId: user.conv_id || '', name: user.name || '', text, channel: 'web', chatId, extId: 'web:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) });
+export function handleWebText(user, text, chatId = null, media = null) {
+  // 1.1.41: attachments + recorded voice notes from the /me composer enter the
+  // exact same incoming-media pipeline as WhatsApp/text media (saved direction
+  // 'in', linked to the message, voice notes converted/transcribed by the brain).
+  return handleIncoming({ phone: user.phone.startsWith('conv:') ? '' : user.phone, convId: user.conv_id || '', name: user.name || '', text, channel: 'web', chatId,
+    ...(Array.isArray(media) && media.length ? { media } : {}),
+    extId: 'web:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10) });
 }
 
 function adminCommand(text) {

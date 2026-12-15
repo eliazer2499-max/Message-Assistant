@@ -607,3 +607,54 @@ button.busy::before { content:""; display:inline-block; width:13px; height:13px;
 nav { z-index:30; }
 /* 1.1.31: modal children must not shrink — the terms textareas were overlapping the re-agree toggle */
 .modalbody > * { flex:none; }
+
+/* 1.1.41: Google setup copy rows + public Privacy/Terms pages */
+.copyrows { display:grid; gap:8px; margin:10px 0; }
+.copyrow { display:grid; grid-template-columns:minmax(120px,190px) 1fr auto; gap:10px; align-items:center; background:var(--soft); border:1px solid var(--line); border-radius:12px; padding:8px 8px 8px 12px; }
+.copyrow span { font-size:13px; font-weight:600; color:var(--muted); }
+.copyrow code { overflow-wrap:anywhere; font-size:13px; }
+.copyrow button { min-height:38px; }
+@media (max-width:560px) { .copyrow { grid-template-columns:1fr auto; } .copyrow span { grid-column:1 / -1; } }
+body.legal main.legalmain { max-width:760px; }
+.legalcard h1 { margin-bottom:2px; }
+.legalcard p { line-height:1.65; }
+.legalnav { margin-top:22px; padding-top:14px; border-top:1px solid var(--line); font-size:14px; }
+
+/* 1.1.41: Settings menu + one-section subpages (FLS) */
+.setmenu { display:grid; gap:10px; margin-bottom:14px; }
+.setmenuitem { display:grid; grid-template-columns:42px minmax(0,1fr) auto; align-items:center; gap:12px; text-align:left;
+  padding:14px; border-radius:var(--radius); background:var(--card); border:1px solid var(--line); box-shadow:var(--shadow); min-height:68px; }
+.setmenuitem:hover { border-color:var(--pri); background:var(--card); }
+.setmenutext { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.setmenutext b { font-size:16px; }
+.setmenutext span { font-size:13px; color:var(--muted); line-height:1.35; }
+.setmenuchev { font-size:24px; color:var(--muted); line-height:1; }
+.setbar .setback { flex:none; min-height:46px; font-weight:650; }
+@media (max-width:480px) { .setbar .setback { padding:10px 10px; } }
+.ssnumbers { display:grid; gap:8px; margin:8px 0 4px; }
+.ssnumber { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+  background:var(--soft); border:1px solid var(--line); border-radius:12px; padding:10px 12px; font-size:14px; }
+.ssperson { border:1px solid var(--line); border-radius:12px; padding:12px; margin-top:10px; }
+.sspersonhead { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+
+/* 1.1.41: media playable/viewable in the chat */
+.chat .chataudio { width:260px; max-width:72vw; display:block; }
+.chat .chatvideo { width:280px; max-width:72vw; border-radius:12px; display:block; }
+.chat .mediabubble { padding:10px 12px; }
+.stuffgrid .chataudio { width:240px; max-width:100%; }
+.stuffgrid .chatvideo { width:240px; max-width:100%; border-radius:12px; }
+
+/* 1.1.41: composer attach + voice recording */
+.compose .composebtn { flex:none; width:46px; padding:0; font-size:20px; border-radius:50%; background:var(--soft); border:1px solid var(--line); }
+.compose .composebtn.recording { background:#fee2e2; border-color:#fca5a5; }
+.attachbar { display:flex; flex-wrap:wrap; gap:8px; padding:10px 12px 0; background:var(--card); }
+.attachchip { display:inline-flex; align-items:center; gap:8px; background:var(--soft); border:1px solid var(--line);
+  border-radius:999px; padding:6px 8px 6px 12px; font-size:13px; max-width:100%; }
+.attachchip b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:160px; }
+.attachchip img { width:36px; height:36px; object-fit:cover; border-radius:8px; }
+.attachchip audio { width:180px; height:36px; }
+.attachchip button { min-height:32px; width:32px; padding:0; border-radius:50%; }
+.recordbar { display:flex; align-items:center; gap:10px; padding:10px 12px 0; background:var(--card); font-size:14px; font-weight:600; }
+.recdot { width:12px; height:12px; border-radius:50%; background:#dc2626; animation:recpulse 1s infinite; flex:none; }
+@keyframes recpulse { 50% { opacity:.35; } }
+.recordbar button { min-height:38px; }
