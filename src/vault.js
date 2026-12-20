@@ -16,10 +16,50 @@ export function assertVaultEnabled() {
 }
 
 const SEC = (id) => 'vault_' + id;
-export const KINDS = ['login', 'token', 'secret'];
+export const KINDS = ['login', 'token', 'secret', 'card'];
+// 1.1.44: payment card in the vault (admin switch). Number/expiry/CVC are sealed like every
+// secret; only brand + last-4 + expiry month/year are ever shown — to the page, the admin, or
+// the assistant's brain. Checkout fill happens server-side after the person's YES (tools).
+export const cardEnabled = () => vaultEnabled() && setting('vault_card_enabled') !== '0';
+export function luhnOk(digits) {
+  let sum = 0, alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) { let d = digits.charCodeAt(i) - 48; if (alt) { d *= 2; if (d > 9) d -= 9; } sum += d; alt = !alt; }
+  return digits.length >= 13 && sum % 10 === 0;
+}
+export function cardBrand(d) {
+  if (/^4/.test(d)) return 'Visa'; if (/^(5[1-5]|2[2-7])/.test(d)) return 'Mastercard';
+  if (/^3[47]/.test(d)) return 'Amex'; if (/^6/.test(d)) return 'Discover'; return 'Card';
+}
+export function addCard(userId, b = {}) {
+  if (!cardEnabled()) throw Object.assign(new Error('Payment cards in the vault are turned off by the admin.'), { status: 403 });
+  const number = String(b.number || '').replace(/[\s-]/g, '');
+  if (!/^\d{13,19}$/.test(number) || !luhnOk(number))
+    throw Object.assign(new Error('That card number does not look right — check it and try again.'), { status: 400 });
+  const exp = String(b.expiry || '').trim();
+  const m = exp.match(/^(0?[1-9]|1[0-2])\s*[/-]\s*(\d{2}|\d{4})$/);
+  if (!m) throw Object.assign(new Error('Expiry must look like MM/YY, e.g. 08/28.'), { status: 400 });
+  const mm = String(Number(m[1])).padStart(2, '0'); const yyyy = m[2].length === 2 ? '20' + m[2] : m[2];
+  const end = new Date(Number(yyyy), Number(mm), 1).getTime();
+  if (end <= now()) throw Object.assign(new Error('That card is expired.'), { status: 400 });
+  const cvc = String(b.cvc || '').trim();
+  if (!/^\d{3,4}$/.test(cvc)) throw Object.assign(new Error('The security code (CVC) is the 3–4 digits on the card.'), { status: 400 });
+  const name = clean(b.name, 80); if (!name) throw Object.assign(new Error('Type the name on the card.'), { status: 400 });
+  const brand = cardBrand(number), last4 = number.slice(-4);
+  const label = clean(b.label, 80) || `${brand} •••• ${last4}`;
+  const t = now();
+  const r = run('INSERT INTO vault_entries(user_id, label, kind, site, username, created, updated, card_last4, card_brand, card_exp) VALUES(?,?,?,?,?,?,?,?,?,?)',
+    Number(userId), label, 'card', null, null, t, t, last4, brand, `${mm}/${yyyy.slice(2)}`);
+  const id = Number(r.lastInsertRowid);
+  setSecret(SEC(id), JSON.stringify({ number, expiry: `${mm}/${yyyy.slice(2)}`, exp_month: mm, exp_year: yyyy, cvc, name }));
+  audit('user#' + userId, 'vault.card_added', `${brand} card ending ${last4} saved in the vault (sealed)`);
+  return listEntries(userId).find(e => e.id === id);
+}
+/** Server-side only, for checkout fill after YES. Never returned to page/model. */
+export function cardSecretOf(id) { try { return JSON.parse(secret(SEC(Number(id))) || 'null'); } catch { return null; } }
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
 
 export function addEntry(userId, b = {}) {
+  if (b.kind === 'card') return addCard(userId, b);   // 1.1.44: cards go through validation, never the generic secret path
   const kind = KINDS.includes(b.kind) ? b.kind : 'login';
   const label = clean(b.label, 80); if (!label) throw Object.assign(new Error('Give it a label, e.g. "Cloudflare" or "Chase bank"'), { status: 400 });
   const value = String(b.secret ?? '').trim(); if (!value) throw Object.assign(new Error('Paste the password, token or secret to store'), { status: 400 });
@@ -35,7 +75,7 @@ export function addEntry(userId, b = {}) {
 export function entryRow(id) { return get('SELECT * FROM vault_entries WHERE id=?', Number(id)); }
 /** What anyone (page, assistant) may see: everything EXCEPT the secret. */
 export function listEntries(userId) {
-  return all('SELECT id, label, kind, site, username, created, updated FROM vault_entries WHERE user_id=? ORDER BY id', Number(userId))
+  return all('SELECT id, label, kind, site, username, created, updated, card_last4, card_brand, card_exp FROM vault_entries WHERE user_id=? ORDER BY id', Number(userId))
     .map(r => ({ ...r, has_secret: !!secret(SEC(r.id)) }));
 }
 /** Find one of THIS person's entries by id or by (part of) its label. Internal. */
@@ -74,7 +114,7 @@ export function forgetUser(userId) {
 export const ENTRY_LINK_TTL = 30 * 60000;
 export function createEntryLink(userId, b = {}) {
   assertVaultEnabled();
-  const kind = KINDS.includes(b.kind) ? b.kind : 'login';
+  const kind = KINDS.includes(b.kind) && b.kind !== 'card' ? b.kind : 'login';   // cards are added on the person's own page, never by link/chat
   const label = clean(b.label, 80);
   if (!label) throw Object.assign(new Error('Which account is it for? Give a label, e.g. "Chase bank".'), { status: 400 });
   const site = clean(b.site, 200) || null;

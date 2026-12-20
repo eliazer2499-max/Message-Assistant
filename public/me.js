@@ -110,10 +110,22 @@ $('#aiAdd').onclick = (e) => busy(e.currentTarget, 'Adding…', async () => {
 async function loadVault() {
   if (ME && ME.vault_enabled === false) return;
   let r; try { r = await api('GET', '/api/u/vault'); } catch { return; }
-  $('#vList').innerHTML = (r.entries || []).map(e => `<div class="accrow"><span class="dot ok"></span><div class="grow"><b>${escapeText(e.label)}</b><div class="muted small">${e.kind === 'login' ? 'Login' : e.kind === 'token' ? 'API token' : 'Secret'}${e.site ? ' · ' + escapeText(e.site) : ''}${e.username ? ' · ' + escapeText(e.username) : ''} · saved, sealed</div></div><button class="ghost small" data-vrm="${e.id}" type="button">Remove</button></div>`).join('') || '<p class="muted small">Nothing in your vault yet.</p>';
+  const cardBox = $('#cardBox'); if (cardBox) cardBox.classList.toggle('hidden', r.card_enabled === false);
+  $('#vList').innerHTML = (r.entries || []).map(e => `<div class="accrow"><span class="dot ok"></span><div class="grow"><b>${escapeText(e.label)}</b><div class="muted small">${e.kind === 'card' ? `💳 ${escapeText(e.card_brand || 'Card')} ending ${escapeText(e.card_last4 || '')} · expires ${escapeText(e.card_exp || '')}` : e.kind === 'login' ? 'Login' : e.kind === 'token' ? 'API token' : 'Secret'}${e.site ? ' · ' + escapeText(e.site) : ''}${e.username ? ' · ' + escapeText(e.username) : ''} · saved, sealed</div></div><button class="ghost small" data-vrm="${e.id}" type="button">Remove</button></div>`).join('') || '<p class="muted small">Nothing in your vault yet.</p>';
   for (const b of document.querySelectorAll('[data-vrm]')) b.onclick = async () => { if (!confirm('Remove this from your vault?')) return; try { await api('POST', `/api/u/vault/${b.dataset.vrm}/remove`); loadVault(); } catch (er) { msg($('#accMsg'), er.message); } };
 }
 $('#vKind').onchange = () => { const login = $('#vKind').value === 'login'; $('#vUserWrap').classList.toggle('hidden', !login); $('#vSiteWrap').classList.toggle('hidden', false); };
+// 1.1.44: payment card — validated on the server (Luhn/expiry/CVC), sealed, last-4 only ever shown
+const cAddBtn = $('#cAdd');
+if (cAddBtn) cAddBtn.onclick = (e) => busy(e.currentTarget, 'Saving card…', async () => {
+  try {
+    const r = await api('POST', '/api/u/vault', { kind: 'card', name: $('#cName').value, number: $('#cNumber').value, expiry: $('#cExpiry').value, cvc: $('#cCvc').value, label: $('#cLabel').value });
+    $('#cNumber').value = ''; $('#cCvc').value = ''; $('#cExpiry').value = ''; $('#cName').value = ''; $('#cLabel').value = '';
+    const en = r.entry || {};
+    showResult('Card saved ✓', `${en.card_brand || 'Card'} ending ${en.card_last4 || ''} is sealed in your vault. The assistant fills it at checkout only after you reply YES to an order.`, true);
+    loadVault();
+  } catch (er) { msg($('#accMsg'), er.message); showResult('Card not saved', er.message, false); }
+});
 $('#vAdd').onclick = (e) => busy(e.currentTarget, 'Saving…', async () => {
   try {
     await api('POST', '/api/u/vault', { kind: $('#vKind').value, label: $('#vLabel').value, site: $('#vSite').value, username: $('#vUser').value, secret: $('#vSecret').value });

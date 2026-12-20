@@ -2,7 +2,7 @@
 // the model), so notes, reminders and browser cookies always belong to the person who texted.
 // Kept from My Assistant: calculator, web_search, web_fetch, memory, reminders (tasks), browser. Dropped: the
 // single-owner personal integrations (Gmail/Calendar/Drive, SSH servers, publishing, phone, owner approvals).
-import { all, get, run, now, setting, log } from '../db.js';
+import { all, get, run, now, setting, log, audit } from '../db.js';
 import { cfg } from '../config.js';
 import { addUsage, setUserSettings, userSettings } from '../users.js';
 import * as B from '../browser.js';
@@ -414,13 +414,14 @@ TOOLS.push(...MEDIA_TOOLS);    // 1.1.1: extract audio from a video, media info 
 // 1.1.4: the secure vault — names only for the brain; browser_login fills the password in server-side.
 TOOLS.push(
   { name: 'vault_list', vault: true, description: 'List what THIS person keeps in their secure vault (their own page → Secure vault): logins, API tokens and secrets for any accounts (e.g. Cloudflare). You see labels only — never the secrets themselves.', params: {},
-    run: async (a, ctx) => ({ entries: VAULT.listEntries(ctx.userId).map(e => ({ id: e.id, label: e.label, kind: e.kind, ...(e.site ? { site: e.site } : {}), ...(e.username ? { username: e.username } : {}) })), note: 'To sign into a site, use browser_login with the entry label. To use an API token (e.g. their GitHub token), use vault_api with the entry label and the API address. Tokens/secrets cannot be read out — if a task needs one typed somewhere public, explain the vault keeps it sealed.' }) },
+    run: async (a, ctx) => ({ entries: VAULT.listEntries(ctx.userId).map(e => ({ id: e.id, label: e.label, kind: e.kind, ...(e.site ? { site: e.site } : {}), ...(e.username ? { username: e.username } : {}), ...(e.kind === 'card' ? { card: `${e.card_brand || 'Card'} ending ${e.card_last4}`, expires: e.card_exp } : {}) })), note: 'A payment card shows brand + last 4 only; use checkout_fill_card at checkout AFTER the person replied YES to order_confirm — never ask for a card number in chat. To sign into a site, use browser_login with the entry label. To use an API token (e.g. their GitHub token), use vault_api with the entry label and the API address. Tokens/secrets cannot be read out — if a task needs one typed somewhere public, explain the vault keeps it sealed.' }) },
   // 1.1.12: use a saved token against a service's API — the server attaches it; the brain never sees it.
   { name: 'vault_api', vault: true, description: 'Call a web API using a TOKEN (or login) from this person\u2019s secure vault (see vault_list) — for example their GitHub token against https://api.github.com/user/repos lists their own repositories, and /search/repositories?q=... searches. The server attaches the secret as the Authorization header; you never see it, and it is theirs alone. auth "bearer" (default) suits API tokens; "basic" suits a username+password entry. Before a call that changes or deletes something, make sure the person asked for exactly that.',
     params: { entry: S('Vault entry label or id, e.g. "GitHub"'), url: S('The full API address, e.g. https://api.github.com/user/repos'), method: S('GET (default), POST, PUT, PATCH or DELETE'), body: S('Optional: a JSON body for POST/PUT/PATCH, as one JSON string'), auth: S('"bearer" (default) or "basic"') }, required: ['entry', 'url'],
     run: async ({ entry, url, method, body, auth }, ctx) => {
       const e = VAULT.findEntry(ctx.userId, entry);
       if (!e) return { error: 'No vault entry matches that. Call vault_list to see what this person saved.' };
+      if (e.kind === 'card') return { error: 'That is a payment card — it can only be filled at checkout with checkout_fill_card after the person replied YES. It is never sent to an API.' };
       const secret = VAULT.secretOf(e.id);
       if (!secret) return { error: `"${e.label}" has no secret saved. Ask the person to save it again on their page.` };
       let u; try { u = await B.assertPublicUrl(B.cleanUrl(url)); } catch (err) { return { error: 'That address cannot be called: ' + String(err.message || err).slice(0, 200) }; }
@@ -504,6 +505,51 @@ TOOLS.push(
   { name: 'order_cancel', description: 'Cancel a waiting/confirmed order that has not been placed (for example the price changed and the person said no).',
     params: { order_id: N('the order number') },
     run: async (a, ctx) => { const o = orders.cancel(userById(ctx.userId), a.order_id); return o ? { cancelled: o.id, status: o.status } : { error: 'No such order.' }; } },
+  // 1.1.44: fill the vault payment card at checkout — server-side, only for a YES-confirmed order.
+  { name: 'checkout_fill_card', vault: true, description: 'Fill this person\u2019s saved payment card (Secure vault, brand + last 4 only in vault_list) into the checkout page already open in their browser. ONLY after order_confirm and their YES reply, with that order_id. The server types number/expiry/CVC/name directly — you never see them. It does NOT press Pay: after filling, check the page and finish exactly as confirmed, then order_placed. If the bank asks for 3-D Secure / a code, stop and tell the person plainly they must complete that bank step themselves — never ask for a card number or bank code in chat. If they have no card saved, tell them to add it on their page under Connected accounts → Secure vault → Payment card.',
+    params: { order_id: N('the confirmed order number (they replied YES)'), entry: S('Optional: which card, by label or id, when they saved more than one') }, required: ['order_id'],
+    run: async ({ order_id, entry }, ctx) => {
+      if (!VAULT.cardEnabled()) return { error: 'Payment cards in the vault are turned off by the admin. Offer cash / pay the driver, or the store account\u2019s saved payment.' };
+      if (setting('browser_enabled') !== '1') return { error: 'The web browser is switched off by the admin.' };
+      orders.expire();
+      const o = get('SELECT * FROM orders WHERE id=? AND user_id=?', Number(order_id), ctx.userId);
+      if (!o) return { error: 'No such order for this person. Use order_confirm first and wait for their YES.' };
+      if (o.status !== 'confirmed') return { error: `Order #${o.id} is ${o.status}, not confirmed. The card is filled only after the person replies YES to order_confirm.` };
+      const cards = VAULT.listEntries(ctx.userId).filter(e => e.kind === 'card');
+      if (!cards.length) return { error: 'No payment card saved. Tell the person to add it on their page under Connected accounts → Secure vault → Payment card — never by text.' };
+      const e = entry ? cards.find(c => c.id === Number(entry) || c.label.toLowerCase().includes(String(entry).toLowerCase())) : cards[0];
+      if (!e) return { error: 'That card is not in their vault. vault_list shows the saved cards (last 4 only).' };
+      const card = VAULT.cardSecretOf(e.id);
+      if (!card) return { error: 'The saved card could not be read. Ask the person to remove it and add it again on their page.' };
+      const t0 = Date.now();
+      try {
+        return await B.inBrowserQueue(ctx.userId, async () => {
+          const page = await B.userPage(ctx.userId);
+          const bodyText = await page.evaluate(() => document.body ? document.body.innerText.slice(0, 4000) : '').catch(() => '');
+          if (/3-?d secure|verified by visa|mastercard identity|bank verification|one-time (code|password) from your bank/i.test(bodyText))
+            return { bank_verification: true, note: 'The bank is asking for 3-D Secure / verification. Stop and tell the person plainly: the bank needs them to complete that step themselves; never ask for the bank code in chat.' };
+          const fill = async (selectors, value) => {
+            for (const sel of selectors) { const loc = page.locator(sel).first();
+              if (await loc.count().catch(() => 0)) { await loc.fill(String(value)).catch(() => {}); return true; } }
+            return false;
+          };
+          const numOk = await fill(['input[autocomplete="cc-number"]', 'input[name*="card" i][name*="number" i]', 'input[id*="card" i][id*="number" i]', 'input[name*="ccnum" i]', 'input[placeholder*="card number" i]'], card.number);
+          if (!numOk) return pageNow(page, { error: 'No card-number box found on this page. Open the checkout payment step first, then call checkout_fill_card again.' });
+          await fill(['input[autocomplete="cc-exp"]', 'input[name*="expir" i]', 'input[id*="expir" i]', 'input[placeholder*="MM/YY" i]'], card.expiry);
+          await fill(['input[autocomplete="cc-exp-month"]', 'input[name*="exp" i][name*="month" i]'], card.exp_month);
+          await fill(['input[autocomplete="cc-exp-year"]', 'input[name*="exp" i][name*="year" i]'], card.exp_year);
+          await fill(['input[autocomplete="cc-csc"]', 'input[name*="cvc" i]', 'input[name*="cvv" i]', 'input[id*="cvc" i]', 'input[placeholder*="CVC" i]', 'input[placeholder*="CVV" i]'], card.cvc);
+          await fill(['input[autocomplete="cc-name"]', 'input[name*="card" i][name*="name" i]', 'input[name*="holder" i]'], card.name);
+          audit('user#' + ctx.userId, 'vault.card_used', `${e.card_brand || 'Card'} ending ${e.card_last4} filled at checkout for confirmed order #${o.id}`);
+          const out = await pageNow(page, { card_filled: `${e.card_brand || 'Card'} ending ${e.card_last4}`, note: 'Card filled (number never shown to you). Do not press Pay unless that is exactly what was confirmed; if the bank asks for 3-D Secure/a code, stop and tell the person plainly. Then order_placed.' });
+          // the page read-back can echo filled field values — scrub the card secrets out, always
+          return JSON.parse(JSON.stringify(out).split(card.number).join('[card ending ' + e.card_last4 + ']').split('"' + card.cvc + '"').join('"[cvc]"'));
+        });
+      } catch (err) {
+        if (err instanceof B.Refused) return { error: err.message };
+        return { error: 'Filling the card failed: ' + String(err.message || err).slice(0, 250) };
+      } finally { ctx.browserMs = (ctx.browserMs || 0) + (Date.now() - t0); }
+    } },
   { name: 'browser_login_google', googleLogin: true, description: 'Sign into a website for this person with the site\'s own "Sign in with Google" / "Continue with Google" button, using their connected Google account. Use when the site offers Google sign-in and they asked you to sign in. url optional (the page already open is used otherwise). If Google then asks for a password or a verification step, you cannot type it — tell the person plainly they need to do that step themselves.',
     params: { url: S('Optional: the sign-in page address') },
     run: async ({ url }, ctx) => {

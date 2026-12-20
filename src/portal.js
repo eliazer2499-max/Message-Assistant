@@ -253,7 +253,7 @@ export function me(s) {
     is_admin: isAdminPhone(s.user.phone),                                   // 1.0.8: shows "Manage system"
     access_until: s.user.access_until || null, access_ended: accessEnded(s.user),
     connections: INTEG.list(s.user.id), google_ready: genabled && g.ready, google_enabled: genabled, oldest: oldestTs(s.user.id), chats: listChats(s.user.id),   // 1.1.27
-    vault_enabled: vaultAllowed(), create_account: createAccountAllowed(),   // 1.1.26: only allowed options are shown
+    vault_enabled: vaultAllowed(), vault_card_enabled: vaultAllowed() && setting('vault_card_enabled') !== '0', create_account: createAccountAllowed(),   // 1.1.26: only allowed options are shown
     terms: terms.status(s.user),   // 1.1.26: popup until agreed
     whatsapp: WA.status(s.user.id),   // 1.1.24: status only, never the token
     // 1.1.31: credits + email on the account page — only when the admin allows them

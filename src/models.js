@@ -143,6 +143,23 @@ export async function geminiModels(key) {
   return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, ''));
 }
 
+/** 1.1.44: real token counts from the provider's own answer, normalized.
+ *  Gemini: usageMetadata {promptTokenCount, candidatesTokenCount, totalTokenCount}
+ *  OpenAI-compatible: usage {prompt_tokens, completion_tokens, total_tokens}
+ *  (or input_tokens/output_tokens). Null when the provider sent none — the
+ *  caller then estimates and labels it estimated. */
+export function normalizeUsage(u) {
+  if (!u || typeof u !== 'object') return null;
+  const num = (...xs) => { for (const x of xs) if (Number.isFinite(Number(x)) && Number(x) >= 0) return Math.round(Number(x)); return null; };
+  const tin = num(u.promptTokenCount, u.prompt_tokens, u.input_tokens);
+  const tout = num(u.candidatesTokenCount, u.completion_tokens, u.output_tokens);
+  const thoughts = num(u.thoughtsTokenCount) || 0;
+  if (tin === null && tout === null) return null;
+  const out = (tout || 0) + thoughts;
+  const total = num(u.totalTokenCount, u.total_tokens) ?? ((tin || 0) + out);
+  return { tokens_in: tin || 0, tokens_out: out, tokens_total: total, estimated: false };
+}
+
 async function gemini({ system, items, tools, noTools, model, key, retried, caps, sigRetried = false }) {
   if (!key) throw keyFail({ kind: 'bad_key', reason: 'no key saved — paste it', until: 0, problem: 'no key' });
   model = model || setting('model') || 'gemini-3.6-flash';
@@ -175,8 +192,9 @@ async function gemini({ system, items, tools, noTools, model, key, retried, caps
   const parts = cand.content?.parts || [];
   const text = parts.filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
   const calls = parts.filter(p => p.functionCall).map((p, i) => ({ id: p.functionCall.id || 'local-' + i, name: p.functionCall.name, args: p.functionCall.args || {} }));
-  if (!text && !calls.length && cand.finishReason && cand.finishReason !== 'STOP') return { text: `(The model stopped: ${cand.finishReason}.)`, calls: [], raw: parts };
-  return { text, calls, raw: parts };
+  const usage = normalizeUsage(j.usageMetadata);
+  if (!text && !calls.length && cand.finishReason && cand.finishReason !== 'STOP') return { text: `(The model stopped: ${cand.finishReason}.)`, calls: [], raw: parts, usage };
+  return { text, calls, raw: parts, usage };
 }
 
 // OpenAI-compatible APIs take images as data URLs; audio and PDF are not portable, so they become a note.
@@ -241,7 +259,7 @@ async function openaiCompat({ system, items, tools, noTools, base, model, key, c
   if (onUsage) { try { onUsage(j.usage || null); } catch {} }
   const m = j.choices?.[0]?.message || {};
   const calls = (m.tool_calls || []).map(c => { let a = {}; try { a = JSON.parse(c.function.arguments || '{}'); } catch {} return { id: c.id, name: c.function.name, args: a }; });
-  return { text: (m.content || '').trim(), calls };
+  return { text: (m.content || '').trim(), calls, usage: normalizeUsage(j.usage) };
 }
 
 /**

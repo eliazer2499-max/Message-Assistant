@@ -137,6 +137,7 @@
         <button type="button" class="tile" data-tile="alert"><span class="tileicon" aria-hidden="true">📣</span><span class="tiletext"><b>Alert all users</b><span class="tiledesc">Send one message to every approved user</span></span><i class="tilecount" id="tileAlert"></i></button>
         <button type="button" class="tile" data-tile="people"><span class="tileicon" aria-hidden="true">👥</span><span class="tiletext"><b>People</b><span class="tiledesc">Approve, block, per-person settings</span></span><i class="tilecount" id="tilePeople"></i></button>
         <button type="button" class="tile" data-tile="analytics"><span class="tileicon" aria-hidden="true">📊</span><span class="tiletext"><b>Analytics</b><span class="tiledesc">AI usage, active users, charts</span></span><i class="tilecount" id="tileAnalytics"></i></button>
+        <button type="button" class="tile" data-tile="monitor"><span class="tileicon" aria-hidden="true">🖥️</span><span class="tiletext"><b>Usage monitor</b><span class="tiledesc">Live: accounts, tasks now, CPU, brain</span></span><i class="tilecount" id="tileMonitor"></i></button>
         <button type="button" class="tile" data-tile="connect"><span class="tileicon" aria-hidden="true">📱</span><span class="tiletext"><b>Connect phone</b><span class="tiledesc">Google Messages pairing</span></span><i class="tilecount" id="tileConnect"></i></button>
         <button type="button" class="tile" data-tile="keys"><span class="tileicon" aria-hidden="true">🧠</span><span class="tiletext"><b>AI keys / Brain</b><span class="tiledesc">System keys and whose keys answer</span></span><i class="tilecount" id="tileKeys"></i></button>
         <button type="button" class="tile" data-tile="whatsapp"><span class="tileicon" aria-hidden="true">💬</span><span class="tiletext"><b>WhatsApp</b><span class="tiledesc">People connect their own agent</span></span><i class="tilecount" id="tileWhatsapp"></i></button>
@@ -175,6 +176,21 @@
       <div class="card"><h2>People</h2><div id="anPeople"></div><h3>Terms agreement</h3><div id="anAgreement"></div></div>
       <div class="card"><h2>Pictures &amp; files</h2><div id="anMedia"></div></div>
       <div class="card"><h2>Problems</h2><div id="anErrors"></div><p class="muted small" id="anNotes"></p></div>
+    </section>
+
+    <section id="v-monitor" class="view hidden">
+      <div class="card">
+        <h2>Usage monitor <span class="chip ok" id="monLive">● live</span></h2>
+        <p class="muted small">Accounts, tasks happening now, CPU and the global brain — refreshed every few seconds. <span id="monAt"></span></p>
+        <div class="row wrap"><button type="button" id="monPause">⏸ Pause</button><button type="button" id="monRefresh">↻ Refresh now</button></div>
+        <div class="grid3" id="monTop"></div>
+      </div>
+      <div class="card"><h2>🖥️ Server &amp; CPU</h2><div id="monServer"></div></div>
+      <div class="card"><h2>⚙️ Tasks now</h2><div id="monTasks"></div></div>
+      <div class="card"><h2>🧠 Global brain</h2><div id="monBrain"></div></div>
+      <div class="card"><h2>👥 Accounts</h2><div id="monAccounts"></div></div>
+      <div class="card"><h2>📈 Usage today</h2><div id="monUsage"></div></div>
+      <div class="card"><h2>🛡️ Security</h2><div id="monSecurity"></div></div>
     </section>
 
     <section id="v-people" class="view hidden">
@@ -321,6 +337,13 @@
         <div class="actionrow"><p id="tempState" class="state"></p><button class="primary" id="tempOpen" type="button">Set temporary PIN</button></div>
         <h3>What people can use</h3>
         <label class="check"><input type="checkbox" data-s="vault_enabled"> Secure vault — people keep logins &amp; tokens for the assistant to use</label>
+        <label class="check"><input type="checkbox" data-s="vault_card_enabled"> Payment card in the vault — people can save a card (sealed, last 4 only shown) for checkout after they reply YES</label>
+        <h3>Cyber security (hackers)</h3>
+        <label class="check"><input type="checkbox" data-s="security_enabled"> Hacker protection — scanner probing, attack payloads, request floods and wrong-login IP blocks</label>
+        <label>Wrong login/PIN tries from one address before it is blocked<input data-s="security_fail_limit" inputmode="numeric"></label>
+        <label>Block length (minutes — 60 = 1 hour)<input data-s="security_block_minutes" inputmode="numeric"></label>
+        <label>Request flood limit (requests per minute from one address)<input data-s="security_rate_per_min" inputmode="numeric"></label>
+        <p class="muted small">Blocked addresses and security events are in Usage monitor → Security, with an Unblock button. The temporary PIN sign-in is never blocked, so you cannot lock yourself out.</p>
         <p class="muted small">On: each person has a Secure vault under Connected accounts, and when the assistant needs a login it does not have, it sends a one-time secure link to enter it there (never by text). Off: the vault card and those tools leave; saved entries stay sealed on the server. Saved with the Save button.</p>
       </div>
       <div class="card hidden" id="brainCard">
@@ -558,6 +581,7 @@
         <h3>Browser, web chat &amp; alerts</h3>
         <label class="check"><input type="checkbox" data-s="browser_enabled"> Web browser for the assistant</label>
         <label>Browser time per message (seconds)<input data-s="browser_job_seconds" inputmode="numeric"></label>
+        <label>People browsing at the same time (1–5, default 3 — each person keeps their own cookies; higher uses more CPU/memory)<input data-s="browser_parallel" inputmode="numeric"></label>
         <label class="check"><input type="checkbox" data-s="portal_enabled"> People can sign in to their own web chat with their phone number (<span id="portalUrl">/me</span>)</label>
         <label class="check"><input type="checkbox" data-s="update_notify"> Text me when a new version is out (once a day check; it never installs by itself)</label>
         <label>Alert address (optional, free: https://ntfy.sh/your-secret-topic)<input data-s="alert_webhook" placeholder="https://ntfy.sh/…"></label>

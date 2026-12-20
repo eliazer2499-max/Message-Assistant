@@ -230,9 +230,17 @@ export async function runJob(j) {
       const last = fast || rounds >= toolRounds || steps >= maxSteps - 1 || now() > deadline - 20000;
       const c0 = now();
       const resp = await callModel({ system: fast ? system + FAST_ESCAPE : system, items, tools: fast ? [] : tools, noTools: last }, { use: 'chat', deadline: now() + 5000, userId: u.id });
-      T.calls.push({ ms: now() - c0, key: resp.keyName || '', key_id: resp.keyId || null, own: !!(resp.keyUserId), tools: (resp.calls || []).length });
+      // 1.1.44 (FLS: "Brain = AI tokens"): real provider token counts when the
+      // answer carried them; otherwise an estimate, labeled estimated.
+      const tok = resp.usage && resp.usage.tokens_total
+        ? resp.usage
+        : (() => { const tin = estimateTokens({ system, items }), tout = estimateTokens(resp.text || '');
+            return { tokens_in: tin, tokens_out: tout, tokens_total: tin + tout, estimated: true }; })();
+      T.calls.push({ ms: now() - c0, key: resp.keyName || '', key_id: resp.keyId || null, own: !!(resp.keyUserId), tools: (resp.calls || []).length,
+        tokens_in: tok.tokens_in, tokens_out: tok.tokens_out, tokens_total: tok.tokens_total, tokens_estimated: !!tok.estimated });
       steps++;
-      addUsage(u.id, 'model_calls'); addUsage(u.id, 'tokens', estimateTokens({ system, items }) + estimateTokens(resp.text || ''));
+      addUsage(u.id, 'model_calls'); addUsage(u.id, 'tokens', tok.tokens_total);
+      addUsage(u.id, 'tokens_in', tok.tokens_in); addUsage(u.id, 'tokens_out', tok.tokens_out);
       run('UPDATE jobs SET steps=?, updated=? WHERE id=?', steps, now(), j.id);
       if (fast && /^\s*NEED_TOOLS\s*\.?\s*$/.test(resp.text || '')) { fast = false; T.escaped = true; continue; }   // the model says it needs tools: one more call, with them
       if (resp.calls && resp.calls.length && !last) {

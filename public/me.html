@@ -207,6 +207,18 @@
           <label id="vUserWrap">Username / email (optional)<input id="vUser" autocomplete="off"></label>
           <label>Password / token / secret<input id="vSecret" type="password" placeholder="stored sealed — never shown again" autocomplete="off"></label>
           <div class="row"><button class="primary" id="vAdd" type="button">Save in my vault</button></div>
+          <div id="cardBox">
+            <h3>💳 Payment card</h3>
+            <p class="muted small">Save a card for ordering (cars, food, stores). It is stored <b>sealed</b> — only the brand and last 4 digits are ever shown, to you or the assistant. The assistant fills it at checkout <b>only after you reply YES</b> to the order. Never send a card number by text. Remove it any time.</p>
+            <label>Name on card<input id="cName" autocomplete="cc-name" placeholder="e.g. Yossi Cohen"></label>
+            <label>Card number<input id="cNumber" inputmode="numeric" autocomplete="cc-number" placeholder="1234 5678 9012 3456"></label>
+            <div class="row wrap">
+              <label>Expiry (MM/YY)<input id="cExpiry" inputmode="numeric" autocomplete="cc-exp" placeholder="08/28"></label>
+              <label>Security code (CVC)<input id="cCvc" inputmode="numeric" autocomplete="cc-csc" placeholder="123"></label>
+            </div>
+            <label>Label (optional)<input id="cLabel" autocomplete="off" placeholder="e.g. My Visa"></label>
+            <div class="row"><button class="primary" id="cAdd" type="button">Save card in my vault</button></div>
+          </div>
         </div>
       </div>
     </section>

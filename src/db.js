@@ -158,6 +158,8 @@ export function openDb(file) {
     delta REAL NOT NULL, balance_after REAL NOT NULL, kind TEXT NOT NULL, channel TEXT, segments INTEGER,
     detail TEXT, actor TEXT, outbox_id INTEGER, ts INTEGER)`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_credit_user ON credit_ledger(user_id, id)');
+  add('vault_entries', 'card_last4', 'TEXT'); add('vault_entries', 'card_brand', 'TEXT'); add('vault_entries', 'card_exp', 'TEXT');   // 1.1.44: payment card display fields only (number/CVC stay sealed)
+  add('usage', 'tokens_in', 'INTEGER DEFAULT 0'); add('usage', 'tokens_out', 'INTEGER DEFAULT 0');   // 1.1.44: real provider token counts (monitor: Brain = AI tokens)
   add('messages', 'channel', 'TEXT'); add('messages', 'credit_cost', 'REAL');
   add('outbox', 'credit_cost', 'REAL'); add('outbox', 'credit_charged', 'INTEGER DEFAULT 0');
   add('outbox', 'credit_free', 'INTEGER DEFAULT 0');
@@ -191,7 +193,12 @@ export const DEFAULTS = {
   max_parallel: '2',                            // messages thinking at the same time
   browser_enabled: '1',
   browser_job_seconds: '180',                   // per browser job (one user's turn holding the browser)
-  browser_parallel: '1',
+  browser_parallel: '3',
+  security_enabled: '1',                        // 1.1.44: WAF / hacker protection
+  security_fail_limit: '10',                    // 1.1.44: wrong login/PIN tries from one IP before block (FLS: 10)
+  security_block_minutes: '60',                 // 1.1.44: IP block length (FLS: 1 hour)
+  security_rate_per_min: '300',                 // 1.1.44: request flood limit per IP per minute
+  vault_card_enabled: '1',                      // 1.1.44: payment card in the secure vault                    // 1.1.44: people browsing at the same time (admin can change, cap 5)
   alert_webhook: '',                            // optional free alert: e.g. https://ntfy.sh/<your-topic>
   gm_state: 'not_started',
   gm_state_since: '0',

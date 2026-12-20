@@ -10,7 +10,7 @@ function reloadIfNewVersion(v) {
   try { const k = 'msa-reloaded-' + v; if (sessionStorage.getItem(k)) return false; sessionStorage.setItem(k, '1'); } catch {}
   location.reload(); return true;
 }
-let CSRF = '', VIEW = 'home', screenTimer = null, overviewTimer = null, peopleStatus = '', KEYS = [], PRESETS = [], editingKey = null;
+let CSRF = '', VIEW = 'home', screenTimer = null, overviewTimer = null, monitorTimer = null, peopleStatus = '', KEYS = [], PRESETS = [], editingKey = null;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ago = (t) => { if (!t) return 'never'; const s = Math.round((Date.now() - t) / 1000); if (s < 60) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago'; return new Date(t).toLocaleDateString(); };
 const when = (t) => t ? new Date(t).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '';
@@ -36,7 +36,7 @@ const GET = (p) => api('GET', p), POST = (p, b = {}) => api('POST', p, b);
 // ---------------- sign-in ----------------
 function showLogin() { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); stopTimers(); }
 function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); go(location.hash === '#settings' ? 'settings' : VIEW); overviewTimer = setInterval(refreshOverview, 10000); }
-function stopTimers() { clearInterval(overviewTimer); clearInterval(screenTimer); overviewTimer = screenTimer = null; }
+function stopTimers() { clearInterval(overviewTimer); clearInterval(screenTimer); clearInterval(monitorTimer); overviewTimer = screenTimer = monitorTimer = null; }
 let LOGIN = { otp: true, password: true, google: false, create_account: true, admin_code: true };
 // 1.1.26: no Admin tab. The home page is the people's sign-in; a small "Admin" word at the
 // bottom opens the admin login. 1.1.28 (FLS's final word): /admin shows "Sign in as user"
@@ -295,7 +295,9 @@ $$('#nav button').forEach(b => b.onclick = () => go(b.dataset.v));
 function go(v) {
   VIEW = v; $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); $$('.view').forEach(s => s.classList.toggle('hidden', s.id !== 'v-' + v));
   clearInterval(screenTimer); screenTimer = null;
+  clearInterval(monitorTimer); monitorTimer = null;
   if (v === 'home') { refreshOverview(); loadBulkRecent(); } if (v === 'analytics') loadAnalytics(); if (v === 'people') loadPeople(); if (v === 'keys') loadKeys(); if (v === 'settings') { showSettingsMenu(); loadSettings(); } if (v === 'sites') loadSites();
+  if (v === 'monitor') { loadMonitor(); if (!monitorPaused) monitorTimer = setInterval(loadMonitor, 3000); }
   if (v === 'connect') { loadConnect(); screenTimer = setInterval(loadConnect, 1500); }
 }
 const STATE_CLASS = { connected: 'ok', phone_offline: 'warn', pairing: 'warn', signed_out: 'warn', signin_blocked: 'bad', error: 'bad', other_tab: 'warn' };
@@ -1046,6 +1048,123 @@ async function loadAnalytics() {
   $('#anNotes').textContent = (a.notes || []).join(' ');
 }
 
+// ---------------- 1.1.44: live usage monitor ----------------
+let monitorPaused = false;
+const fmtBytes = (n) => { if (n === null || n === undefined) return '—'; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (Math.round(n * 10) / 10) + ' ' + u[i]; };
+const fmtDur = (s) => { s = Math.max(0, Math.round(s || 0)); if (s < 60) return s + 's'; if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's'; if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm'; return Math.floor(s / 86400) + 'd ' + Math.floor(s % 86400 / 3600) + 'h'; };
+const monBar = (label, pct, right) => `<div class="barrow"><span class="barlabel">${esc(label)}</span><span class="bartrack"><span class="barfill${pct >= 85 ? ' hot' : ''}" style="width:${Math.max(0, Math.min(100, pct || 0))}%"></span></span><b>${esc(right)}</b></div>`;
+const monStat = (v, label) => `<div class="stat"><b>${esc(v)}</b><span>${esc(label)}</span></div>`;
+const monRows = (rows, empty) => rows.length ? rows.join('') : `<p class="muted small">${esc(empty)}</p>`;
+$('#monPause').onclick = () => {
+  monitorPaused = !monitorPaused;
+  $('#monPause').textContent = monitorPaused ? '▶ Resume' : '⏸ Pause';
+  $('#monLive').textContent = monitorPaused ? '⏸ paused' : '● live';
+  $('#monLive').className = 'chip ' + (monitorPaused ? 'pending' : 'ok');
+  clearInterval(monitorTimer); monitorTimer = null;
+  if (!monitorPaused) { loadMonitor(); monitorTimer = setInterval(loadMonitor, 3000); }
+};
+$('#monRefresh').onclick = () => { $('#monRefresh').textContent = '↻ Refreshing…'; loadMonitor().finally(() => { $('#monRefresh').textContent = '↻ Refresh now'; }); };
+async function loadMonitor() {
+  let m; try { m = await GET('/api/monitor'); } catch { return; }
+  if (VIEW !== 'monitor') return;
+  const s = m.server, a = m.accounts, t = m.tasks, b = m.brain, u = m.usage;
+  $('#monAt').textContent = 'Updated ' + new Date(m.at).toLocaleTimeString() + (monitorPaused ? ' (paused)' : ' · every 3 seconds');
+  $('#monTop').innerHTML =
+    monStat(a.active_now, 'active now (5 min)') + monStat(t.brain.running + ' / ' + t.brain.max_parallel, 'thinking now') +
+    monStat(s.cpu.process_pct === null ? '—' : s.cpu.process_pct + '%', 'assistant CPU') +
+    monStat(a.active_today, 'active today') + monStat(u.totals.messages, 'messages today') +
+    monStat(b.today.model_calls, 'AI calls today');
+  const cpu = s.cpu, mem = s.memory;
+  $('#monServer').innerHTML =
+    monBar('Assistant CPU', cpu.process_pct, cpu.process_pct === null ? '—' : cpu.process_pct + '%') +
+    monBar('Whole server CPU', cpu.system_pct, cpu.system_pct === null ? '—' : cpu.system_pct + '%') +
+    monBar('Memory', mem.system_used_pct, fmtBytes(mem.system_used_bytes) + ' / ' + fmtBytes(mem.system_total_bytes)) +
+    (s.disk ? monBar('Disk used', s.disk.used_pct, fmtBytes(s.disk.free_bytes) + ' free') : '') +
+    `<div class="kv">
+      <span>Load (1 / 5 / 15 min)</span><b>${cpu.load.join(' · ')}${cpu.cores ? ' · ' + cpu.cores + ' cores' : ''}</b>
+      <span>Assistant memory</span><b>${fmtBytes(mem.process_rss_bytes)}</b>
+      <span>Assistant up</span><b>${fmtDur(s.uptime_seconds)}</b>
+      <span>Server up</span><b>${fmtDur(s.system_uptime_seconds)}</b>
+      <span>Version</span><b>${esc(s.version)} · Node ${esc(s.node)}</b>
+      <span>Public address</span><b>${esc(s.public_url)}</b>
+      <span>Google Messages</span><b>${esc(s.messages ? s.messages.words : '—')}</b>
+      <span>Health</span><b>ok ✓ (app + database answering)</b>
+    </div>`;
+  const jobLine = (j) => `<div class="legendrow"><span class="chip ${j.status === 'running' ? 'ok' : 'pending'}">${esc(j.status === 'waiting' ? 'waiting for AI' : j.status)}</span><span><b>${esc(j.who)}</b> · ${esc(j.channel)}${j.has_media ? ' · with media' : ''}</span><b>${fmtDur(j.elapsed_ms / 1000)}</b></div>`;
+  $('#monTasks').innerHTML =
+    `<div class="grid3">${monStat(t.brain.running, 'thinking now')}${monStat(t.brain.queued, 'queued')}${monStat(t.brain.waiting_for_ai, 'waiting for a free AI key')}</div>` +
+    '<h3>Brain turns</h3>' + monRows(t.brain.jobs.map(jobLine), 'Nothing thinking or queued right now. ✓') +
+    '<h3>Browser</h3>' + `<div class="kv"><span>Browser tasks running / limit</span><b>${t.browser.running} / ${t.browser.limit ?? '—'}</b><span>Browser tasks waiting</span><b>${t.browser.waiting}</b><span>People with browser open</span><b>${t.browser.open_users}</b></div>` +
+    '<h3>Waiting for YES</h3>' + monRows(t.waiting_yes.map(w =>
+      `<div class="legendrow"><span class="chip pending">${w.kind === 'google' ? 'Google' : 'order'}</span><span><b>${esc(w.who)}</b> · ${esc(w.summary)}${w.total ? ' · ' + esc(w.total) : ''}</span><b>${ago(w.created)}</b></div>`),
+      'No order or Google change is waiting for a YES.') +
+    '<h3>Reminders due (next 24 hours)</h3>' + monRows(t.reminders_due.map(r =>
+      `<div class="legendrow"><span class="chip ${r.overdue ? 'blocked' : 'pending'}">${r.overdue ? 'due' : 'soon'}</span><span><b>${esc(r.who)}</b> · ${esc(r.text)}${r.repeats ? ' · repeats' : ''}</span><b>${when(r.due)}</b></div>`),
+      'No reminders due in the next 24 hours.') +
+    '<h3>Sending queue</h3>' + `<div class="kv"><span>Waiting to go out</span><b>${t.outbox.pending}</b><span>Failed (all time)</span><b>${t.outbox.failed_total}</b></div>` +
+    monRows(t.outbox.items.map(o =>
+      `<div class="legendrow"><span class="chip pending">${esc(o.status)}</span><span><b>${esc(o.who)}</b> · ${esc(o.kind)} · ${esc(o.channel)}${o.has_media ? ' · with media' : ''}${o.tries ? ' · try ' + o.tries : ''}</span><b>${fmtDur(o.elapsed_ms / 1000)}</b></div>`),
+      'Nothing waiting to go out. ✓');
+  const fmtTok = (n) => Number(n || 0).toLocaleString();
+  const keyLine = (k) => `<div class="legendrow"><span class="chip ${k.status}">${esc(statusWord(k.status))}</span><span><b>${esc(k.name)}</b> · ${esc(k.kind_label)} · ${esc(k.model || '')} · ${esc(k.masked || '')}${k.owner ? ' · own key of ' + esc(k.owner) : ''}${k.in_use ? ' · <b>answering now</b>' : ''}${k.resting_until ? ' · resting until ' + esc(k.resting_until_text || when(k.resting_until)) : ''}${k.problem ? ' · ' + esc(k.problem) : ''}<br><span class="muted small">last used ${ago(k.last_used)}${k.last_error ? ' · last error: ' + esc(k.last_error) : ''}</span></span><b>${k.requests_7d} req · ${fmtTok(k.tokens_7d.total)} tok (7d)</b></div>`;
+  $('#monBrain').innerHTML =
+    `<div class="grid3">${monStat(fmtTok(b.today.tokens_total), 'tokens today')}${monStat(fmtTok(b.today.tokens_in), 'tokens in today')}${monStat(fmtTok(b.today.tokens_out), 'tokens out today')}${monStat(fmtTok(b.last7d.tokens_total), 'tokens 7 days')}${monStat(fmtTok(b.last7d.tokens_in), 'tokens in 7 days')}${monStat(fmtTok(b.last7d.tokens_out), 'tokens out 7 days')}</div>` +
+    `<div class="kv"><span>Answering now</span><b>${b.answering_now ? esc(b.answering_now.name) + ' (' + esc(b.answering_now.kind_label) + (b.answering_now.owner ? ', own key of ' + esc(b.answering_now.owner) : '') + ')' : '—'}</b>
+      <span>AI calls today / 7 days</span><b>${b.today.model_calls} / ${b.last7d.model_calls}</b>
+      <span>Own vs system keys (24h)</span><b>${b.today.own_key_calls_24h} own · ${b.today.system_key_calls_24h} system</b>
+      <span>Key switches today</span><b>${b.key_switches_today}</b></div>
+      <p class="muted small">${esc(b.tokens_note || '')}</p>` +
+    '<h3>System keys — requests &amp; tokens (7 days)</h3>' + monRows(b.system_keys.map(keyLine), 'No system AI keys yet.') +
+    '<h3>People\'s own keys — requests &amp; tokens (7 days)</h3>' + monRows(b.own_keys.map(keyLine), 'Nobody added their own AI key yet.') +
+    '<h3>Top token users today</h3>' + monRows(b.top_token_users_today.map(x =>
+      `<div class="legendrow"><span>${esc(x.label)}</span><b>${fmtTok(x.tokens_total)} tok · ${fmtTok(x.tokens_in)} in · ${fmtTok(x.tokens_out)} out</b></div>`),
+      'No tokens recorded today yet.') +
+    '<h3>Top token users (7 days)</h3>' + monRows(b.top_token_users_7d.map(x =>
+      `<div class="legendrow"><span>${esc(x.label)}</span><b>${fmtTok(x.tokens_total)} tok · ${x.model_calls} calls</b></div>`),
+      'No tokens recorded this week yet.');
+  const ch = a.channels;
+  $('#monAccounts').innerHTML =
+    `<div class="grid3">${monStat(a.total, 'accounts')}${monStat(a.approved, 'approved')}${monStat(a.waiting, 'waiting')}${monStat(a.blocked, 'blocked')}${monStat(a.active_today, 'active today')}${monStat(a.active_7d, 'active 7 days')}</div>` +
+    `<div class="kv">
+      <span>WhatsApp connected</span><b>${ch.whatsapp_connected}${ch.whatsapp_waiting ? ' · ' + ch.whatsapp_waiting + ' waiting' : ''}${ch.whatsapp_problem ? ' · ' + ch.whatsapp_problem + ' problem' : ''}</b>
+      <span>SimpleSender people</span><b>${ch.simplesender_users}</b>
+      <span>Google connected</span><b>${ch.google_connected} · ${ch.google_signin_linked} sign-in linked</b>
+      <span>People with own AI keys</span><b>${ch.own_ai_keys_people}</b>
+      <span>Paused</span><b>${a.paused}</b>
+    </div>` +
+    '<h3>Recently active</h3>' + monRows(a.recent.map(r =>
+      `<div class="legendrow"><span class="chip ${r.status === 'approved' ? 'ok' : 'pending'}">${esc(r.status)}</span><span><b>${esc(r.label)}</b> · ${esc(r.channel)}</span><b>${ago(r.last_seen)}</b></div>`),
+      'Nobody active in the last 15 minutes.');
+  const f = u.failures_24h;
+  $('#monUsage').innerHTML =
+    `<div class="grid3">${monStat(u.totals.messages, 'messages in today')}${monStat(u.totals.replies, 'replies today')}${monStat(u.totals.model_calls, 'AI calls today')}</div>` +
+    '<h3>By channel (last 24 hours)</h3>' + barChart(u.channels.map(c => ({ label: c.label + ' in', value: c.in }))) +
+    barChart(u.channels.map(c => ({ label: c.label + ' out', value: c.out }))) +
+    `<div class="kv">
+      <span>Media sent / received (24h)</span><b>${u.media_sent_24h} / ${u.media_received_24h}</b>
+      <span>Credits spent (24h)</span><b>${u.credits_spent_24h}</b>
+      <span>Failures (24h)</span><b>${f.sends_failed} sends · ${f.brain_switches} key switches · ${f.whatsapp_problems} WhatsApp · ${f.reactions_missed} reactions</b>
+    </div>` +
+    '<h3>Top users today</h3>' + monRows(u.top_users_today.map(x =>
+      `<div class="legendrow"><span>${esc(x.label)}</span><b>${x.messages} msg · ${x.model_calls} AI</b></div>`),
+      'No messages recorded today yet.');
+  // 1.1.44: security — blocked IPs with Unblock, recent security.* events
+  const sec = m.security || { blocked: [], events: [] };
+  $('#monSecurity').innerHTML =
+    `<div class="grid3">${monStat(sec.blocked.length, 'addresses blocked now')}${monStat(sec.fails_24h ?? 0, 'wrong login/PIN tries (24h)')}${monStat(sec.enabled ? 'on' : 'off', 'hacker protection')}</div>` +
+    `<p class="muted small">${sec.fail_limit} wrong login/PIN tries from one address → blocked for ${sec.block_minutes} minutes. Scanner probing (/.env, /wp-admin…), attack payloads and request floods over ${sec.rate_per_min}/min are blocked and logged. Change these in Settings. The temporary PIN sign-in is never blocked.</p>` +
+    '<h3>Blocked addresses</h3>' + monRows(sec.blocked.map(b =>
+      `<div class="legendrow"><span><b>${esc(b.ip)}</b> · ${esc(b.reason || '')} · until ${new Date(b.until).toLocaleTimeString()}</span><button type="button" class="ghost small" data-unblock="${esc(b.ip)}">Unblock</button></div>`),
+      'No addresses blocked. ✓') +
+    '<h3>Recent security events</h3>' + monRows(sec.events.slice(0, 15).map(e =>
+      `<div class="legendrow"><span>${esc(e.action)} — ${esc(e.detail)}</span><span class="chip">${new Date(e.ts).toLocaleTimeString()}</span></div>`),
+      'No security events yet.');
+  for (const b of document.querySelectorAll('[data-unblock]')) b.onclick = (ev) => busy(ev.currentTarget, 'Unblocking…', async () => {
+    try { await POST('/api/security/unblock', { ip: b.dataset.unblock }); showResult('Unblocked ✓', b.dataset.unblock + ' can sign in again.', true); loadMonitor(); }
+    catch (er) { showResult('Could not unblock', er.message, false); }
+  });
+}
+
 // ---------------- 1.1.26: terms & privacy editor ----------------
 async function loadTerms() {
   try {
@@ -1126,6 +1245,7 @@ const TILE_ACTIONS = {
   alert: openBulk,
   people: () => go('people'),
   analytics: () => go('analytics'),
+  monitor: () => go('monitor'),
   connect: () => go('connect'),
   keys: () => go('keys'),
   whatsapp: () => openSettingsSection('whatsappCard'),
@@ -1146,6 +1266,7 @@ function fillTiles(o) {
   set('#tileAlert', o.people.approved + ' approved user' + (o.people.approved === 1 ? '' : 's'));
   set('#tilePeople', o.people.pending ? o.people.pending + ' waiting for approval' : o.people.approved + ' approved');
   set('#tileAnalytics', (o.active_today ?? 0) + ' active today \u00b7 ' + o.today.messages + ' texts today');
+  set('#tileMonitor', o.monitor ? o.monitor.running + ' thinking now \u00b7 ' + o.monitor.active_now + ' active now' : '');
   set('#tileConnect', o.messages.words);
   const okKeys = o.keys.filter(k => k.status === 'ok').length;
   set('#tileKeys', o.keys.length ? okKeys + ' of ' + o.keys.length + ' keys ok' : 'No keys yet');

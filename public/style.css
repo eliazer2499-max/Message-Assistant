@@ -339,6 +339,11 @@ ol.steps { padding-left:20px; margin:8px 0; font-size:14px; line-height:1.5; } o
 .barlabel { min-width: 110px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bartrack { flex: 1; height: 14px; background: var(--line, #e5e7eb); border-radius: 7px; overflow: hidden; }
 .barfill { display: block; height: 100%; background: #2563eb; border-radius: 7px; }
+.barfill.hot { background: #dc2626; }   /* 1.1.44 monitor: CPU/memory/disk near full */
+#v-monitor .legendrow { padding: 6px 0; border-bottom: 1px solid var(--line); }
+#v-monitor .legendrow .chip { flex: none; }
+#v-monitor .legendrow:last-child { border-bottom: 0; }
+#v-monitor h3 { margin: 14px 0 6px; }
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
 .modal.hidden { display: none; }
 .modalbody { background: var(--card, #fff); color: inherit; border-radius: 16px; padding: 20px; max-width: 640px; width: 100%; max-height: 88vh; display: flex; flex-direction: column; gap: 10px; }

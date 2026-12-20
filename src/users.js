@@ -170,14 +170,14 @@ export function today(t = now()) {
   try { return new Date(t).toLocaleDateString('en-CA', { timeZone: setting('timezone') || 'America/New_York' }); } catch { return new Date(t).toISOString().slice(0, 10); }
 }
 export function addUsage(userId, field, n = 1) {
-  if (!['messages', 'replies', 'model_calls', 'tokens', 'browser_ms', 'searches'].includes(field)) return;
+  if (!['messages', 'replies', 'model_calls', 'tokens', 'tokens_in', 'tokens_out', 'browser_ms', 'searches'].includes(field)) return;
   const day = today();
   run('INSERT INTO usage(user_id, day) VALUES(?,?) ON CONFLICT(user_id, day) DO NOTHING', Number(userId), day);
   run(`UPDATE usage SET ${field}=${field}+? WHERE user_id=? AND day=?`, Math.round(n), Number(userId), day);
 }
 export function usageOf(userId, day = today()) {
-  return get('SELECT messages, replies, model_calls, tokens, browser_ms, searches FROM usage WHERE user_id=? AND day=?', Number(userId), day)
-    || { messages: 0, replies: 0, model_calls: 0, tokens: 0, browser_ms: 0, searches: 0 };
+  return get('SELECT messages, replies, model_calls, tokens, tokens_in, tokens_out, browser_ms, searches FROM usage WHERE user_id=? AND day=?', Number(userId), day)
+    || { messages: 0, replies: 0, model_calls: 0, tokens: 0, tokens_in: 0, tokens_out: 0, browser_ms: 0, searches: 0 };
 }
 export function usageTotals(userId) {
   return get('SELECT COALESCE(SUM(messages),0) AS messages, COALESCE(SUM(replies),0) AS replies, COALESCE(SUM(model_calls),0) AS model_calls, COALESCE(SUM(tokens),0) AS tokens, COALESCE(SUM(browser_ms),0) AS browser_ms, COALESCE(SUM(searches),0) AS searches FROM usage WHERE user_id=?', Number(userId));

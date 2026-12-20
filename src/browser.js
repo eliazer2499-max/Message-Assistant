@@ -98,7 +98,8 @@ function armIdle() {
   idleTimer.unref?.();
 }
 export async function shutdown() { for (const id of [...users.keys()]) await closeUser(id); if (browser) await browser.close().catch(() => {}); browser = null; }
-export function stats() { return { open_users: users.size, running: running, waiting: waitingCount() }; }
+export function stats() { return { open_users: users.size, running: running, waiting: waitingCount(),
+  busy_user_ids: [...busyUsers], waiting_user_ids: [...queues.keys()] }; }   // 1.1.44: monitor names who is in the browser
 
 // ---------- fair queue: users take turns; at most N steps run at once ----------
 // The next step goes to the waiting user who was served LEAST recently, so a user with many steps can't hold the
@@ -116,7 +117,7 @@ export function inBrowserQueue(userId, fn) {
   });
 }
 function pump() {
-  const limit = Math.max(1, Math.min(3, parseInt(setting('browser_parallel'), 10) || 1));
+  const limit = Math.max(1, Math.min(5, parseInt(setting('browser_parallel'), 10) || 3)); // 1.1.44 cap 5
   while (running < limit) {
     let best = null;
     for (const [id, q] of queues) {

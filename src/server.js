@@ -26,6 +26,8 @@ import * as VAULT from './vault.js';
 import * as WA from './whatsapp.js';   // 1.1.24
 import * as BULK from './bulk.js';       // 1.1.26: message all users
 import * as ANALYTICS from './analytics.js';   // 1.1.26: dashboard charts
+import * as MONITOR from './monitor.js';
+import * as SECURITY from './security.js';   // 1.1.44: WAF / hacker protection
 import * as TERMS from './terms.js';     // 1.1.26: terms + privacy agreement
 import { handleWebText } from './router.js';
 import * as CHATS from './chats.js';   // 1.1.27: multiple chats per person
@@ -40,11 +42,13 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled', 'whatsapp_contact_icon',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
-  'vault_enabled', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source'];   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
+  'vault_enabled', 'vault_card_enabled', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source'];   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", ...headers };
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+    ...(isHttps() ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}), ...headers };   // 1.1.44 security headers
   if (Buffer.isBuffer(body)) { res.writeHead(status, h); return res.end(body); }
   if (typeof body === 'string') { res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', ...h }); return res.end(body); }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...h });
@@ -111,6 +115,8 @@ on('GET', /^\/api\/overview$/, async () => ({
   email: { enabled: portal.emailAllowed(), configured: MAIL.configured(), method: MAIL.method() },
   terms: { version: TERMS.current().version },
   temp: portal.tempStatus(),
+  monitor: { running: queueStats().running, queued: queueStats().queued,
+    active_now: get('SELECT COUNT(*) AS n FROM users WHERE last_seen>=?', now() - 5 * 60000).n },   // 1.1.44 tile
 }));
 on('POST', /^\/api\/alerts\/clear$/, async (req, { b }) => { clearAlerts(b.id || null); return { ok: true }; });
 on('GET', /^\/api\/activity$/, async () => ({ items: all('SELECT id, ts, actor, action, detail FROM audit ORDER BY id DESC LIMIT 200'), outbox: outboxRecent(30).map(({ text, ...o }) => o) }));     // 1.1.0: what was sent to people stays private
@@ -346,7 +352,7 @@ U('GET', /^\/api\/u\/aikeys$/, async (req, { usession }) => ({ allowed: aikeys.o
   keys: aikeys.listUserKeys(usession.user_id), presets: PRESETS.map(p => ({ id: p.id, label: p.label, help: p.help })) }));
 U('POST', /^\/api\/u\/aikeys$/, async (req, { usession, b }) => ({ key: aikeys.addUserKey(usession.user_id, b || {}) }));
 U('POST', /^\/api\/u\/aikeys\/(\d+)\/remove$/, async (req, { usession, m }) => aikeys.removeUserKey(usession.user_id, m[1]));
-U('GET', /^\/api\/u\/vault$/, async (req, { usession }) => { VAULT.assertVaultEnabled(); return { entries: VAULT.listEntries(usession.user_id) }; });
+U('GET', /^\/api\/u\/vault$/, async (req, { usession }) => { VAULT.assertVaultEnabled(); return { entries: VAULT.listEntries(usession.user_id), card_enabled: VAULT.cardEnabled() }; });
 U('POST', /^\/api\/u\/vault$/, async (req, { usession, b }) => { VAULT.assertVaultEnabled(); return { entry: VAULT.addEntry(usession.user_id, b || {}) }; });
 U('POST', /^\/api\/u\/vault\/(\d+)\/remove$/, async (req, { usession, m }) => { VAULT.assertVaultEnabled(); return VAULT.removeEntry(usession.user_id, m[1]); });
 // 1.1.26: the one-time secure entry link (open: the token IS the proof; it signs nobody in)
@@ -355,6 +361,9 @@ on('POST', /^\/api\/bulk\/preview$/, async (req, { b }) => BULK.preview(b || {})
 on('POST', /^\/api\/bulk\/send$/, async (req, { b }) => BULK.send(b || {}, 'admin'));
 on('GET', /^\/api\/bulk$/, async () => ({ recent: BULK.recent(10) }));
 on('GET', /^\/api\/analytics$/, async (req, { url }) => ANALYTICS.analytics(url.searchParams.get('range') || '7'));
+// 1.1.44: live monitor — accounts, tasks now, CPU/server, global brain, usage today
+on('GET', /^\/api\/monitor$/, async () => MONITOR.monitor({ messages: messagesStatus(), browser: B.stats() }));
+on('POST', /^\/api\/security\/unblock$/, async (req, { b }) => SECURITY.unblock(String(b.ip || ''), 'admin'));   // 1.1.44
 on('GET', /^\/api\/terms$/, async () => TERMS.current());
 on('POST', /^\/api\/terms$/, async (req, { b }) => TERMS.publish(b || {}, 'admin'));
 U('GET', /^\/api\/u\/terms$/, async () => TERMS.current(), { open: true });   // the create-account popup reads it before sign-in
@@ -587,6 +596,7 @@ let BOOTED = false;   // 1.1.9: main() opens the port BEFORE startApp runs (see 
 export function handler() {
   return async (req, res) => {
     const url = new URL(req.url, 'http://x');
+    let reqBody = null;   // 1.1.44: for security fail accounting (account name only, never the secret)
     try {
       if (!BOOTED) {
         // 1.1.9: while the app is still starting (the Messages browser launch is the slow part), the port is
@@ -598,6 +608,15 @@ export function handler() {
         if ((req.method === 'GET' || req.method === 'HEAD') && serveLegal(req, res, url.pathname)) return;   // 1.1.41: public even while starting
         if (req.method === 'GET' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/oauth/') && !/^\/(sites|preview|m)(\/|$)/.test(url.pathname)) { if (serveStatic(req, res, url.pathname)) return; }
         return send(res, 503, { error: 'starting' }, { 'Retry-After': '2' });
+      }
+      // 1.1.44 cyber-security: blocked IPs, scanner probing, attack payloads, request floods.
+      // The temporary-PIN sign-in and /healthz are never IP-blocked (no false lockout of the admin).
+      {
+        const ip = clientIp(req);
+        const exempt = url.pathname === '/api/u/login/temp' || url.pathname === '/healthz';
+        if (!exempt && SECURITY.blockedUntil(ip)) return send(res, 403, { error: 'This address is temporarily blocked after too many wrong tries. Try again later, or ask the admin to unblock it.' });
+        if (!/^\/(sites|preview|m)(\/|$)/.test(url.pathname) && SECURITY.checkRequest(ip, req.method, url.pathname, req.url))
+          return send(res, 403, { error: 'Blocked.' });
       }
       if (/^\/(sites|preview|m)(\/|$)/.test(url.pathname)) {
         if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD', 'Content-Type': 'text/plain' }); return res.end('Method not allowed'); }
@@ -624,7 +643,13 @@ export function handler() {
         if (!r.open && req.headers['x-csrf-token'] !== who.csrf) return send(res, 403, { error: 'Please reload the page' });
       }
       const b = req.method === 'POST' ? await body(req, url.pathname === '/api/u/send' ? 22 * 1024 * 1024 : 64 * 1024) : {};   // 1.1.41: attachments ride base64 in the send body
+      reqBody = b;
       const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid, ck });
+      // 1.1.44: a good sign-in clears the wrong-try count; admin sign-in from a new IP is noted
+      if (/^\/api\/(login\/(verify|password)|u\/login\/(verify|password|temp|email-password|email-code\/verify))$/.test(url.pathname)) {
+        SECURITY.clearFails(clientIp(req));
+        if (url.pathname.startsWith('/api/login/')) SECURITY.noteAdminSession(clientIp(req), req.headers['user-agent']);
+      }
       if (out && out.__raw) return send(res, out.__status || 200, out.__raw, { 'Content-Type': out.__type || 'application/octet-stream', ...(out.__headers || {}) });
       if (out && out.__status === 204) { res.writeHead(204, { 'Cache-Control': 'no-store' }); return res.end(); }
       const headers = (out && out.__headers) || {};
@@ -632,6 +657,11 @@ export function handler() {
       send(res, 200, out ?? { ok: true }, headers);
     } catch (e) {
       const status = e.status || (e instanceof auth.AuthError ? e.status : 500);
+      // 1.1.44: wrong login/PIN/code tries count toward the IP block (default 10 -> 1 hour)
+      if ((status === 401 || status === 403 || status === 429) && /^\/api\/(login\/(verify|password)|u\/login\/(verify|password|temp|email-password|email-code\/verify)|u\/password-reset\/confirm)$/.test(url.pathname)) {
+        try { SECURITY.recordFail(clientIp(req), url.pathname.includes('verify') || url.pathname.includes('confirm') ? 'pin/code' : 'login',
+          (reqBody && (reqBody.phone || reqBody.email || reqBody.username)) || ''); } catch {}
+      }
       if (status >= 500) log('http', req.method, url.pathname, 'failed:', e.stack || e.message);
       send(res, status, { error: redact(status >= 500 ? 'Something went wrong: ' + e.message : e.message) });
     }
@@ -654,7 +684,8 @@ export async function main({ channel = null, port = cfg.port, host = cfg.host } 
   try { app = await startApp({ channel }); } catch (e) { srv.close(); throw e; }
   CH = app.channel; BOOTED = true;
   log('http', `${PRODUCT} ${VERSION} listening on ${host}:${srv.address().port}`);
-  const stop = async () => { srv.close(); await app.stop(); await B.shutdown(); };
+  const stop = async () => { srv.close(); srv.closeAllConnections?.();
+    await Promise.race([Promise.allSettled([app.stop(), B.shutdown()]), new Promise(r => setTimeout(r, 8000))]); };   // 1.1.44: shutdown never hangs
   return { server: srv, port: srv.address().port, channel: CH, stop };
 }
 
