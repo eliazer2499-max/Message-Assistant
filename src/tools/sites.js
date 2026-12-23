@@ -37,7 +37,7 @@ export const SITE_TOOLS = [
   { name: 'publish_site', site: true, description: 'Put a project online as a public website. Call it as soon as they want it online: the person then gets ONE question with a picture and the link, and answers YES themselves (do not ask them first, do not ask for YES yourself, and do not repeat the question).',
     params: { project: T('Project name'), name: T('Site name for the address (letters, numbers, dashes; default = project name)'), folder: T('Folder inside the project with index.html (default .)') }, required: ['project'],
     run: async ({ project, name, folder }, ctx) => {
-      const r = S.fileRequest(ctx.userId, { project, site: name || project, folder: folder || '.' });
+      const r = S.fileRequest(ctx.userId, { project, site: name || project, folder: folder || '.', ss: ctx.ss || null });
       ctx.asks = (ctx.asks || []).filter(x => x.site !== r.site); ctx.asks.push({ id: r.id, site: r.site, project: r.project });
       return { asked: true, address: S.siteUrl(r.public_name), note: 'The question goes to the person right after your answer. End with nothing or one short line; do not mention YES or approval.' };
     } },

@@ -79,7 +79,7 @@ export function listUsers(status = null) {
 export function publicUser(u) {
   if (!u) return null;
   let settings = {}; try { settings = JSON.parse(u.settings || '{}'); } catch {}
-  return { id: u.id, phone: u.phone.startsWith('conv:') ? '' : u.phone, label: u.name || u.phone, name: u.name || '', status: u.status,
+  return { id: u.id, phone: (u.phone.startsWith('conv:') || u.phone.startsWith('ssguest:')) ? '' : u.phone, label: u.name || (u.phone.startsWith('ssguest:') ? 'Private guest' : u.phone), name: u.name || '', status: u.status,
     created: u.created, approved_at: u.approved_at, last_seen: u.last_seen, paused: !!u.paused, daily_limit: u.daily_limit, settings,
     first_text: u.first_text || '', access_until: u.access_until || null, access_ended: accessEnded(u),
     account: !!u.account,   // 1.1.24: status only — the token/recipient id are never shown; 1.1.33: token without a learned recipient is 'waiting'
@@ -112,16 +112,19 @@ export function block(id, actor = 'admin') {
 /** Remove: the person and ALL their data (history, notes, reminders, usage). If they text again they start as pending. */
 export function remove(id, actor = 'admin') {
   const u = userById(id); if (!u) throw notFound();
+  for (const fn of onRemoving) { try { fn(u); } catch {} }   // 1.1.46: e.g. private SimpleSender guests/secrets
   tx(() => {
     for (const t of ['messages', 'memory', 'reminders', 'usage', 'jobs', 'outbox', 'chats', 'credit_ledger']) run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
+    try { run('DELETE FROM ss_private_allowlist WHERE owner_id=?', u.id); run('DELETE FROM ss_private_accounts WHERE user_id=?', u.id); run('DELETE FROM ss_unknown_notices WHERE owner_id=?', u.id); run('UPDATE ss_private_allowlist SET guest_user_id=NULL WHERE guest_user_id=?', u.id); } catch {}
     run('DELETE FROM users WHERE id=?', u.id);
   });
   audit(actor, 'user.removed', u.phone);
   for (const fn of onRemove) { try { fn(u.id); } catch {} }
   return { ok: true };
 }
-const onRemove = [];
+const onRemove = [], onRemoving = [];
 export function whenRemoved(fn) { onRemove.push(fn); }     // 1.0.2: sites.js removes their files and sites
+export function whenRemoving(fn) { onRemoving.push(fn); }  // before the row goes (collect linked rows first)
 /** 1.0.8: past the end date the admin set (none = no end). */
 export function accessEnded(u, t = now()) { return !!(u && u.access_until && t >= u.access_until); }
 /** 1.0.8: the admin sets the end of someone's access: { months: 1 } | { until: ms or 'YYYY-MM-DD' } | { until: null } (no end). */

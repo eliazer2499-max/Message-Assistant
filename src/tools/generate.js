@@ -3,8 +3,52 @@
 // to the reply (ctx.files) and saved in My Stuff as assistant-made. Never a link.
 import { setting, audit } from '../db.js';
 import { saveMedia } from '../sites.js';
+import { userById, addMessage } from '../users.js';
+import { enqueueText } from '../outbox.js';
+import { sendPicture } from '../siteflow.js';
 import { generateImage, imageEnabled, videoEnabled, startJob, jobStage, finishJob } from '../generate.js';
 import { makeVideo } from '../canvas.js';
+import { scenesMode, readyProviders, estimatePlan, maxClips, confirmBeforeSpend, money, noKeyWords,
+  requestSpendConfirmation, spendQuestion } from '../realvideo.js';   // 1.1.46 real motion scenes
+
+/** Run one planned video end-to-end (real scenes or canvas). Returns {out, media}. */
+export async function runVideoPlan(plan, { userId, channel = 'text', chatId = null } = {}) {
+  const job = startJob(userId, 'video');
+  try {
+    const out = await makeVideo({ userId, title: plan.title, prompt: plan.title, scenes: plan.scenes,
+      seconds: plan.seconds, aspect: plan.aspect, voice: plan.voice !== false, music: plan.music !== false,
+      mood: plan.mood || 'warm', style: plan.style || '', onStage: (st, pr) => jobStage(job, st, pr) });
+    const media = saveMedia(out.buf, { userId, ext: 'mp4', name: slug(plan.name || plan.title) + '.mp4', kind: 'video', mime: 'video/mp4', direction: 'out' });
+    finishJob(job, true, out.provider + ' ' + Math.round(out.seconds || 0) + 's' + (out.real ? ` ${out.clips} real clip(s) approx ${money(out.approx_cost)}` : ''),
+      out.provider, { clips: out.clips || 0, approx_cost: out.approx_cost });
+    audit('gen', 'video.delivered', 'user ' + userId + ' ' + out.buf.length + 'b ' + (out.real ? 'real:' + out.provider : 'canvas'));
+    return { out, media };
+  } catch (e) { finishJob(job, false, e.message); throw e; }
+}
+/** The person replied YES VIDEO: make the confirmed real-scene video and send the MP4 file itself. */
+export async function executePendingVideo(user, pending, channel = 'text', chatId = null, ss = null) {
+  let plan; try { plan = JSON.parse(pending.plan || '{}'); } catch { plan = {}; }
+  const ch = ['whatsapp', 'simplesender', 'web'].includes(channel) ? channel : 'text';
+  const route = ss || (pending.ss_account_id !== null && pending.ss_account_id !== undefined
+    ? { accountId: Number(pending.ss_account_id) || 0, toPhone: pending.ss_to_phone || null, fromNumber: pending.ss_from_number || null } : null);
+  try {
+    const { out, media } = await runVideoPlan({ ...plan, style: 'real' }, { userId: user.id, channel: ch, chatId });
+    const words = `Here it is 🎬 “${plan.title}” — ${Math.round(out.seconds || 0)} seconds, ` +
+      (out.real ? `real motion scenes via ${out.provider}` : 'made on our canvas (animated drawn scenes, not real motion)') +
+      (out.voice ? ', with voiceover' : '') + (out.music ? ' and music' : '') + '. ' +
+      (out.notes || []).join(' ') + ' Saved in your My Stuff. Want any change — shorter, taller for status, different words?';
+    sendPicture({ userId: user.id, media, channel: ch, chatId, ss: route });
+    enqueueText({ userId: user.id, text: words, kind: 'reply', channel: ch, chatId, ss: route });
+    addMessage(user.id, 'assistant', words, null, chatId);
+    return { ok: true, out, media };
+  } catch (e) {
+    const words = 'Sorry — the real-scene video could not be finished: ' + String(e.stderr || e.message).replace(/\s+/g, ' ').slice(-300) +
+      ' Nothing more was spent beyond any clip already made. Say “canvas” and I will make the animated-stills version now, or ask me to try the real scenes again.';
+    enqueueText({ userId: user.id, text: words, kind: 'reply', channel: ch, chatId, ss: route });
+    addMessage(user.id, 'assistant', words, null, chatId);
+    return { ok: false, error: e.message };
+  }
+}
 
 const S = (description, extra = {}) => ({ type: 'string', description, ...extra });
 const slug = (s) => String(s || 'made').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'made';
@@ -37,12 +81,13 @@ export const GEN_TOOLS = [
       }
     } },
   { name: 'video_make', gen: 'video',
-    description: 'MAKE a video for the person ("make/create me a video of/about…"). We have our own canvas video system, so this ALWAYS works end-to-end: you plan the scenes, the system draws them, animates them (pan/zoom, crossfades, captions, title), records a voiceover and mixes generated background music under it, and sends the MP4 as the file itself (saved in My Stuff). Never say you cannot make videos. THINK first: what is it for, who watches, what feeling, what must be said. Plan 3-6 scenes. Each scene line: caption | picture prompt | narration sentence. Captions short; picture prompts vivid with no text in them; narration natural spoken words in the person\'s language. Ask a question first ONLY if truly ambiguous (e.g. no topic at all).',
+    description: 'MAKE a video for the person ("make/create me a video of/about…", "real scenes"). REAL motion scenes are the default when a real-video key is ready: you plan the scenes, each scene is filmed as a real generated motion clip (image-to-video from a drawn scene picture where supported), then stitched with crossfades, captions, a title, voiceover and generated background music, and the MP4 is sent as the file itself (saved in My Stuff). Real clips cost money, so the tool may first send the person an approx-cost question and wait for their YES VIDEO — that is correct, never work around it. If no real-video key is ready the tool says so plainly with the cheapest option and offers our canvas (animated drawn stills, NOT real motion); only use style "canvas" when the person said canvas/free/animated, or after they accept that offer. Never pass canvas off as real scenes. Never say you cannot make videos. THINK first: what is it for, who watches, what feeling, what must be said. Plan 3-4 scenes (real clips are capped). Each scene line: caption | scene prompt | narration sentence. Scene prompts vivid, describing the MOTION and camera (who moves, how), no text in them; narration natural spoken words in the person\'s language. Ask a question first ONLY if truly ambiguous (e.g. no topic at all).',
     params: {
       title: S('Short title shown on the opening card, in the person\'s language.'),
-      scenes: S('One scene per line, format: caption | picture prompt | narration. 3-6 lines. Example:\nWelcome | golden sunrise over Jerusalem hills, cinematic | Welcome to our story.\nThe market | colorful spice market, warm light | Every morning begins here.'),
-      seconds: { type: 'number', description: 'Length in seconds (default from settings, about 20; 10-60 sensible).' },
+      scenes: S('One scene per line, format: caption | scene prompt (with the motion + camera movement) | narration. 3-4 lines. Example:\nWelcome | golden sunrise over Jerusalem hills, camera slowly pushing in, clouds drifting | Welcome to our story.\nThe market | colorful spice market, people walking past stalls, warm light | Every morning begins here.'),
+      seconds: { type: 'number', description: 'Length in seconds (default from settings, about 20; real clips are about 5s a scene).' },
       aspect: S('16:9 wide (default) or 9:16 tall for phone/status, 1:1 square.', { enum: ['16:9', '9:16', '1:1'] }),
+      style: S('real = real motion scenes (default when they ask for a video / real scenes). canvas = animated drawn stills, ONLY when the person said canvas/free/animated or accepted the canvas offer.', { enum: ['real', 'canvas'] }),
       voiceover: { type: 'boolean', description: 'Spoken narration (default true). false only if they asked for no voice.' },
       music: { type: 'boolean', description: 'Generated background music (default true). false only if they asked for no music.' },
       mood: S('Music mood: warm, bright, or calm.', { enum: ['warm', 'bright', 'calm'] }),
@@ -50,25 +95,42 @@ export const GEN_TOOLS = [
     }, required: ['title', 'scenes'],
     run: async (a, ctx) => {
       if (!videoEnabled()) return { error: 'Video making is turned off by the admin right now. Tell them plainly and offer a picture or a written script instead.' };
-      const scenes = String(a.scenes || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+      let scenes = String(a.scenes || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
         const [caption = '', image_prompt = '', narration = ''] = l.split('|').map(x => x.trim());
         return { caption, image_prompt: image_prompt || caption, narration };
       }).filter(s => s.image_prompt);
-      if (!scenes.length) return { error: 'Plan at least one scene line: caption | picture prompt | narration.' };
-      const job = startJob(ctx.userId, 'video');
+      if (!scenes.length) return { error: 'Plan at least one scene line: caption | scene prompt | narration.' };
+      const style = a.style === 'canvas' || scenesMode() === 'canvas_only' ? 'canvas' : 'real';
+      const plan = { title: a.title, scenes, seconds: a.seconds, aspect: a.aspect, voice: a.voiceover !== false,
+        music: a.music !== false, mood: a.mood || 'warm', name: a.name, style };
+      if (style === 'real') {
+        scenes = scenes.slice(0, maxClips()); plan.scenes = scenes;   // cost guard: cap real clips per video
+        if (!readyProviders(ctx.userId).length)
+          return { needs_real_key: true, note: 'No real-scene video key is ready, so NOTHING was made and nothing was spent. Tell them plainly, in your own warm words, exactly this: ' + noKeyWords() + ' If they say canvas, call video_make again with style "canvas" and the same scenes.' };
+        const totalWanted = Math.max(6, Math.min(90, Number(a.seconds) || Number(setting('gen_video_seconds')) || 20));
+        const perClip = Math.max(3, Math.min(15, Math.round(totalWanted / scenes.length) || 5));
+        const estimate = estimatePlan(ctx.userId, scenes.length, perClip);
+        if (confirmBeforeSpend() && !ctx.spendConfirmed) {
+          const user = userById(ctx.userId);
+          const pending = requestSpendConfirmation(user, plan, estimate, ctx.channel || 'text', ctx.chatId || null, ctx.ss || null);
+          const q = spendQuestion(plan, estimate);
+          enqueueText({ userId: ctx.userId, text: q, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(ctx.channel) ? ctx.channel : 'text', chatId: ctx.chatId || null, ss: ctx.ss || null });
+          addMessage(ctx.userId, 'assistant', q, null, ctx.chatId || null);
+          return { confirmation_asked: true, pending_id: pending.id, approx_cost: estimate.total, provider: estimate.provider,
+            note: 'I already sent them the exact approx-cost question (reply YES VIDEO). End your turn with ONE short line only — do not repeat the question or the price, do not claim the video is being made yet. When they reply YES VIDEO the server makes and sends it by itself.' };
+        }
+      }
       try {
-        const out = await makeVideo({ userId: ctx.userId, title: a.title, prompt: a.title, scenes,
-          seconds: a.seconds, aspect: a.aspect, voice: a.voiceover !== false, music: a.music !== false,
-          mood: a.mood || 'warm', onStage: (s, p) => jobStage(job, s, p) });
-        const media = saveMedia(out.buf, { userId: ctx.userId, ext: 'mp4', name: slug(a.name || a.title) + '.mp4', kind: 'video', mime: 'video/mp4', direction: 'out' });
+        const { out, media } = await runVideoPlan(plan, { userId: ctx.userId, channel: ctx.channel, chatId: ctx.chatId });
         ctx.files = [...(ctx.files || []), { media, type: 'video/mp4' }];
-        finishJob(job, true, out.provider + ' ' + Math.round(out.seconds || 0) + 's', out.provider);
-        audit('gen', 'video.delivered', 'user ' + ctx.userId + ' ' + out.buf.length + 'b');
-        return { ok: true, sent_as_file: true, provider: out.provider, seconds: Math.round(out.seconds || 0), notes: out.notes,
-          note: 'The video is attached to your reply as the file itself and saved in My Stuff. Tell them like a person what you made (title, length, voice/music), pass on any notes plainly, never send a link, and offer a change (shorter, taller for status, different words/music).' };
+        return { ok: true, sent_as_file: true, provider: out.provider, real_scenes: !!out.real, clips: out.clips || 0,
+          approx_cost: out.approx_cost, seconds: Math.round(out.seconds || 0), notes: out.notes,
+          note: 'The video is attached to your reply as the file itself and saved in My Stuff. Tell them like a person what you made (title, length, ' +
+            (out.real ? 'REAL motion scenes via ' + out.provider + ', approx cost ' + money(out.approx_cost) : 'canvas animated drawn scenes — say plainly these are animated stills, not real motion') +
+            ', voice/music), pass on any notes plainly, never send a link, and offer a change (shorter, taller for status, different words/music).' };
       } catch (e) {
-        finishJob(job, false, e.message);
-        return { error: 'The video could not be finished (' + String(e.stderr || e.message).replace(/\s+/g, ' ').slice(-240) + '). Tell them plainly, and offer a shorter video or a picture instead — do not just refuse.' };
+        if (e.noRealKey) return { needs_real_key: true, note: 'Tell them plainly: ' + e.message + ' If they say canvas, call video_make again with style "canvas".' };
+        return { error: 'The video could not be finished (' + String(e.stderr || e.message).replace(/\s+/g, ' ').slice(-300) + '). Tell them plainly, and offer the canvas version (style "canvas"), a shorter video, or a picture instead — do not just refuse, and never call canvas real scenes.' };
       }
     } },
 ];

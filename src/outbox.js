@@ -27,15 +27,32 @@ export function setWhatsappDrain(fn) { whatsappDrain = fn; }
 let simplesenderDrain = null;
 export function setSimplesenderDrain(fn) { simplesenderDrain = fn; }
 export const CHANNELS = ['text', 'whatsapp', 'simplesender'];
-export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text', chatId = null, creditFree = false }) {
+export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text', chatId = null, creditFree = false, ss = null }) {
   if ((!text || !String(text).trim()) && !media) return null;
   const u = userId ? userById(userId) : null;
+  // 1.1.46: SimpleSender route — explicit {accountId,toPhone,fromNumber} wins.
+  // With no explicit route, a SimpleSender reply follows the route that person
+  // last texted on (system general vs a private owner's number), so reminders /
+  // welcomes / tool questions stay on the right number. accountId 0 = system.
+  let ssAccountId = null, ssToPhone = null, ssFromNumber = null;
+  if (channel === 'simplesender') {
+    if (ss && (ss.accountId !== undefined || ss.ownerId !== undefined)) {
+      ssAccountId = Number(ss.accountId ?? ss.ownerId ?? 0) || 0;
+      ssToPhone = ss.toPhone || toPhone || null;
+      ssFromNumber = ss.fromNumber || null;
+    } else if (u && u.last_ss_account_id !== null && u.last_ss_account_id !== undefined) {
+      ssAccountId = Number(u.last_ss_account_id) || 0;
+      ssToPhone = u.last_ss_to_phone || null;
+      ssFromNumber = u.last_ss_from_number || null;
+    } else ssAccountId = 0;
+    if (!toPhone && ssToPhone) toPhone = ssToPhone;
+  }
   // 1.1.27: every outgoing row belongs to a chat (the default — text & WhatsApp — unless
   // the job that produced it was in another chat), so the app shows it in the right place
   const cid = u ? resolveChatId(u.id, chatId) : null;
   const ch = CHANNELS.includes(channel) ? channel : 'text';
-  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel, chat_id, credit_free) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    userId, toPhone || (u && !u.phone.startsWith('conv:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, ch, cid, creditFree ? 1 : 0);
+  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel, chat_id, credit_free, ss_account_id, ss_to_phone, ss_from_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    userId, toPhone || (u && !u.phone.startsWith('conv:') && !u.phone.startsWith('ssguest:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, ch, cid, creditFree ? 1 : 0, ssAccountId, ssToPhone, ssFromNumber);
   if (ch === 'whatsapp') { if (whatsappDrain) setImmediate(() => whatsappDrain().catch(() => {})); }
   else if (ch === 'simplesender') { if (simplesenderDrain) setImmediate(() => simplesenderDrain().catch(() => {})); }
   else setImmediate(drain);

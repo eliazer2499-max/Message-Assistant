@@ -661,6 +661,15 @@ export function statusSummary() {
     last_error: k.last_error || undefined }));
 }
 
+/** 1.1.46: Gemini keys for real-motion video — any usable Gemini key (chat or pictures), policy-aware.
+ *  Video itself is paid-only on Google (no free tier); an unbilled key answers limit 0, said plainly. */
+export function geminiVideoKeys(userId = 0) {
+  const seen = new Set(), out = [];
+  for (const use of ['chat', 'pictures'])
+    for (const r of usableKeys({ use, userId }).filter(r => r.kind === 'gemini'))
+      if (!seen.has(r.id)) { seen.add(r.id); out.push({ id: r.id, name: r.name, key: keyValue(r.id) }); }
+  return out;
+}
 /** 1.1.45: Groq keys (regular token) — their Orpheus TTS can voice a canvas video in English. */
 export function groqKeys(userId = 0) {
   return usableKeys({ use: 'chat', userId }).filter(r => String(r.base_url || '').includes('groq.com'))

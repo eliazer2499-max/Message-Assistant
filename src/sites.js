@@ -240,7 +240,7 @@ function checkLimits(userId, site, extraBytes = 0) {
   return pub;
 }
 /** publish_site: file a request for the person's YES (a newer request for the same site replaces the old one). */
-export function fileRequest(userId, { project, site, folder = '.' }) {
+export function fileRequest(userId, { project, site, folder = '.', ss = null }) {
   const u = userById(userId);
   if (!allowed(u)) throw err('Building sites is not turned on for you here. Ask the admin.', 403);
   const s = safeName(site || project, 'site name');
@@ -252,8 +252,9 @@ export function fileRequest(userId, { project, site, folder = '.' }) {
   expire();
   const old = all("SELECT id FROM site_requests WHERE user_id=? AND site=? AND status IN ('ask_user','ask_admin')", u.id, s);
   for (const o of old) { run("UPDATE site_requests SET status='replaced', updated=? WHERE id=?", now(), o.id); dropStaging(o.id); }
-  const r = run("INSERT INTO site_requests(user_id, site, public_name, project, folder, status, created, updated) VALUES(?,?,?,?,?,'ask_user',?,?)",
-    u.id, s, pub, safeName(project, 'project name'), String(folder || '.'), now(), now());
+  const r = run("INSERT INTO site_requests(user_id, site, public_name, project, folder, status, created, updated, ss_account_id, ss_to_phone, ss_from_number) VALUES(?,?,?,?,?,'ask_user',?,?,?,?,?)",
+    u.id, s, pub, safeName(project, 'project name'), String(folder || '.'), now(), now(),
+    ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null);
   const id = Number(r.lastInsertRowid);
   audit('user#' + u.id, 'site.requested', `S${id} ${pub} (${project}/${folder || '.'})`);
   return requestById(id);

@@ -36,12 +36,13 @@ function fillMe() {
   $('#vaultCard').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.26
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
+  showSimplesenderUser(ME.simplesender);
 }
 function view(v) {
   for (const b of document.querySelectorAll('#meNav button')) b.classList.toggle('on', b.dataset.v === v);
   for (const x of ['chats', 'stuff', 'brain', 'accounts', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
   document.body.dataset.view = v;
-  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); }
+  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); loadSimplesenderUser(); }
   else if (v === 'stuff') { history.replaceState(null, '', '#stuff'); loadStuff(); }
   else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); loadMemory(); }
   else if (v === 'login') { history.replaceState(null, '', '#login'); fillLoginPage(); }
@@ -592,6 +593,134 @@ $('#waDisconnect').onclick = (e) => { if (!confirm('Disconnect WhatsApp? Your ag
     catch (er) { msg($('#accMsg'), er.message); showResult('Could not disconnect', er.message, false); }
   }); };
 
+
+// 1.1.46: SimpleSender — general number and/or my private account (admin mode decides what shows)
+function showSimplesenderUser(x) {
+  const card = $('#ssCard'); if (!card) return;
+  card.classList.toggle('hidden', !x || (!x.system && !x.private));
+  if (!x) return;
+  $('#ssCardSub').textContent = x.mode === 'private' ? 'Your own private SimpleSender number'
+    : x.mode === 'both' ? 'General number + your own private number' : 'Text the general number';
+  $('#ssGeneralBox').classList.toggle('hidden', !x.system);
+  if (x.system) {
+    $('#ssGeneralState').textContent = x.system.ready
+      ? 'Text ' + (x.system.number || 'the general number') + ' from your phone \u2713'
+      : 'The general number is not ready yet — the admin still needs to finish setting it up.';
+    $('#ssGeneralState').className = 'state ' + (x.system.ready ? 'ok' : 'muted');
+  }
+  $('#ssPrivateBox').classList.toggle('hidden', !x.private);
+  const p = x.private; if (!p) return;
+  $('#ssPrivateState').textContent = p.admin_disabled ? 'Turned off by the admin — your private number does not receive or send right now. Your key stays sealed.'
+    : p.ready ? 'Connected \u2713 People on your allowed list text ' + p.number + '.'
+    : p.has_key && !p.enabled ? 'Your key is saved but your private number is off — turn it on below and save.'
+    : p.has_key && !p.number ? 'Key works \u2713 Now pick your dedicated number below and save.'
+    : 'Not connected yet — paste your SimpleSender API key below.';
+  $('#ssPrivateState').className = 'state ' + (p.ready ? 'ok' : 'muted');
+  $('#ssPrivateLowNotice').innerHTML = p.low_notice && p.low_notice.active
+    ? `<p class="msg err">\u26a0 ${escapeText(p.low_notice.text)}</p>` : '';
+  $('#ssPrivateStatus').innerHTML =
+    `<span>My SimpleSender balance</span><b>${escapeText(p.balance_words || '— (test your key)')}</b>` +
+    `<span>My private number</span><b>${escapeText(p.number || 'not picked yet')}</b>` +
+    `<span>My key</span><b>${escapeText(p.masked_key || 'not saved')}</b>` +
+    (p.last_error ? `<span>Last problem</span><b>${escapeText(p.last_error)}</b>` : '');
+  $('#ssPrivateKey').value = '';
+  $('#ssPrivateKey').placeholder = p.has_key ? '(saved ' + (p.masked_key || '') + ' — paste a new key to change it)' : 'paste your SimpleSender API key';
+  const pick = $('#ssPrivateNumberPick');
+  pick.innerHTML = '<option value="">Pick after testing your key</option>' +
+    (p.numbers || []).map(n => `<option value="${escapeText(n.phoneNumber)}">${escapeText(n.phoneNumber)}${n.name ? ' — ' + escapeText(n.name) : ''}${n.isDefault ? ' (default there)' : ''}</option>`).join('');
+  pick.value = (p.numbers || []).some(n => n.phoneNumber === p.number) ? p.number : '';
+  $('#ssPrivateNumbers').innerHTML = (p.numbers || []).length
+    ? (p.numbers || []).map(n => `<div class="ssnumber"><span><b>${escapeText(n.phoneNumber)}</b>${n.name ? ' — ' + escapeText(n.name) : ''}${n.isDefault ? ' <span class="muted">(default there)</span>' : ''}${p.number === n.phoneNumber ? ' <span class="state ok">people text this one \u2713</span>' : ''}</span><button type="button" class="small" data-ssprivnumber="${escapeText(n.phoneNumber)}">Use this number</button></div>`).join('')
+    : '<p class="muted small">No numbers yet — test + save your key and your SimpleSender numbers show here.</p>';
+  for (const b of document.querySelectorAll('[data-ssprivnumber]')) b.onclick = () => {
+    $('#ssPrivateNumberPick').value = b.dataset.ssprivnumber;
+    msg($('#ssPrivateMsg'), 'Number chosen — press Test + save to use it.', true);
+  };
+  $('#ssPrivateEnabled').checked = p.enabled !== false;
+  $('#ssPrivateLow').value = p.low_threshold ?? 100;
+  const ownerChooses = p.unknown_default === 'owner_choice';
+  $('#ssUnknownWrap').classList.toggle('hidden', !ownerChooses);
+  if (ownerChooses) $('#ssPrivateUnknown').value = p.unknown_mode || 'reply_once';
+  $('#ssUnknownWords').textContent = ownerChooses ? 'You choose what an unknown number gets. Saved with Test + save above.'
+    : p.effective_unknown_mode === 'silence' ? 'Unknown numbers get silence (the admin set this for everyone).'
+    : 'Unknown numbers get one plain “not on the allowed list” reply, at most once a day (the admin set this for everyone).';
+  $('#ssPrivateWebhookUrl').textContent = p.webhook_url || 'Save your key first — your private webhook address appears here.';
+  $('#ssPrivateWebhookSecret').textContent = p.webhook_secret || '—';
+  $('#ssAllowList').innerHTML = (p.allowlist || []).length
+    ? (p.allowlist || []).map(a => `<div class="accrow"><div class="grow"><b>${escapeText(a.label || a.phone)}</b><div class="muted small">${escapeText(a.phone)} · ${escapeText(a.words || '')}</div></div><button class="ghost small" data-ssallowrm="${a.id}" type="button">Remove</button></div>`).join('')
+    : '<p class="muted small">Nobody added yet. Your own phone can always text your private number.</p>';
+  for (const b of document.querySelectorAll('[data-ssallowrm]')) b.onclick = (e) => busy(e.currentTarget, 'Removing\u2026', async () => {
+    try {
+      const r = await api('POST', `/api/u/simplesender/allowlist/${b.dataset.ssallowrm}/remove`);
+      if (ME) ME.simplesender = r.simplesender; showSimplesenderUser(r.simplesender);
+      msg($('#ssAllowMsg'), 'Removed \u2713 That number can no longer text your private number. Its past history is kept.', true);
+      showResult('Removed \u2713', 'That number can no longer text your private number.', true);
+    } catch (er) { msg($('#ssAllowMsg'), er.message); showResult('Could not remove', er.message, false); }
+  });
+  const off = !!p.admin_disabled;
+  for (const id of ['#ssPrivateKey', '#ssPrivateNumberPick', '#ssPrivateEnabled', '#ssPrivateLow', '#ssPrivateUnknown', '#ssPrivateSave', '#ssAllowPhone', '#ssAllowLabel', '#ssAllowAdd'])
+    { const n = $(id); if (n) n.disabled = off; }
+}
+async function loadSimplesenderUser() {
+  try { const r = await api('GET', '/api/u/simplesender'); if (ME) ME.simplesender = r.simplesender; showSimplesenderUser(r.simplesender); } catch {}
+}
+function ssPrivateResult(r, fallback) {
+  if (ME) ME.simplesender = r.simplesender;
+  showSimplesenderUser(r.simplesender);
+  const t = r.simplesender && r.simplesender.test;
+  const text = t ? (t.ok ? t.message : t.error) : fallback;
+  msg($('#ssPrivateMsg'), text, !t || t.ok);
+  showResult(t && !t.ok ? 'SimpleSender test failed' : 'Saved \u2713', text, !t || t.ok);
+}
+$('#ssPrivateSave').onclick = (e) => busy(e.currentTarget, 'Testing + saving\u2026', async () => {
+  try {
+    const body = { number: $('#ssPrivateNumberPick').value, enabled: $('#ssPrivateEnabled').checked,
+      low_threshold: $('#ssPrivateLow').value, unknown_mode: $('#ssPrivateUnknown').value };
+    if ($('#ssPrivateKey').value.trim()) body.api_key = $('#ssPrivateKey').value.trim();
+    const r = await api('POST', '/api/u/simplesender', body);
+    ssPrivateResult(r, 'Saved \u2713 Your private SimpleSender settings are saved.');
+  } catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('Could not save', er.message, false); }
+});
+$('#ssPrivateTest').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
+  try { ssPrivateResult(await api('POST', '/api/u/simplesender/test'), 'Tested \u2713'); }
+  catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('SimpleSender test failed', er.message, false); }
+});
+$('#ssPrivateDisconnect').onclick = (e) => {
+  if (!confirm('Disconnect your private SimpleSender? Your key and webhook secret are removed from this server. Your number choice and allowed list stay for if you reconnect.')) return;
+  busy(e.currentTarget, 'Disconnecting\u2026', async () => {
+    try {
+      const r = await api('POST', '/api/u/simplesender/disconnect');
+      if (ME) ME.simplesender = r.simplesender; showSimplesenderUser(r.simplesender);
+      msg($('#ssPrivateMsg'), 'Disconnected. Your key was removed from this server.', true);
+      showResult('Disconnected', 'Your private SimpleSender key was removed from this server.', true);
+    } catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('Could not disconnect', er.message, false); }
+  });
+};
+$('#ssPrivateSecretBtn').onclick = (e) => busy(e.currentTarget, 'Generating\u2026', async () => {
+  try {
+    const r = await api('POST', '/api/u/simplesender/webhook-secret');
+    if (ME) ME.simplesender = r.simplesender; showSimplesenderUser(r.simplesender);
+    const words = 'New private webhook URL + secret generated \u2713 Paste the new URL into your SimpleSender dashboard now — the old one no longer works.';
+    msg($('#ssPrivateMsg'), words, true); showResult('New webhook address \u2713', words, true);
+  } catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('Could not generate', er.message, false); }
+});
+$('#ssAllowAdd').onclick = (e) => busy(e.currentTarget, 'Adding\u2026', async () => {
+  try {
+    const r = await api('POST', '/api/u/simplesender/allowlist', { phone: $('#ssAllowPhone').value, label: $('#ssAllowLabel').value });
+    $('#ssAllowPhone').value = ''; $('#ssAllowLabel').value = '';
+    if (ME) ME.simplesender = r.simplesender; showSimplesenderUser(r.simplesender);
+    const words = 'Allowed \u2713 That number can now text your private number and get assistant replies on your SimpleSender credits.';
+    msg($('#ssAllowMsg'), words, true); showResult('Allowed \u2713', words, true);
+  } catch (er) { msg($('#ssAllowMsg'), er.message); showResult('Could not add', er.message, false); }
+});
+for (const b of document.querySelectorAll('#ssCard [data-copy]')) b.onclick = async () => {
+  const n = document.getElementById(b.dataset.copy);
+  const text = n ? n.textContent.trim() : '';
+  try { await navigator.clipboard.writeText(text); b.textContent = 'Copied \u2713'; }
+  catch { b.textContent = 'Select + copy'; }
+  setTimeout(() => { b.textContent = 'Copy'; }, 2000);
+};
+
 // 1.1.25: the Login section — own password, PIN state, Google link state
 function fillLoginPage() {
   if (!ME) return;
@@ -619,8 +748,8 @@ function fillLoginPage() {
   const cr = ME.credits;
   $('#creditsCard').classList.toggle('hidden', !cr);
   if (cr) {
-    $('#creditsSub').textContent = ME.simplesender && ME.simplesender.number
-      ? 'For texting ' + ME.simplesender.number : "For texting the assistant's number";
+    $('#creditsSub').textContent = ME.simplesender && ME.simplesender.system && ME.simplesender.system.number
+      ? 'For texting ' + ME.simplesender.system.number : "For texting the assistant's number";
     $('#creditsBalance').textContent = cr.exempt ? 'Admin — no credits used' : cr.balance + ' credits';
     $('#creditsWords').textContent = cr.exempt ? 'Your number does not use credits.'
       : `Each text segment in or out costs ${cr.per_segment} credit${cr.per_segment === 1 ? '' : 's'} (a short text is 1 segment); a picture costs ${cr.mms_cost}. Text BALANCE to check — free. The admin adds credits for you.`;

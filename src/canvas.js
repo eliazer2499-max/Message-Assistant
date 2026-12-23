@@ -13,6 +13,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { setting, secret, audit, log } from './db.js';
 import { generateImage, voiceover, videoProviderReady } from './generate.js';
+import { generateRealClip, readyProviders, scenesMode, canvasFallbackAllowed, maxClips, clipSeconds, money, noKeyWords } from './realvideo.js';   // 1.1.46 real motion scenes
 
 const run = (cmd, args, ms = 240000) => new Promise((resolve, reject) => {
   execFile(cmd, args, { timeout: ms, maxBuffer: 8 * 1024 * 1024 }, (e, stdout, stderr) => {
@@ -98,23 +99,21 @@ export async function realVideoProvider({ prompt, seconds, aspect }) {
 
 /**
  * Make the video. scenes: [{image_prompt, caption, narration}]. Returns {buf, provider, notes[]}.
- * notes are plain facts for the reply (which voice, music on/off, canvas vs provider).
+ * 1.1.46: REAL motion scenes first when a real-video key is ready (FLS: "real scenes"):
+ * each scene is a generated motion clip (image-to-video from a drawn scene picture where
+ * supported), stitched with crossfades + captions + title + voiceover + music. The canvas
+ * (animated stills) is only the plainly-labelled fallback — never passed off as real.
+ * style: 'real' | 'canvas' | '' (admin mode decides). notes are plain facts for the reply.
  */
-export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = [], seconds = 0, aspect = '', voice = true, music = true, mood = 'warm', onStage = null }) {
+export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = [], seconds = 0, aspect = '', voice = true, music = true, mood = 'warm', style = '', onStage = null }) {
   const stage = (s, p) => { if (onStage) onStage(s, p); };
   const asp = ['16:9', '9:16', '1:1'].includes(aspect) ? aspect : (setting('gen_video_aspect') || '16:9');
   const totalWanted = Math.max(6, Math.min(90, Number(seconds) || Number(setting('gen_video_seconds')) || 20));
   const notes = [];
-  if (videoProviderReady()) {
-    try {
-      stage('asking the AI-video provider', 'video-provider');
-      const buf = await realVideoProvider({ prompt: prompt || title, seconds: totalWanted, aspect: asp });
-      if (buf.length > 10000) { audit('gen', 'video.done', 'provider ' + buf.length + 'b'); return { buf, provider: 'video-provider', notes: ['Made by your AI-video provider.'] }; }
-      throw new Error('provider sent an empty file');
-    } catch (e) { notes.push('The AI-video provider could not do it (' + String(e.message).slice(0, 120) + '), so I made it on our own canvas instead.'); log('gen', 'video provider failed:', e.message); }
-  }
+  const wantReal = style === 'real' || (style !== 'canvas' && scenesMode() !== 'canvas_only');
+  const cap = wantReal ? maxClips() : 8;
   const list = (scenes && scenes.length ? scenes : [{ image_prompt: prompt || title, caption: title, narration: prompt }])
-    .slice(0, 8).map(s => ({
+    .slice(0, cap).map(s => ({
       image_prompt: String(s.image_prompt || s.prompt || prompt || title).slice(0, 1200),
       caption: String(s.caption || '').slice(0, 160),
       narration: String(s.narration || '').slice(0, 700),
@@ -122,22 +121,63 @@ export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = 
   const [W, H] = asp === '9:16' ? [720, 1280] : asp === '1:1' ? [960, 960] : [1280, 720];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'msa-canvas-'));
   try {
-    // 1) scene pictures (regular tokens; own-canvas gradient if every route is down)
-    const imgFiles = [];
-    for (let i = 0; i < list.length; i++) {
-      stage(`drawing scene ${i + 1} of ${list.length}`, 'canvas');
-      const file = path.join(dir, 'scene' + i + '.png');
+    let mediaFiles = [], sceneDurs = null, realProvider = '', approxCost = 0, costKnown = true;
+    if (wantReal) {
+      if (!readyProviders(userId).length) { const e = new Error(noKeyWords()); e.noRealKey = true; throw e; }
+      const perClip = Math.max(3, Math.min(15, Math.round(totalWanted / list.length) || clipSeconds()));
+      let paidClips = 0;
       try {
-        const img = await generateImage({ userId, prompt: list[i].image_prompt + `, cinematic composition, ${asp} frame, no text, no words, no letters`, aspect: asp === '1:1' ? '1:1' : asp });
-        fs.writeFileSync(file, img.buf);
-        if (i === 0) notes.push('Scenes drawn with ' + img.provider + '.');
+        for (let i = 0; i < list.length; i++) {
+          let image = null;
+          if (setting('gen_real_scene_image') !== '0') {
+            stage(`drawing scene ${i + 1} picture to animate`, 'canvas');
+            try {
+              const img = await generateImage({ userId, prompt: list[i].image_prompt + `, cinematic composition, ${asp} frame, no text, no words, no letters`, aspect: asp === '1:1' ? '1:1' : asp });
+              image = { data: img.buf.toString('base64'), mime: img.mime };
+            } catch (e) { log('gen', 'scene picture for real clip failed, text-to-video:', e.message); }
+          }
+          stage(`filming real scene ${i + 1} of ${list.length}`, realProvider || 'real');
+          const clip = await generateRealClip({ userId, aspect: asp, seconds: perClip, image,
+            prompt: list[i].image_prompt + ', real motion, cinematic camera movement, natural movement, no text, no words, no letters, no watermark',
+            onStage: (st, pr) => stage(`scene ${i + 1} of ${list.length}: ${st}`, pr) });
+          paidClips++;
+          realProvider = clip.provider;
+          if (clip.approx_cost == null) costKnown = false; else approxCost += clip.approx_cost;
+          const file = path.join(dir, 'clip' + i + '.mp4');
+          fs.writeFileSync(file, clip.buf);
+          mediaFiles.push(file);
+        }
+        sceneDurs = [];
+        for (const f of mediaFiles) sceneDurs.push(Math.max(1, Math.min(20, Number((await probe(f)).format.duration) || perClip)));
+        notes.push(`Real motion scenes via ${realProvider} (${list.length} clip${list.length === 1 ? '' : 's'}, approx cost ${costKnown ? money(Math.round(approxCost * 100) / 100) : 'set by the provider'}).`);
       } catch (e) {
-        await gradientPng(file, W, H, i);
-        if (i === 0) notes.push('Picture routes were down, so the scenes are painted on our own canvas.');
-        log('gen', 'scene picture fallback:', e.message);
+        if (e.noRealKey) throw e;
+        mediaFiles = []; sceneDurs = null;
+        const spent = paidClips ? ` ${paidClips} clip(s) were already made (approx ${money(Math.round(approxCost * 100) / 100)} may have been charged).` : '';
+        if (!canvasFallbackAllowed()) throw new Error('The real-scene provider could not finish it: ' + String(e.message).slice(0, 300) + spent + ' Say “canvas” if you want the animated-stills version meanwhile.');
+        notes.push('The real-scene provider could not finish it (' + String(e.message).slice(0, 160) + ').' + spent +
+          ' So this one is made on our own canvas instead — animated drawn scenes, NOT real motion.');
+        log('gen', 'real scenes failed, canvas fallback:', e.message);
       }
-      imgFiles.push(file);
     }
+    if (!mediaFiles.length) {
+      // canvas: scene pictures (regular tokens; own-canvas gradient if every route is down)
+      for (let i = 0; i < list.length; i++) {
+        stage(`drawing scene ${i + 1} of ${list.length}`, 'canvas');
+        const file = path.join(dir, 'scene' + i + '.png');
+        try {
+          const img = await generateImage({ userId, prompt: list[i].image_prompt + `, cinematic composition, ${asp} frame, no text, no words, no letters`, aspect: asp === '1:1' ? '1:1' : asp });
+          fs.writeFileSync(file, img.buf);
+          if (i === 0 && !realProvider) notes.push('Animated canvas scenes (drawn stills with pan/zoom — not real motion), drawn with ' + img.provider + '.');
+        } catch (e) {
+          await gradientPng(file, W, H, i);
+          if (i === 0) notes.push('Picture routes were down, so the scenes are painted on our own canvas (animated stills, not real motion).');
+          log('gen', 'scene picture fallback:', e.message);
+        }
+        mediaFiles.push(file);
+      }
+    }
+    const isReal = !!sceneDurs;
     // 2) voiceover (one track, whole narration)
     const narration = list.map(s => s.narration).filter(Boolean).join(' ');
     let voiceFile = '', voiceSeconds = 0, voiceProvider = '';
@@ -167,39 +207,58 @@ export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = 
         notes.push('Voiceover: ' + voiceProvider + '.');
       } else notes.push('No voice route answered, so this one has captions and music only.');
     }
-    // 3) timing: scenes share the length; a longer voice stretches the video (cap 90s)
-    const total = Math.max(totalWanted, Math.min(90, voiceSeconds ? voiceSeconds + 1.5 : 0));
+    // 3) timing: canvas scenes share the length; real clips keep their own lengths.
+    // A longer voice stretches the video (canvas: longer scenes; real: last frame held).
     const xfade = list.length > 1 ? 0.7 : 0;
-    const sceneDur = (total + xfade * (list.length - 1)) / list.length;
-    const fps = 30, frames = Math.round(sceneDur * fps);
+    const fps = 30;
+    let total, frames = 0;
+    if (isReal) total = sceneDurs.reduce((a, b) => a + b, 0) - xfade * (list.length - 1);
+    else {
+      total = Math.max(totalWanted, Math.min(90, voiceSeconds ? voiceSeconds + 1.5 : 0));
+      const sceneDur = (total + xfade * (list.length - 1)) / list.length;
+      sceneDurs = list.map(() => sceneDur);
+      frames = Math.round(sceneDur * fps);
+    }
+    const totalFinal = Math.max(total, Math.min(120, voiceSeconds ? voiceSeconds + 1.5 : 0));
     // 4) music (our own generated track) + ducking under the voice
     const musicOn = music && setting('gen_music') !== '0';
     let musicFile = '';
-    if (musicOn) { musicFile = path.join(dir, 'music.wav'); fs.writeFileSync(musicFile, musicWav(total + 1, mood)); notes.push('Background music: our own generated track' + (voiceFile ? ', lowered under the voice.' : '.')); }
+    if (musicOn) { musicFile = path.join(dir, 'music.wav'); fs.writeFileSync(musicFile, musicWav(totalFinal + 1, mood)); notes.push('Background music: our own generated track' + (voiceFile ? ', lowered under the voice.' : '.')); }
     // 5) the canvas graph: Ken Burns per scene, crossfades, captions + title AFTER the fades
     const f = font();
     const per = asp === '9:16' ? 26 : 44;
     const graph = [];
     list.forEach((s, i) => {
-      const zoom = i % 3 === 0 ? `z='1+0.0011*on':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
-        : i % 3 === 1 ? `z='1.16-0.0011*on':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
-        : `z='1.12':x='(iw-iw/zoom)*on/${Math.max(1, frames - 1)}':y='ih/2-(ih/zoom/2)'`;
-      graph.push(`[${i}:v]scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},` +
-        `zoompan=${zoom}:d=${frames}:s=${W}x${H}:fps=${fps},format=yuv420p,setsar=1,settb=AVTB[v${i}]`);
+      if (isReal) {
+        graph.push(`[${i}:v]trim=0:${sceneDurs[i].toFixed(3)},setpts=PTS-STARTPTS,` +
+          `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},fps=${fps},format=yuv420p,setsar=1,settb=AVTB[v${i}]`);
+      } else {
+        const zoom = i % 3 === 0 ? `z='1+0.0011*on':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+          : i % 3 === 1 ? `z='1.16-0.0011*on':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`
+          : `z='1.12':x='(iw-iw/zoom)*on/${Math.max(1, frames - 1)}':y='ih/2-(ih/zoom/2)'`;
+        graph.push(`[${i}:v]scale=${W * 2}:${H * 2}:force_original_aspect_ratio=increase,crop=${W * 2}:${H * 2},` +
+          `zoompan=${zoom}:d=${frames}:s=${W}x${H}:fps=${fps},format=yuv420p,setsar=1,settb=AVTB[v${i}]`);
+      }
     });
-    let cur = 'v0';
+    let cur = 'v0', cum = sceneDurs[0];
     for (let i = 1; i < list.length; i++) {
-      const offset = (sceneDur * i - xfade * i).toFixed(3);
+      const offset = (cum - xfade).toFixed(3);
       graph.push(`[${cur}][v${i}]xfade=transition=fade:duration=${xfade}:offset=${offset}[x${i}]`);
       cur = 'x' + i;
+      cum += sceneDurs[i] - xfade;
+    }
+    if (totalFinal > total + 0.05) {   // voice runs longer than the clips: hold the last frame
+      graph.push(`[${cur}]tpad=stop_mode=clone:stop_duration=${(totalFinal - total).toFixed(3)}[pad]`);
+      cur = 'pad';
     }
     const draws = [];
     list.forEach((s, i) => {
       if (!s.caption || !f) return;
       const capFile = path.join(dir, 'cap' + i + '.txt');
       fs.writeFileSync(capFile, wrap(s.caption, per));
-      const start = Math.max(0, i * (sceneDur - xfade) + (i ? xfade : 0)).toFixed(2);
-      const end = Math.min(total, (i + 1) * (sceneDur - xfade) + (i ? 0 : 0)).toFixed(2);
+      const before = sceneDurs.slice(0, i).reduce((a, b) => a + b, 0) - xfade * i;
+      const start = Math.max(0, before + (i ? xfade : 0)).toFixed(2);
+      const end = Math.min(totalFinal, before + sceneDurs[i]).toFixed(2);
       draws.push(`drawtext=fontfile=${f}:textfile=${capFile}:expansion=none:fontsize=${asp === '9:16' ? 34 : 40}:fontcolor=white:` +
         `borderw=2:box=1:boxcolor=black@0.45:boxborderw=16:line_spacing=8:x=(w-text_w)/2:y=h-text_h-${asp === '9:16' ? 120 : 64}:enable='between(t,${start},${end})'`);
     });
@@ -211,26 +270,28 @@ export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = 
         `alpha='if(lt(t,0.9),(t-0.3)/0.6,if(gt(t,2.8),(3.4-t)/0.6,1))':enable='between(t,0.3,3.4)'`);
     }
     graph.push(`[${cur}]${draws.length ? draws.join(',') + ',' : ''}format=yuv420p[vout]`);
-    const inputs = [...imgFiles.flatMap(x => ['-i', x])];
-    let ai = imgFiles.length;
+    const inputs = [...mediaFiles.flatMap(x => ['-i', x])];
+    let ai = mediaFiles.length;
     const audio = [];
     if (voiceFile) { inputs.push('-i', voiceFile); audio.push(`[${ai}:a]aresample=48000,adelay=400|400,dynaudnorm=f=150:g=15,volume=1.15[voice]`); ai++; }
     if (musicFile) { inputs.push('-i', musicFile); audio.push(`[${ai}:a]aresample=48000,volume=${voiceFile ? 0.5 : 0.8}[mus]`); ai++; }
     if (voiceFile && musicFile) audio.push('[voice]asplit=2[voice1][voice2]',
       '[mus][voice2]sidechaincompress=threshold=0.02:ratio=8:attack=80:release=500[ducked]',
-      `[voice1][ducked]amix=inputs=2:normalize=0,alimiter=limit=0.95,atrim=0:${total.toFixed(2)}[aout]`);
-    else if (voiceFile) audio.push(`[voice]alimiter=limit=0.95,atrim=0:${total.toFixed(2)}[aout]`);
-    else if (musicFile) audio.push(`[mus]alimiter=limit=0.95,atrim=0:${total.toFixed(2)}[aout]`);
-    else { inputs.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'); audio.push(`[${ai}:a]atrim=0:${total.toFixed(2)}[aout]`); }
-    stage('animating on our canvas (ffmpeg)', 'canvas');
+      `[voice1][ducked]amix=inputs=2:normalize=0,alimiter=limit=0.95,atrim=0:${totalFinal.toFixed(2)}[aout]`);
+    else if (voiceFile) audio.push(`[voice]alimiter=limit=0.95,atrim=0:${totalFinal.toFixed(2)}[aout]`);
+    else if (musicFile) audio.push(`[mus]alimiter=limit=0.95,atrim=0:${totalFinal.toFixed(2)}[aout]`);
+    else { inputs.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'); audio.push(`[${ai}:a]atrim=0:${totalFinal.toFixed(2)}[aout]`); }
+    stage(isReal ? 'stitching real scenes (ffmpeg)' : 'animating on our canvas (ffmpeg)', isReal ? realProvider : 'canvas');
     const outFile = path.join(dir, 'out.mp4');
     await run('ffmpeg', ['-v', 'error', '-y', ...inputs, '-filter_complex', [...graph, ...audio].join(';'),
       '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
       '-pix_fmt', 'yuv420p', '-r', String(fps), '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-      '-t', total.toFixed(2), '-movflags', '+faststart', outFile], 300000);
+      '-t', totalFinal.toFixed(2), '-movflags', '+faststart', outFile], 300000);
     const info = await probe(outFile);
     const buf = fs.readFileSync(outFile);
-    audit('gen', 'video.done', `canvas ${asp} ${total.toFixed(1)}s ${buf.length}b voice=${voiceProvider || 'none'} music=${musicOn ? 'on' : 'off'}`);
-    return { buf, provider: 'canvas', seconds: Number(info.format.duration) || total, aspect: asp, voice: voiceProvider, music: musicOn, notes };
+    audit('gen', 'video.done', `${isReal ? 'real:' + realProvider : 'canvas'} ${asp} ${totalFinal.toFixed(1)}s ${buf.length}b voice=${voiceProvider || 'none'} music=${musicOn ? 'on' : 'off'}${isReal ? ' approx ' + money(Math.round(approxCost * 100) / 100) : ''}`);
+    return { buf, provider: isReal ? realProvider : 'canvas', real: isReal, clips: isReal ? list.length : 0,
+      approx_cost: isReal && costKnown ? Math.round(approxCost * 100) / 100 : null,
+      seconds: Number(info.format.duration) || totalFinal, aspect: asp, voice: voiceProvider, music: musicOn, notes };
   } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
 }

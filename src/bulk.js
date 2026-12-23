@@ -21,8 +21,14 @@ export function recipients(channel = 'connected') {
   const out = [];
   for (const u of rows) {
     const wa = WA.isConnected(u.id);
-    const hasPhone = u.phone && !u.phone.startsWith('conv:');
-    const ss = hasPhone && setting('simplesender_enabled') === '1' && u.last_channel === 'simplesender';
+    const hasPhone = u.phone && !u.phone.startsWith('conv:') && !u.phone.startsWith('ssguest:');
+    // 1.1.46: an admin bulk message only ever uses the SYSTEM/general SimpleSender
+    // account — never a private owner's key/credits. Private-only people are
+    // reached by text/WhatsApp in 'connected', and are not SimpleSender bulk rows.
+    const ss = hasPhone && setting('simplesender_enabled') === '1'
+      && ['system', 'both'].includes(setting('simplesender_mode') || 'system')
+      && u.last_channel === 'simplesender'
+      && (u.last_ss_account_id === null || u.last_ss_account_id === undefined || Number(u.last_ss_account_id) === 0);
     let ch = null;
     // connected = where they actually talk: WhatsApp if connected, else the
     // SimpleSender number if that is their channel, else Google Messages text
@@ -52,7 +58,7 @@ export function send({ text = '', channel = 'connected', confirm = false } = {},
     t, channel, now(), actor, list.length);
   const bulkId = Number(r.lastInsertRowid);
   for (const { user, channel: ch } of list) {
-    const outboxId = enqueueText({ userId: user.id, text: t, kind: 'bulk', priority: 8, channel: ch });
+    const outboxId = enqueueText({ userId: user.id, text: t, kind: 'bulk', priority: 8, channel: ch, ss: ch === 'simplesender' ? { accountId: 0, toPhone: user.phone, fromNumber: setting('simplesender_number') || null } : null });
     run('INSERT INTO bulk_recipients(bulk_id, user_id, channel, outbox_id) VALUES(?,?,?,?)', bulkId, user.id, ch, outboxId);
   }
   audit(actor, 'bulk.sent', `message to ${list.length} approved user(s) by ${channel}: "${t.slice(0, 120)}"`);

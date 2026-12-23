@@ -129,7 +129,7 @@ test('external voice key: tested on entry, sealed, bad key refused plainly', asy
 test('video_make own canvas: scenes + captions + voiceover + music -> valid MP4 file', async () => {
   db.setSetting('gen_provider_order', 'pollinations');
   const ctx = { userId: uid, files: [] };
-  const out = await runTool('video_make', { title: 'Sunrise Story', seconds: 9, aspect: '9:16', mood: 'warm',
+  const out = await runTool('video_make', { title: 'Sunrise Story', seconds: 9, aspect: '9:16', mood: 'warm', style: 'canvas',   // 1.1.46: canvas is now the labelled fallback, real scenes are default
     scenes: 'Welcome | golden sunrise over hills | Welcome to our story.\nThe market | colorful spice market | Every morning begins here.\nGood night | calm evening sky | And the day ends in peace.' }, ctx);
   assert.equal(out.ok, true, JSON.stringify(out));
   assert.equal(out.provider, 'canvas');
@@ -151,6 +151,7 @@ test('video_make own canvas: scenes + captions + voiceover + music -> valid MP4 
 });
 
 test('end-to-end chat: "create me the video" delivers MP4; flat refusal replaced', async () => {
+  db.setSetting('gen_video_scenes', 'canvas_only');   // 1.1.46: this test is the canvas path; real scenes are v161
   const u = await makeUser('+17185550760');
   await router.handleIncoming({ phone: u.phone, text: 'create me the video about sunrise', extId: 'v160-1' });
   const reply = await lastJobDone(u.id, /Here it is/, 90000);
@@ -162,6 +163,7 @@ test('end-to-end chat: "create me the video" delivers MP4; flat refusal replaced
   const r2 = await lastJobDone(u2.id, /I can make that video for you/);
   assert.doesNotMatch(r2, /can't make videos/);
   assert.ok(db.get("SELECT 1 FROM audit WHERE action='creative.refusal_replaced'"), 'guard audited');
+  db.setSetting('gen_video_scenes', 'real_first');
 });
 
 test('settings save: Image & Video switches/defaults round-trip, bad values refused', async () => {
@@ -194,7 +196,7 @@ test('admin UI: Image & Video section + monitor card (real Chromium)', { skip: !
     const text = await page.locator('#genCard').innerText();
     assert.match(text, /Image & video generator/);
     assert.match(text, /external voice keys/i);
-    assert.match(text, /real ai-video provider/i);
+    assert.match(text, /real motion scenes/i);
     await page.screenshot({ path: path.join(SHOTS, 'settings-image-video.png'), fullPage: true });
     await page.evaluate(() => { document.querySelector('[data-tile="monitor"]')?.click(); });
     await page.waitForTimeout(1500);

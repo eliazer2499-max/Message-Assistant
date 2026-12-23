@@ -17,6 +17,8 @@ import { audioToMp3, lastConvertError } from './audioconv.js';
 import * as S from './sites.js';
 import { defaultChatId, resolveChatId, createChat } from './chats.js';   // 1.1.27: multiple chats; text & WhatsApp use the default
 import * as CREDITS from './credits.js';   // 1.1.31: SimpleSender credits
+import * as REALVID from './realvideo.js';   // 1.1.46: real-scene video YES-before-spend gate
+import { executePendingVideo } from './tools/generate.js';
 
 // 1.1.11: incoming media (a voice note / picture / video / file sent TO the assistant)
 const KIND_LABEL = { audio: '[Voice note]', image: '[Photo]', video: '[Video]', pdf: '[PDF file]', file: '[File]' };
@@ -26,6 +28,7 @@ const couldNotOpen = (kind) => `\n[The person sent a ${KIND_WORD[kind] || 'file'
 
 const HELP = (name) => `${name} tips:\n• Ask anything: "what time does Costco close?", "summarize this link …"\n• Tasks on the web: "check the price of … on …"\n• Reminders: "remind me at 6pm to call mom"\n• NOTES = what I remember about you\n• FORGET ALL = delete those notes\n• RESET = clear this chat and start fresh\n• NEW CHAT = start a new chat (the old one is kept in the app)\n• STOP = pause me, START = turn me back on`;
 const HELP_SS = (name) => HELP(name) + '\n• BALANCE = your credit balance (free)';
+const HELP_SS_PRIVATE = (name) => HELP(name) + '\n• BALANCE = who pays for this private number (free)';
 
 export function expiredText() { return String(setting('expired_text') || 'Your access to {name} has ended. Please contact the admin if you would like to keep using it. Thank you!').replace(/\{name\}/g, setting('assistant_name') || PRODUCT); }
 export function welcomeText() { return String(setting('welcome_text') || '').replace(/\{name\}/g, setting('assistant_name') || PRODUCT); }
@@ -38,7 +41,9 @@ export function approveAndWelcome(id, actor = 'admin') {
     // 1.1.24: someone who only ever connected WhatsApp hears it there; everyone else by text, as before
     const waOnly = u.whatsapp_status === 'connected' && /^user:\d+$/.test(u.whatsapp_recipient || '') && !u.conv_id && setting('whatsapp_connect_enabled') !== '0';
     const ss = u.last_channel === 'simplesender' && setting('simplesender_enabled') === '1';
-    enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: ss ? 'simplesender' : waOnly ? 'whatsapp' : 'text' });
+    enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: ss ? 'simplesender' : waOnly ? 'whatsapp' : 'text',
+      ss: ss && u.last_ss_account_id !== null && u.last_ss_account_id !== undefined
+        ? { accountId: Number(u.last_ss_account_id) || 0, toPhone: u.last_ss_to_phone || null, fromNumber: u.last_ss_from_number || null } : null });
   }
   return u;
 }
@@ -48,7 +53,12 @@ export async function handleIncoming(m) {
   // A WhatsApp message already knows its person (their own agent token), so it carries userId.
   const channel = ['whatsapp', 'web', 'simplesender'].includes(m.channel) ? m.channel : 'text';   // 1.1.26: web = app chat; 1.1.31: simplesender = SimpleSender number
   let chatId = null;   // 1.1.27: set once the person is known (default chat, or the app chat they picked)
-  const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel, chatId });
+  // 1.1.46: exact SimpleSender route (system general accountId 0 vs private owner id)
+  const ssRoute = channel === 'simplesender' && m.ss
+    ? { accountId: Number(m.ss.accountId ?? m.ss.ownerId ?? 0) || 0, toPhone: m.ss.toPhone || normalizePhone(m.phone) || null,
+        fromNumber: m.ss.fromNumber || null, private: Number(m.ss.accountId ?? m.ss.ownerId ?? 0) > 0, guest: !!m.ss.guest }
+    : channel === 'simplesender' ? { accountId: 0, toPhone: normalizePhone(m.phone) || null, fromNumber: null, private: false } : null;
+  const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel, chatId, ss: ssRoute });
   const text = String(m.text || '').trim();
   // 1.1.11: a message can be ONLY media (a voice note, a picture) — it is not "empty"
   const media = Array.isArray(m.media) ? m.media.filter(x => x && x.data && x.kind) : [];
@@ -57,7 +67,7 @@ export async function handleIncoming(m) {
   const shownText = text || KIND_LABEL[media[0]?.kind || m.mediaFailed] || '[File]';   // what history / the waiting reply call this message
   const known = m.userId ? userById(m.userId) : null;
   const phone = known ? known.phone : (normalizePhone(m.phone) || normalizePhone(m.name));
-  const admin = phone && isAdminPhone(phone);
+  const admin = phone && !ssRoute?.guest && isAdminPhone(phone);
   if (admin && !known) {
     const ex = userByPhone(phone);
     if (!ex) { arrive({ phone, convId: m.convId, name: 'Admin', text: shownText }); }
@@ -67,7 +77,7 @@ export async function handleIncoming(m) {
   if (admin && text) {
     // 1.0.2: YES / NO for a site waiting for the admin (or the admin's own publish question)
     const ua = known || userByPhone(phone);
-    if (ua && await siteDecision(ua, text, { isAdmin: true, channel })) { if (!known) arrive({ phone, convId: m.convId, name: m.name, text }); return { action: 'site_decision' }; }
+    if (ua && await siteDecision(ua, text, { isAdmin: true, channel, ss: ssRoute })) { if (!known) arrive({ phone, convId: m.convId, name: m.name, text }); return { action: 'site_decision' }; }
     const cmd = adminCommand(text);
     if (cmd) { if (!known) arrive({ phone, convId: m.convId, name: m.name, text }); reply(ua.id, cmd, 'admin'); return { action: 'admin_command' }; }
   }
@@ -82,6 +92,9 @@ export async function handleIncoming(m) {
   }
   if (!user) return { action: 'ignored' };
   if (channel !== 'web') run('UPDATE users SET last_channel=? WHERE id=?', channel, user.id);   // 1.1.31: welcome/reminders follow where they talk
+  if (channel === 'simplesender' && ssRoute)
+    run('UPDATE users SET last_ss_account_id=?, last_ss_to_phone=?, last_ss_from_number=? WHERE id=?',
+      ssRoute.accountId, ssRoute.toPhone || phone || null, ssRoute.fromNumber || null, user.id);   // 1.1.46 route follows the person
   if (action === 'wait') {
     reply(user.id, setting('waiting_text'), 'waiting');
     alert('info', `New person waiting for approval: ${publicUser(user).label} (#${user.id}). First message: "${shownText.slice(0, 120)}". Approve in the dashboard, or reply APPROVE ${user.id} / BLOCK ${user.id}.`, { key: 'new-user-' + user.id });
@@ -94,11 +107,32 @@ export async function handleIncoming(m) {
   // limited), no service until topped up. Otherwise the incoming message is
   // charged now (it may cross zero and is still served; the next is blocked).
   let creditCost = null;
-  if (channel === 'simplesender') {
+  if (channel === 'simplesender' && ssRoute?.private) {
+    // 1.1.46 private number: the OWNER's SimpleSender credits are the limit.
+    // No system credits are deducted from the texter (guest or account).
     const w0 = text.toUpperCase().replace(/[^A-Z ]/g, '').trim();
     if (w0 === 'BALANCE' || w0 === 'CREDITS') {
       addMessage(user.id, 'user_cmd', text, m.extId || null, chatId);
-      enqueueText({ userId: user.id, text: CREDITS.balanceText(user), kind: 'notice', channel, chatId, creditFree: true });
+      const owner = ssRoute.accountId === user.id;
+      let balWords = 'This is a private SimpleSender number, paid from the owner\'s own SimpleSender account — you do not use system credits here.';
+      if (owner) {
+        try {
+          const row = get('SELECT credits_json, number FROM ss_private_accounts WHERE user_id=?', user.id);
+          const cr = row?.credits_json ? JSON.parse(row.credits_json) : null;
+          if (cr && (cr.creditsRemaining !== undefined || cr.balanceRemaining !== undefined))
+            balWords = `Your private SimpleSender number${row.number ? ' ' + row.number : ''}: ${cr.creditsRemaining !== undefined && cr.creditsRemaining !== null ? cr.creditsRemaining + ' SimpleSender credits left' : 'balance ' + cr.balanceRemaining}${cr.balanceRemaining !== undefined && cr.balanceRemaining !== null && cr.creditsRemaining !== undefined && cr.creditsRemaining !== null ? ' (balance ' + cr.balanceRemaining + ')' : ''}. Replies here use your SimpleSender account, not system credits.`;
+          else balWords = 'Your private SimpleSender account is connected, but no balance has been read yet — open your page → Connected accounts → SimpleSender and press Test connection. Replies here use your SimpleSender account, not system credits.';
+        } catch {}
+      }
+      enqueueText({ userId: user.id, text: balWords, kind: 'notice', channel, chatId, creditFree: true, ss: ssRoute });
+      return { action: 'balance_private', user };
+    }
+    creditCost = 0;
+  } else if (channel === 'simplesender') {
+    const w0 = text.toUpperCase().replace(/[^A-Z ]/g, '').trim();
+    if (w0 === 'BALANCE' || w0 === 'CREDITS') {
+      addMessage(user.id, 'user_cmd', text, m.extId || null, chatId);
+      enqueueText({ userId: user.id, text: CREDITS.balanceText(user), kind: 'notice', channel, chatId, creditFree: true, ss: ssRoute });
       return { action: 'balance', user };
     }
     if (!CREDITS.canServe(user)) {
@@ -106,7 +140,7 @@ export async function handleIncoming(m) {
       run('UPDATE messages SET channel=? WHERE id=?', channel, mid);
       if (CREDITS.noticeDue(user.id)) {
         CREDITS.markNotice(user);
-        enqueueText({ userId: user.id, text: CREDITS.outOfCreditsText(user), kind: 'notice', channel, chatId, creditFree: true });
+        enqueueText({ userId: user.id, text: CREDITS.outOfCreditsText(user), kind: 'notice', channel, chatId, creditFree: true, ss: ssRoute });
       }
       return { action: 'out_of_credits', user };
     }
@@ -140,6 +174,32 @@ export async function handleIncoming(m) {
     if (/^(terms|privacy)\b/i.test(text)) { reply(user.id, terms.fullText()); return { action: 'terms_text', user }; }
     reply(user.id, terms.promptText(setting('assistant_name') || PRODUCT));
     return { action: 'terms_prompt', user };
+  }
+  // 1.1.46: a real-scene video waiting for YES VIDEO (approx cost was shown; nothing
+  // spent yet). Bare YES is the video's unless a Google/order/site question also waits.
+  if (text) {
+    const pendingVideo = REALVID.pendingSpendFor(user.id);
+    if (pendingVideo) {
+      const d = parseDecision(text);
+      const explicit = /\bvideo\b/i.test(text) && d;
+      const others = INTEG.pendingGoogleFor(user.id) || orders.pendingFor(user.id) || S.waitingForUser(user.id).length;
+      if (d && (explicit || !others)) {
+        addMessage(user.id, 'user_cmd', text, m.extId || null, chatId);
+        const decided = REALVID.decideSpend(user, d.yes);
+        if (d.yes) {
+          reply(user.id, 'Thank you — filming your real scenes now 🎬 It can take a few minutes; the video file will arrive here.');
+          // fire and forget: filming takes minutes and must not block their other messages
+          executePendingVideo(user, decided, channel, chatId, ssRoute).catch(e => log('gen', 'pending video failed:', e.message));
+          return { action: 'video_confirmed', user, videoPending: decided };
+        }
+        reply(user.id, 'Okay, cancelled — nothing was spent. Say “canvas” if you want the free animated-stills version instead.');
+        return { action: 'video_cancelled', user, videoPending: decided };
+      }
+      if (d && others && !explicit) {
+        reply(user.id, 'Two things are waiting: reply YES VIDEO to make the real-scene video (approx cost was in my question), YES GOOGLE for the Google change, or YES ORDER for the order. NO VIDEO cancels the video.');
+        return { action: 'video_which', user };
+      }
+    }
   }
   // 1.1.42: a Google change waiting for YES/NO (calendar/drive/contacts/tasks/
   // youtube/sheets/docs). On YES the server executes it and tells the result.
@@ -177,7 +237,7 @@ export async function handleIncoming(m) {
         const o = orders.decide(user, d.yes);
         if (d.yes) {
           reply(user.id, 'Thank you — placing your order now.');
-          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place/book this now in the browser, exactly as confirmed, using their saved login/payment or the confirmed cash-to-driver/provider option. If the price, item/ride, or total has changed, do NOT order: call order_confirm again with the new details. When checkout/booking is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel, chatId);
+          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place/book this now in the browser, exactly as confirmed, using their saved login/payment or the confirmed cash-to-driver/provider option. If the price, item/ride, or total has changed, do NOT order: call order_confirm again with the new details. When checkout/booking is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel, chatId, ssRoute);
           return { action: 'order_confirmed', user, order: o };
         }
         reply(user.id, 'Okay, cancelled — nothing was ordered.');
@@ -189,8 +249,8 @@ export async function handleIncoming(m) {
       }
     }
   }
-  if (text && await siteDecision(user, text, { channel })) return { action: 'site_decision', user };      // 1.0.2: the one YES for a publish
-  if (word === 'HELP' || word === 'MENU') { reply(user.id, (channel === 'simplesender' ? HELP_SS : HELP)(setting('assistant_name') || PRODUCT)); return { action: 'help', user }; }
+  if (text && await siteDecision(user, text, { channel, ss: ssRoute })) return { action: 'site_decision', user };      // 1.0.2: the one YES for a publish
+  if (word === 'HELP' || word === 'MENU') { reply(user.id, (channel === 'simplesender' ? (ssRoute?.private ? HELP_SS_PRIVATE : HELP_SS) : HELP)(setting('assistant_name') || PRODUCT)); return { action: 'help', user }; }
   if (word === 'NEW CHAT') {   // 1.1.27: a new chat becomes the default; the old one is kept in the app
     const c = createChat(user.id, '', { makeDefault: true });
     reply(user.id, 'New chat started — your texts and WhatsApp now go here. Your old chat is kept in the app under Chat. Your notes and reminders are kept too.');
@@ -213,7 +273,7 @@ export async function handleIncoming(m) {
     return { action: 'limit', user };
   }
   const inMsgId = addMessage(user.id, 'user', shownText, m.extId || null, chatId);
-  if (channel !== 'text') run('UPDATE messages SET channel=?, credit_cost=? WHERE id=?', channel, creditCost, inMsgId);
+  if (channel !== 'text') run('UPDATE messages SET channel=?, credit_cost=?, ss_account_id=? WHERE id=?', channel, creditCost, ssRoute ? ssRoute.accountId : null, inMsgId);
   // 1.1.11: keep the media in the media store; the job carries tokens, the agent loads the bytes for the AI
   let jobText = shownText, jobMedia = null;
   if (media.length) {
@@ -241,7 +301,7 @@ export async function handleIncoming(m) {
     }
     if (!jobMedia.length) { jobMedia = null; jobText = shownText + couldNotOpen(media[0].kind); }
   } else if (m.mediaFailed) jobText = shownText + couldNotOpen(m.mediaFailed);
-  const jobId = enqueueJob(user.id, jobText, jobMedia, channel, chatId);
+  const jobId = enqueueJob(user.id, jobText, jobMedia, channel, chatId, ssRoute);
   return { action: 'run', user, jobId };
 }
 

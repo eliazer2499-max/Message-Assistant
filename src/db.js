@@ -163,6 +163,44 @@ export function openDb(file) {
   add('messages', 'channel', 'TEXT'); add('messages', 'credit_cost', 'REAL');
   add('outbox', 'credit_cost', 'REAL'); add('outbox', 'credit_charged', 'INTEGER DEFAULT 0');
   add('outbox', 'credit_free', 'INTEGER DEFAULT 0');
+  // 1.1.46: SimpleSender system + private per-user. Every SimpleSender job/reply
+  // carries its exact route (0 = system/general account, >0 = private owner id),
+  // the texter's real phone, and the dedicated number it must come from. This is
+  // what stops a private reply leaking onto the system number (or the reverse),
+  // and lets an allowlisted guest (synthetic user row) still be texted back.
+  for (const t of ['jobs', 'outbox']) {
+    add(t, 'ss_account_id', 'INTEGER'); add(t, 'ss_to_phone', 'TEXT'); add(t, 'ss_from_number', 'TEXT');
+  }
+  add('messages', 'ss_account_id', 'INTEGER');
+  add('users', 'last_ss_account_id', 'INTEGER'); add('users', 'last_ss_to_phone', 'TEXT'); add('users', 'last_ss_from_number', 'TEXT');
+  add('orders', 'ss_account_id', 'INTEGER'); add('orders', 'ss_to_phone', 'TEXT'); add('orders', 'ss_from_number', 'TEXT');
+  add('google_actions', 'ss_account_id', 'INTEGER'); add('google_actions', 'ss_to_phone', 'TEXT'); add('google_actions', 'ss_from_number', 'TEXT');
+  add('site_requests', 'ss_account_id', 'INTEGER'); add('site_requests', 'ss_to_phone', 'TEXT'); add('site_requests', 'ss_from_number', 'TEXT');
+  // Private SimpleSender account per owner. The API key + webhook secret are
+  // sealed in secrets ('simplesender_private_key_<id>' /
+  // 'simplesender_private_webhook_secret_<id>'); this row holds only status,
+  // cached balance/numbers, the chosen dedicated number and notice state.
+  db.exec(`CREATE TABLE IF NOT EXISTS ss_private_accounts (user_id INTEGER PRIMARY KEY,
+    enabled INTEGER DEFAULT 1, admin_disabled INTEGER DEFAULT 0,
+    number TEXT, numbers_json TEXT DEFAULT '[]', credits_json TEXT,
+    status TEXT DEFAULT 'not_connected', last_error TEXT DEFAULT '',
+    last_test INTEGER DEFAULT 0, last_in INTEGER DEFAULT 0, last_out INTEGER DEFAULT 0,
+    last_poll INTEGER DEFAULT 0, last_credit_check INTEGER DEFAULT 0,
+    low_threshold REAL DEFAULT 100, low_armed INTEGER DEFAULT 1,
+    low_notice_at INTEGER DEFAULT 0, low_notice_text TEXT DEFAULT '',
+    unknown_mode TEXT DEFAULT 'reply_once', webhook_token_hash TEXT,
+    created INTEGER, updated INTEGER)`);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_ss_private_number ON ss_private_accounts(number) WHERE number IS NOT NULL AND number<>\'\'');
+  // Owner allowlist: these phone numbers may text the owner's private number.
+  // An existing account keeps its own history; otherwise a scoped guest user
+  // row (guest_user_id) is created on first text — separate history per phone,
+  // never the owner's history and never a general account.
+  db.exec(`CREATE TABLE IF NOT EXISTS ss_private_allowlist (id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id INTEGER NOT NULL, phone TEXT NOT NULL, label TEXT DEFAULT '',
+    guest_user_id INTEGER, created INTEGER, updated INTEGER, UNIQUE(owner_id, phone))`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ss_allow_owner ON ss_private_allowlist(owner_id, id)');
+  db.exec(`CREATE TABLE IF NOT EXISTS ss_unknown_notices (owner_id INTEGER NOT NULL, phone TEXT NOT NULL,
+    last_notice_at INTEGER DEFAULT 0, notices INTEGER DEFAULT 0, PRIMARY KEY(owner_id, phone))`);
   add('user_codes', 'purpose', "TEXT DEFAULT 'login'"); add('user_codes', 'email', 'TEXT');
   if (get('PRAGMA user_version').user_version < 7) db.exec('PRAGMA user_version=7');
   return db;
@@ -234,6 +272,11 @@ export const DEFAULTS = {
   terms_updated_at: '',                         // 1.1.41: when Terms/Privacy were last published (public pages show it)
   update_notify: '1',                           // 1.0.2: text the admin once when a new version is out
   simplesender_enabled: '0',                    // 1.1.31: SimpleSender texting (admin API key sealed in secrets)
+  simplesender_mode: 'system',                  // 1.1.46: system (general/default account+number) | private (each user's own) | both
+  simplesender_unknown_default: 'reply_once',   // 1.1.46: unknown number to a private number: reply_once | silence | owner_choice
+  simplesender_low_threshold: '100',            // 1.1.46: warn admin when SYSTEM SimpleSender credits/balance reach this (0 = off)
+  simplesender_low_armed: '1', simplesender_low_notice_at: '0', simplesender_low_notice_text: '',
+  simplesender_private_default_low_threshold: '100',  // 1.1.46: starting low-credit threshold for a new private account (owner can change; 0 = off)
   simplesender_number: '',                      // dedicated number people text (chosen from their list or typed)
   simplesender_numbers: '[]',                   // cached dedicated-numbers from the last good test
   simplesender_credits: '',                     // cached credits answer from the last good test (JSON)
@@ -259,6 +302,20 @@ export const DEFAULTS = {
   gen_elevenlabs_voice: '', gen_elevenlabs_model: 'eleven_multilingual_v2',
   gen_openai_tts_model: 'gpt-4o-mini-tts', gen_openai_tts_voice: 'alloy',
   gen_video_provider_url: '', gen_video_provider_model: '',   // optional real AI-video provider slot (key sealed)
+  // 1.1.46: REAL motion scenes (FLS: "the videos I want pls real scenes"). No free real-motion
+  // API exists on regular tokens (checked Dec 2026) — every route below is paid per clip, so
+  // cost is estimated, capped, and confirmed by YES before anything is spent.
+  gen_video_scenes: 'real_first',              // real_first | real_only | canvas_only
+  gen_canvas_fallback: '1',                    // real provider failed -> canvas (said plainly, never passed off as real)
+  gen_real_video_order: 'fal,gemini,replicate,custom',
+  gen_real_max_clips: '4',                     // cost guard: most real clips in one video
+  gen_real_confirm: '1',                       // ask YES with approx cost before spending
+  gen_real_clip_seconds: '5', gen_real_resolution: '720p',
+  gen_real_scene_image: '1',                   // draw a scene picture first, animate it (image-to-video) where supported
+  gen_fal_model: 'fal-ai/wan/v2.2-a14b/text-to-video/turbo',
+  gen_replicate_model: 'wan-video/wan-2.2-t2v-fast',
+  gen_gemini_video_model: 'gemini-omni-1.2-flash',   // Veo preview ids retired 2026-10-22; veo-* still accepted here
+  gen_custom_clip_cost: '',                    // approx $ per clip for the custom slot (blank = unknown, said so)
   gen_last_test: '0', gen_last_error: '',
 };
 export function setting(k) {

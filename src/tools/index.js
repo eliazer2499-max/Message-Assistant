@@ -484,7 +484,7 @@ TOOLS.push(
       try { link = VAULT.createEntryLink(ctx.userId, { label, site, kind: 'login' }); }
       catch (e) { return { error: String(e.message || e).slice(0, 300) }; }
       const url = cfg.publicUrl + '/vault-entry/' + link.token;
-      enqueueText({ userId: ctx.userId, channel: ['whatsapp', 'simplesender'].includes(ctx.channel) ? ctx.channel : 'text', kind: 'reply',
+      enqueueText({ userId: ctx.userId, channel: ['whatsapp', 'simplesender'].includes(ctx.channel) ? ctx.channel : 'text', kind: 'reply', ss: ctx.ss || null,
         text: `To sign in to ${link.label} for you, I need your login. Tap this secure link and enter your username and password/PIN there: ${url}\nIt works once and expires in 30 minutes. What you enter is saved sealed in your secure vault — I never see it. Never send your password by text. Or add the login on your account page under Connected accounts, Secure vault. Then tell me you are done.` });
       return { sent: true, label: link.label, note: 'The secure link was sent to the person. Tell them plainly to tap it, enter the login there (never in this chat), and tell you when done. Do not repeat the link yourself.' };
     } },
@@ -496,13 +496,13 @@ TOOLS.push(
   { name: 'order_confirm', description: 'Ask the person to confirm an order or booking BEFORE anything is ordered/booked — goods, food, a car/taxi ride, appointment, ticket or any service. Prepare it first (browser booking route, their vault login if an account is needed, saved payment or cash to the driver/provider), then call this with exactly what, from which store/company, price, delivery-or-when/details and total (a ride total may be an estimate, e.g. "about 650 NIS, pay the driver in cash"). It sends them the confirmation question; they must reply YES. No YES = no order/booking. Never ask for card numbers in chat, and never flat-refuse a ride/service order instead of using this flow.',
     params: { summary: S('exactly what would be ordered/booked, plain words (for a ride: pickup, destination, when, passengers)'), store: S('store or company it is from'), price: S('price as shown/quoted, e.g. $24.99 or about 650 NIS'), delivery: S('delivery charge/time, or for a ride/service: when and the booking details'), total: S('the full total they would pay, or the estimate and how they pay (e.g. pay the driver in cash)') },
     run: async (a, ctx) => {
-      const o = orders.requestConfirmation(userById(ctx.userId), { summary: a.summary, store: a.store, price: a.price, delivery: a.delivery, total: a.total, channel: ctx?.channel || 'text' });
+      const o = orders.requestConfirmation(userById(ctx.userId), { summary: a.summary, store: a.store, price: a.price, delivery: a.delivery, total: a.total, channel: ctx?.channel || 'text', ss: ctx?.ss || null });
       return { note: `Confirmation question sent for order #${o.id}. Do NOT order anything now and do not repeat the question — end your turn with one short line like "I sent you the order details to confirm." You will be told if they reply YES.` };
     } },
   { name: 'order_placed', description: 'After the person replied YES and you finished checkout/booking exactly as confirmed, record it and tell them. Only works for a confirmed order.',
     params: { order_id: N('the order number from the confirmation'), confirmation: S('confirmation details in plain words: booking/order number, driver/company and pickup or delivery time, total and how it is paid — no links unless asked') },
     run: async (a, ctx) => {
-      const o = orders.placed(userById(ctx.userId), a.order_id, a.confirmation, ctx?.channel || 'text');
+      const o = orders.placed(userById(ctx.userId), a.order_id, a.confirmation, ctx?.channel || 'text', ctx?.ss || null);
       return { note: `Order #${o.id} recorded and the person was told the confirmation details. Do not repeat them; one short closing line is enough.` };
     } },
   { name: 'order_cancel', description: 'Cancel a waiting/confirmed order that has not been placed (for example the price changed and the person said no).',
@@ -586,7 +586,7 @@ TOOLS.push(
 // 1.1.42: Google change tools only ASK. The confirmation question goes to the
 // person; on YES the server executes (integrations.decideGoogle). End the turn.
 function googleAsk(ctx, summary, action) {
-  const a = INTEG.requestGoogleConfirmation(userById(ctx.userId), { summary, action, channel: ctx?.channel || 'text', chatId: ctx?.chatId || null });
+  const a = INTEG.requestGoogleConfirmation(userById(ctx.userId), { summary, action, channel: ctx?.channel || 'text', chatId: ctx?.chatId || null, ss: ctx?.ss || null });
   return { note: `Confirmation question sent (Google change #${a.id}). Nothing has changed yet and you cannot change it yourself — end your turn with one short line like "I sent you the details to confirm." The person replies YES and it is done for them; they are told the result.` };
 }
 function parseValues(v) {

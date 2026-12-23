@@ -44,7 +44,8 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled', 'whatsapp_contact_icon',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
   'vault_enabled', 'vault_card_enabled', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
-  'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order'];   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
+  'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order',
+  'gen_video_scenes', 'gen_canvas_fallback', 'gen_real_video_order', 'gen_real_max_clips', 'gen_real_confirm', 'gen_real_clip_seconds', 'gen_real_resolution', 'gen_real_scene_image'];   // 1.1.46 real motion scenes (provider keys/models save via the tested keys endpoint)   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -112,8 +113,10 @@ on('GET', /^\/api\/overview$/, async () => ({
   // 1.1.28: dashboard tile numbers — recorded data only
   active_today: get('SELECT COUNT(DISTINCT user_id) AS n FROM usage WHERE day=? AND messages>0', users.today()).n,
   whatsapp: { connected: WA.adminList().filter(u => u.state === 'connected').length, enabled: WA.enabled() },
-  simplesender: (() => { const x = SS.status(); return { enabled: x.enabled, ready: x.ready, number: x.number,
-    credits_left: x.credits ? (x.credits.creditsRemaining ?? null) : null, last_error: x.last_error }; })(),
+  simplesender: (() => { const x = SS.status(); return { enabled: x.enabled, mode: x.mode, ready: x.ready, number: x.number,
+    credits_left: x.credits ? (x.credits.creditsRemaining ?? null) : null, last_error: x.last_error,
+    private_count: x.private_count, private_ready: (x.private_users || []).filter(u => u.ready).length,
+    low_notice: x.low_notice }; })(),
   email: { enabled: portal.emailAllowed(), configured: MAIL.configured(), method: MAIL.method() },
   terms: { version: TERMS.current().version },
   temp: portal.tempStatus(),
@@ -130,7 +133,7 @@ on('GET', /^\/api\/users$/, async (req, { url }) => ({ users: users.listUsers(ur
 on('GET', /^\/api\/users\/(\d+)$/, async (req, { m }) => {
   const u = users.userById(m[1]); if (!u) throw Object.assign(new Error('Not found'), { status: 404 });
   return { user: hideFirst(users.publicUser(u)), brain: aikeys.brainStatus(u.id), today: users.usageOf(u.id), total: users.usageTotals(u.id), limit: users.dailyLimit(u),
-    credits: CREDITS.statusFor(u), simplesender_enabled: SS.enabled(),
+    credits: CREDITS.statusFor(u), simplesender_enabled: SS.enabled() && SS.modeAllowsSystem(),
     notes: all('SELECT id, fact, ts FROM memory WHERE user_id=? ORDER BY id DESC', u.id),
     reminders: all('SELECT id, text, due, every_minutes FROM reminders WHERE user_id=? AND active=1 ORDER BY due', u.id) };     // 1.1.0: a person's chat is private: the admin does not read it here
 });
@@ -189,6 +192,17 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
     throw Object.assign(new Error('Video shape must be 16:9, 9:16 or 1:1.'), { status: 400 });
   if (b.gen_video_seconds !== undefined && !(Number(b.gen_video_seconds) >= 6 && Number(b.gen_video_seconds) <= 90))
     throw Object.assign(new Error('Video length must be between 6 and 90 seconds.'), { status: 400 });
+  if (b.gen_video_scenes !== undefined && !['real_first', 'real_only', 'canvas_only'].includes(String(b.gen_video_scenes)))
+    throw Object.assign(new Error('Video scenes must be: real scenes first, real scenes only, or canvas only.'), { status: 400 });
+  if (b.gen_real_max_clips !== undefined && !(Number(b.gen_real_max_clips) >= 1 && Number(b.gen_real_max_clips) <= 8))
+    throw Object.assign(new Error('Most real clips in one video must be between 1 and 8 (cost guard).'), { status: 400 });
+  if (b.gen_real_clip_seconds !== undefined && !(Number(b.gen_real_clip_seconds) >= 3 && Number(b.gen_real_clip_seconds) <= 15))
+    throw Object.assign(new Error('Real clip length must be between 3 and 15 seconds.'), { status: 400 });
+  if (b.gen_real_resolution !== undefined && !['480p', '720p', '1080p'].includes(String(b.gen_real_resolution)))
+    throw Object.assign(new Error('Real clip quality must be 480p, 720p or 1080p.'), { status: 400 });
+  if (b.gen_real_video_order !== undefined && !String(b.gen_real_video_order).split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+      .every(x => ['fal', 'gemini', 'replicate', 'custom'].includes(x)))
+    throw Object.assign(new Error('Real-scene provider order may only name: fal, gemini, replicate, custom.'), { status: 400 });
   if (b.otp_source !== undefined && !['google', 'simplesender'].includes(String(b.otp_source)))
     throw Object.assign(new Error('Pick where login PINs are sent: Google Messages or SimpleSender.'), { status: 400 });
   if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled', 'email_login_enabled'].some(k => b[k] !== undefined)) {
@@ -231,14 +245,24 @@ on('GET', /^\/api\/whatsapp$/, async () => ({ enabled: WA.enabled(), people: WA.
 // 1.1.31: SimpleSender setup (key tested on entry) + outgoing email setup (tested on entry)
 on('GET', /^\/api\/simplesender$/, async () => ({ simplesender: SS.status() }));
 on('POST', /^\/api\/simplesender$/, async (req, { b }) => ({ simplesender: await SS.saveConfig(b || {}, 'admin') }));
-on('POST', /^\/api\/simplesender\/test$/, async () => ({ simplesender: { ...SS.status(), test: await SS.testConnection('admin') } }));
+on('POST', /^\/api\/simplesender\/test$/, async () => { const test = await SS.testConnection('admin'); return { simplesender: { ...SS.status(), test } }; });
 on('POST', /^\/api\/simplesender\/webhook-secret$/, async () => ({ simplesender: SS.generateWebhookSecret('admin') }));
+// 1.1.46: admin visibility/control of private per-user SimpleSender accounts
+on('POST', /^\/api\/simplesender\/private\/(\d+)\/disable$/, async (req, { m, b }) => ({ simplesender: SS.adminSetPrivateDisabled(Number(m[1]), !!b.disabled, 'admin') }));
+on('POST', /^\/api\/simplesender\/private\/(\d+)\/test$/, async (req, { m }) => ({ simplesender: await SS.adminTestPrivate(Number(m[1]), 'admin') }));
 on('GET', /^\/api\/email$/, async () => ({ email: MAIL.status() }));
 on('POST', /^\/api\/email$/, async (req, { b }) => ({ email: await MAIL.saveConfig(b || {}, 'admin') }));
 on('POST', /^\/api\/email\/test$/, async (req, { b }) => MAIL.testSend(b.to, 'admin'));
 // 1.1.31: SimpleSender incoming webhook (open: the shared secret, when the
 // provider sends one, is checked inside; unknown shapes are logged in Activity)
 on('POST', /^\/webhooks\/simplesender$/, async (req, { b, url }) => SS.handleWebhook(b || {}, {
+  secretCandidate: req.headers['x-webhook-secret'] || url.searchParams.get('secret')
+    || String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '',
+}), { open: true });
+// 1.1.46: each private owner gets their own webhook URL (unguessable token in
+// the address itself, shown only on their page) — routing + auth in one.
+on('POST', /^\/webhooks\/simplesender\/private\/([A-Za-z0-9_-]{16,80})$/, async (req, { m, b, url }) => SS.handleWebhook(b || {}, {
+  privateToken: m[1],
   secretCandidate: req.headers['x-webhook-secret'] || url.searchParams.get('secret')
     || String(req.headers.authorization || '').replace(/^Bearer\s+/i, '') || '',
 }), { open: true });
@@ -308,6 +332,14 @@ U('POST', /^\/api\/u\/whatsapp\/pair$/, async (req, { usession }) => ({ whatsapp
 U('POST', /^\/api\/u\/whatsapp\/reread$/, async (req, { usession }) => ({ whatsapp: await WA.reread(usession.user_id) }));
 U('POST', /^\/api\/u\/whatsapp\/test$/, async (req, { usession }) => ({ whatsapp: { ...WA.status(usession.user_id), test: await WA.testConnection(usession.user_id) } }));
 U('POST', /^\/api\/u\/whatsapp\/disconnect$/, async (req, { usession }) => ({ whatsapp: WA.disconnect(usession.user_id) }));
+// 1.1.46: own private SimpleSender account (only when the admin mode allows it)
+U('GET', /^\/api\/u\/simplesender$/, async (req, { usession }) => ({ simplesender: SS.userStatus(usession.user_id) }));
+U('POST', /^\/api\/u\/simplesender$/, async (req, { usession, b }) => ({ simplesender: await SS.savePrivate(usession.user_id, b || {}, 'user#' + usession.user_id) }));
+U('POST', /^\/api\/u\/simplesender\/test$/, async (req, { usession }) => ({ simplesender: await SS.testPrivate(usession.user_id, 'user#' + usession.user_id) }));
+U('POST', /^\/api\/u\/simplesender\/disconnect$/, async (req, { usession }) => ({ simplesender: SS.disconnectPrivate(usession.user_id, 'user#' + usession.user_id) }));
+U('POST', /^\/api\/u\/simplesender\/webhook-secret$/, async (req, { usession }) => ({ simplesender: SS.generatePrivateWebhookSecret(usession.user_id, 'user#' + usession.user_id) }));
+U('POST', /^\/api\/u\/simplesender\/allowlist$/, async (req, { usession, b }) => ({ simplesender: SS.addAllowlist(usession.user_id, b || {}, 'user#' + usession.user_id) }));
+U('POST', /^\/api\/u\/simplesender\/allowlist\/(\d+)\/remove$/, async (req, { usession, m }) => ({ simplesender: SS.removeAllowlist(usession.user_id, Number(m[1]), 'user#' + usession.user_id) }));
 U('POST', /^\/api\/u\/login\/verify$/, async (req, { b }) => {
   const s = portal.verifyCode(b.phone, b.code, clientIp(req), req.headers['user-agent']);
   return userLoginReply(req, s, 'one-time PIN');

@@ -195,6 +195,55 @@
           <div class="row"><button class="primary" id="waConnect" type="button">Connect WhatsApp</button><button id="waPair" class="hidden" type="button">Pair — send hi now</button><button id="waTest" class="hidden" type="button">Test connection</button><button id="waResume" class="hidden" type="button">Check now</button><button id="waReread" class="hidden" type="button">Re-read retained messages</button><button id="waDisconnect" class="hidden" type="button">Disconnect</button></div>
           <p class="muted small">Your token is stored sealed on the server, used only for your WhatsApp chat, and never shown again — not even to you. Disconnect removes it from this server.</p>
         </div>
+        <div class="card acc hidden" id="ssCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">SS</span><div><b>SimpleSender</b><div class="muted small" id="ssCardSub">Text the assistant on a SimpleSender number</div></div></div>
+          <div id="ssGeneralBox" class="hidden">
+            <h3>General number</h3>
+            <p class="state" id="ssGeneralState"></p>
+            <p class="muted small">Text that number from <b>your phone</b> — your phone number is linked to this account, so it is the same assistant and history. Replies on the general number use your <b>system credits</b> (see Login → Credits; text <b>BALANCE</b> any time, free).</p>
+          </div>
+          <div id="ssPrivateBox" class="hidden">
+            <h3>My private SimpleSender account</h3>
+            <p class="muted small">Connect <b>your own</b> SimpleSender account + dedicated number. You and the numbers on your allowed list below can text <b>your number</b> and get assistant replies from it. It runs on <b>your SimpleSender credits — no system credits are deducted</b>. Your key is stored sealed, tested when you save it, and never shown again (only the last 4 digits).</p>
+            <p class="state" id="ssPrivateState"></p>
+            <div id="ssPrivateLowNotice"></div>
+            <div id="ssPrivateStatus" class="kv"></div>
+            <label>Your SimpleSender API key<input id="ssPrivateKey" type="password" placeholder="paste your SimpleSender API key" autocomplete="off"></label>
+            <p class="muted small">From your SimpleSender developer page. A dead key is refused and <b>not saved</b> — your old key keeps working. On a good key you see your balance and dedicated numbers right away.</p>
+            <h3>My dedicated numbers</h3>
+            <div id="ssPrivateNumbers"><p class="muted small">No numbers yet — test + save your key and your SimpleSender numbers show here.</p></div>
+            <label>Number people text (my private number)
+              <select id="ssPrivateNumberPick"><option value="">Pick after testing your key</option></select></label>
+            <label class="check"><input type="checkbox" id="ssPrivateEnabled" checked> My private number is on</label>
+            <label>Warn me when my SimpleSender credits/balance reach<input id="ssPrivateLow" inputmode="decimal" placeholder="100 (0 = off)"></label>
+            <p class="muted small">Checked when your key is tested, on polling and when a reply is sent. You get <b>one</b> warning when it crosses this level — here, and by WhatsApp/web/text as available — and it re-arms after you top back up above it.</p>
+            <div id="ssUnknownWrap">
+              <label>Unknown number texts my private number
+                <select id="ssPrivateUnknown">
+                  <option value="reply_once">One plain “not on the allowed list” reply (at most once a day)</option>
+                  <option value="silence">Silence — no reply</option>
+                </select></label>
+            </div>
+            <p class="muted small" id="ssUnknownWords"></p>
+            <div class="row wrap"><button class="primary" id="ssPrivateSave" type="button">Test + save my private SimpleSender</button><button id="ssPrivateTest" type="button">Test connection</button><button id="ssPrivateDisconnect" type="button">Disconnect</button></div>
+            <p id="ssPrivateMsg" class="msg"></p>
+            <h3>Receiving messages (my private webhook)</h3>
+            <p class="muted small">In <b>your</b> SimpleSender dashboard → Webhook settings, paste this private address so texts to your number reach the assistant right away. It is only yours — do not share it. If SimpleSender lets you add a secret/header, paste the secret too (header <code>x-webhook-secret</code>). Even without the webhook, the server checks your SimpleSender account for new messages every 30 seconds.</p>
+            <div class="copyrows">
+              <div class="copyrow"><span>My webhook URL</span><code id="ssPrivateWebhookUrl">…</code><button type="button" class="small" data-copy="ssPrivateWebhookUrl">Copy</button></div>
+              <div class="copyrow"><span>My webhook secret</span><code id="ssPrivateWebhookSecret">…</code><button type="button" class="small" data-copy="ssPrivateWebhookSecret">Copy</button></div>
+            </div>
+            <div class="row wrap"><button id="ssPrivateSecretBtn" type="button">Generate new webhook URL + secret</button></div>
+            <p class="muted small">Generating a new one breaks the old address/secret — paste the new URL into SimpleSender right after.</p>
+            <h3>Allowed numbers</h3>
+            <p class="muted small">Numbers you allow here may text <b>your private number</b> and get assistant replies via your number, your key and your SimpleSender credits. Your own phone is always allowed. A number that already has an account keeps <b>its own</b> history; a number without an account is a <b>guest under you</b> with its own separate history per number — never your history, and no login. Removing a number stops its texts (its past history is kept). Unknown numbers get the reply/silence choice above.</p>
+            <div id="ssAllowList"></div>
+            <label>Phone number to allow<input id="ssAllowPhone" placeholder="+1 718 555 0100" autocomplete="off"></label>
+            <label>Name (optional)<input id="ssAllowLabel" placeholder="e.g. Mom" autocomplete="off"></label>
+            <div class="row wrap"><button class="primary" id="ssAllowAdd" type="button">Add allowed number</button></div>
+            <p id="ssAllowMsg" class="msg"></p>
+          </div>
+        </div>
         <div class="card acc" id="vaultCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">🔒</span><div><b>Secure vault</b><div class="muted small">Your logins &amp; tokens, for any account</div></div></div>
           <p class="muted small">Save a login, an API token or any secret here — Cloudflare, a bank, anything. It is stored <b>sealed</b> on the server. The assistant can use it to sign in and do tasks for you, but it <b>never</b> shows it in a chat — not even to you. Ask things like “sign into my Cloudflare and check my domains”.</p>

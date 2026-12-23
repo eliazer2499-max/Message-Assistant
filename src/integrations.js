@@ -411,16 +411,17 @@ export function findUserMedia(userId, ref) {
   return row;
 }
 /** The brain asks; the person confirms; only then does anything change. */
-export function requestGoogleConfirmation(user, { summary, action, channel = 'text', chatId = null } = {}) {
+export function requestGoogleConfirmation(user, { summary, action, channel = 'text', chatId = null, ss = null } = {}) {
   const s = clip(summary, 500).trim();
   if (!s) throw Object.assign(new Error('Say exactly what would change.'), { status: 400 });
   run("UPDATE google_actions SET status='cancelled' WHERE user_id=? AND status='pending_confirmation'", user.id);
-  const r = run(`INSERT INTO google_actions(user_id, summary, action, status, channel, chat_id, created, expires)
-    VALUES(?,?,?,'pending_confirmation',?,?,?,?)`,
-    user.id, s, JSON.stringify(action || {}), ['whatsapp', 'simplesender', 'web'].includes(channel) ? channel : 'text', chatId, now(), now() + GOOGLE_ACTION_TTL_MS);
+  const r = run(`INSERT INTO google_actions(user_id, summary, action, status, channel, chat_id, created, expires, ss_account_id, ss_to_phone, ss_from_number)
+    VALUES(?,?,?,'pending_confirmation',?,?,?,?,?,?,?)`,
+    user.id, s, JSON.stringify(action || {}), ['whatsapp', 'simplesender', 'web'].includes(channel) ? channel : 'text', chatId, now(), now() + GOOGLE_ACTION_TTL_MS,
+    ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null);
   const a = get('SELECT * FROM google_actions WHERE id=?', Number(r.lastInsertRowid));
   const text = `Please confirm:\n• ${s}\n\nReply YES and I will do it in your Google account, or NO to cancel. Nothing changes until you reply YES.`;
-  enqueueText({ userId: user.id, text, kind: 'reply', channel: a.channel, chatId });
+  enqueueText({ userId: user.id, text, kind: 'reply', channel: a.channel, chatId, ss });
   addMessage(user.id, 'assistant', text, null, chatId);
   audit('assistant', 'google.confirmation_asked', `#${a.id} for user ${user.id}: ${s.slice(0, 120)}`);
   return a;

@@ -48,7 +48,7 @@ export function loginMethods() {
     email_phone_verify_required: emailPhoneVerifyRequired(),
     google: email && INTEG.googleLoginReady(), google_enabled: INTEG.googleLoginEnabled(), google_key_ready: INTEG.googleSetup().ready,
     create_account: createAccountAllowed(), vault: vaultAllowed(), admin_code: setting('admin_code_enabled') !== '0',
-    simplesender: SS.enabled(), temp: true };
+    simplesender: SS.enabled() && SS.modeAllowsSystem(), temp: true };   // 1.1.46: PINs only ever use the system/general number
 }
 const otpOff = () => new AuthError(403, 'PIN sign-in is turned off by the admin. Use another way to sign in below.');
 export function setEnabled(on, actor = 'admin') {
@@ -257,8 +257,8 @@ export function me(s) {
     terms: terms.status(s.user),   // 1.1.26: popup until agreed
     whatsapp: WA.status(s.user.id),   // 1.1.24: status only, never the token
     // 1.1.31: credits + email on the account page — only when the admin allows them
-    credits: SS.enabled() ? CREDITS.statusFor(s.user) : null,
-    simplesender: SS.enabled() ? { number: SS.status().number } : null,
+    credits: SS.enabled() && SS.modeAllowsSystem() ? CREDITS.statusFor(s.user) : null,
+    simplesender: SS.userStatus(s.user.id),   // 1.1.46: only the allowed option(s): general and/or private
     email: emailAllowed() ? { address: s.user.email || '', verified: !!s.user.email_verified_at,
       phone_verified: !!s.user.phone_verified_at, phone_verify_required: emailPhoneVerifyRequired() } : null,
     login: { ...loginMethods(), password_set: hasUserPassword(s.user.id),

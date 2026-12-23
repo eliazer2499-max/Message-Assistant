@@ -810,6 +810,10 @@ async function loadGenerate() {
     const rows = (list) => list.map(p => `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} — ${esc(p.note)}</b>`).join('');
     $('#genProviders').innerHTML = rows(g.providers || []);
     $('#genTts').innerHTML = rows(g.tts || []);
+    $('#genRealProviders').innerHTML = (g.real_providers || []).map(p =>
+      `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} · ${esc(p.model || '')} · approx ${esc(p.approx_clip)}/clip — ${esc(p.note)}</b>`).join('');
+    $('#genFalModel').value = g.fal_model || ''; $('#genReplicateModel').value = g.replicate_model || '';
+    $('#genGeminiVideoModel').value = g.gemini_video_model || ''; $('#genCustomCost').value = g.custom_clip_cost || '';
     $('#genVideoUrl').value = g.video_provider_url || ''; $('#genVideoModel').value = g.video_provider_model || '';
     $('#genElevenVoice').value = g.elevenlabs_voice || ''; $('#genElevenModel').value = g.elevenlabs_model || '';
     $('#genOpenaiModel').value = g.openai_tts_model || ''; $('#genOpenaiVoice').value = g.openai_tts_voice || '';
@@ -827,15 +831,19 @@ $('#genTestBtn').onclick = (ev) => busy(ev.currentTarget, 'Making a test picture
 $('#genKeysSave').onclick = (ev) => busy(ev.currentTarget, 'Testing keys…', async () => {
   const b = { gen_video_provider_url: $('#genVideoUrl').value, gen_video_provider_model: $('#genVideoModel').value,
     gen_elevenlabs_voice: $('#genElevenVoice').value, gen_elevenlabs_model: $('#genElevenModel').value,
-    gen_openai_tts_model: $('#genOpenaiModel').value, gen_openai_tts_voice: $('#genOpenaiVoice').value };
+    gen_openai_tts_model: $('#genOpenaiModel').value, gen_openai_tts_voice: $('#genOpenaiVoice').value,
+    gen_fal_model: $('#genFalModel').value, gen_replicate_model: $('#genReplicateModel').value,
+    gen_gemini_video_model: $('#genGeminiVideoModel').value, gen_custom_clip_cost: $('#genCustomCost').value };
   if ($('#genElevenKey').value.trim()) b.elevenlabs_key = $('#genElevenKey').value.trim();
   if ($('#genOpenaiKey').value.trim()) b.openai_tts_key = $('#genOpenaiKey').value.trim();
   if ($('#genVideoKey').value.trim()) b.video_provider_key = $('#genVideoKey').value.trim();
+  if ($('#genFalKey').value.trim()) b.fal_key = $('#genFalKey').value.trim();
+  if ($('#genReplicateKey').value.trim()) b.replicate_key = $('#genReplicateKey').value.trim();
   try {
     const r = await api('POST', '/api/generate/keys', b, 60000);
     const words = Object.values(r.results || {}).join(' ') || 'Saved ✓';
     msg($('#genKeysMsg'), words, true); showResult('Voice/video keys saved ✓', words, true);
-    $('#genElevenKey').value = ''; $('#genOpenaiKey').value = ''; $('#genVideoKey').value = '';
+    $('#genElevenKey').value = ''; $('#genOpenaiKey').value = ''; $('#genVideoKey').value = ''; $('#genFalKey').value = ''; $('#genReplicateKey').value = '';
     loadGenerate();
   } catch (er) { msg($('#genKeysMsg'), er.message); showResult('Could not save', er.message, false); }
 });
@@ -1188,7 +1196,8 @@ async function loadMonitor() {
   const g = m.generation || { today: {}, active: [], recent: [], providers: [] };
   $('#monGen').innerHTML =
     `<div class="grid3">${monStat(g.today.images || 0, 'pictures today')}${monStat(g.today.videos || 0, 'videos today')}${monStat(g.today.failed || 0, 'failed today')}</div>` +
-    `<div class="kv"><span>Picture generator</span><b>${g.image_enabled ? 'on' : 'off'}</b><span>Video generator (own canvas)</span><b>${g.video_enabled ? 'on' : 'off'}</b><span>Route order</span><b>${esc((g.order || []).join(' → '))}</b></div>` +
+    `<div class="grid3">${monStat(g.today.real_clips || 0, 'real scene clips today')}${monStat(g.today.approx_cost_words || '$0.00', 'approx real-scene cost today')}${monStat(esc(({ real_first: 'real first', real_only: 'real only', canvas_only: 'canvas only' })[g.scenes_mode] || 'real first'), 'scenes mode')}</div>` +
+    `<div class="kv"><span>Picture generator</span><b>${g.image_enabled ? 'on' : 'off'}</b><span>Video generator (real scenes + canvas)</span><b>${g.video_enabled ? 'on' : 'off'}</b><span>Picture route order</span><b>${esc((g.order || []).join(' → '))}</b><span>Real-scene order</span><b>${esc((g.real_order || []).join(' → '))}</b></div>` +
     '<h3>Making now</h3>' + monRows((g.active || []).map(j =>
       `<div class="legendrow"><span class="chip ok">${esc(j.kind)}</span><span><b>${esc(j.who || '—')}</b> · ${esc(j.stage || '')}${j.provider ? ' · ' + esc(j.provider) : ''}</span><b>${j.seconds}s</b></div>`),
       'Nothing being made right now. ✓') +
@@ -1196,7 +1205,9 @@ async function loadMonitor() {
       `<div class="legendrow"><span class="chip ${j.status === 'done' ? 'ok' : 'blocked'}">${esc(j.kind)} ${esc(j.status)}</span><span><b>${esc(j.who || '—')}</b>${j.provider ? ' · ' + esc(j.provider) : ''}${j.detail ? ' · ' + esc(j.detail) : ''}</span><b>${ago(j.at)}</b></div>`),
       'No pictures or videos made yet.') +
     '<h3>Picture routes</h3>' + monRows((g.providers || []).map(p =>
-      `<div class="legendrow"><span class="chip ${p.ready ? 'ok' : 'pending'}">${p.ready ? 'ready' : 'not set'}</span><span><b>${esc(p.label)}</b><br><span class="muted small">${esc(p.note)}</span></span></div>`), '');
+      `<div class="legendrow"><span class="chip ${p.ready ? 'ok' : 'pending'}">${p.ready ? 'ready' : 'not set'}</span><span><b>${esc(p.label)}</b><br><span class="muted small">${esc(p.note)}</span></span></div>`), '') +
+    '<h3>Real motion scene providers (approx $/clip)</h3>' + monRows((g.real_providers || []).map(p =>
+      `<div class="legendrow"><span class="chip ${p.ready ? 'ok' : 'pending'}">${p.ready ? 'ready' : 'not set'}</span><span><b>${esc(p.label)}</b> · ${esc(p.model || '')} · approx ${esc(p.approx_clip)}/clip<br><span class="muted small">${esc(p.note)}</span></span></div>`), '');
   // 1.1.44: security — blocked IPs with Unblock, recent security.* events
   const sec = m.security || { blocked: [], events: [] };
   $('#monSecurity').innerHTML =
@@ -1321,7 +1332,9 @@ function fillTiles(o) {
   set('#tileKeys', o.keys.length ? okKeys + ' of ' + o.keys.length + ' keys ok' : 'No keys yet');
   set('#tileWhatsapp', o.whatsapp && o.whatsapp.enabled === false ? 'Turned off' : ((o.whatsapp && o.whatsapp.connected) || 0) + ' connected');
   set('#tileSimplesender', !o.simplesender || !o.simplesender.enabled ? 'Turned off'
-    : o.simplesender.ready ? (o.simplesender.number || 'Connected') + (o.simplesender.credits_left !== null && o.simplesender.credits_left !== undefined ? ' · ' + o.simplesender.credits_left + ' credits there' : '')
+    : o.simplesender.mode === 'private' ? ((o.simplesender.private_ready || 0) + ' private connected')
+    : o.simplesender.ready ? (o.simplesender.number || 'Connected') + (o.simplesender.credits_left !== null && o.simplesender.credits_left !== undefined ? ' \u00b7 ' + o.simplesender.credits_left + ' credits there' : '') + (o.simplesender.mode === 'both' ? ' + ' + (o.simplesender.private_ready || 0) + ' private' : '')
+    : o.simplesender.mode === 'both' ? 'General key not saved yet \u00b7 ' + (o.simplesender.private_ready || 0) + ' private'
     : 'No API key yet');
   set('#tileEmail', o.email && o.email.enabled ? 'Email sign-in on' : o.email && o.email.configured ? 'Mail set up, sign-in off' : 'Not set up');
   set('#tileGoogle', o.google && o.google.ready ? o.google.connected + ' connected' : 'One-time key not saved yet');
@@ -1334,9 +1347,23 @@ function fillTiles(o) {
 }
 
 // ---------------- 1.1.31: SimpleSender + Email (admin) ----------------
+let SS_LAST = null, SS_PRIVATE_OPEN = false;
+function ssModeBody() {
+  return { enabled: $('#ssEnabled').checked, mode: $('#ssMode').value,
+    unknown_default: $('#ssUnknownDefault').value,
+    simplesender_low_threshold: $('#ssLowThreshold').value,
+    simplesender_private_default_low_threshold: $('#ssPrivateDefaultLow').value };
+}
 function showSimplesender(x) {
   if (!x) return;
+  SS_LAST = x;
   $('#ssEnabled').checked = !!x.enabled;
+  $('#ssMode').value = x.mode || 'system';
+  $('#ssUnknownDefault').value = x.unknown_default || 'reply_once';
+  $('#ssLowThreshold').value = x.low_threshold ?? 100;
+  $('#ssPrivateDefaultLow').value = x.private_default_low_threshold ?? 100;
+  $('#ssSystemBox').classList.toggle('hidden', !x.system_allowed);
+  $('#ssPrivateBox').classList.toggle('hidden', !x.private_allowed);
   $('#ssKey').value = '';
   $('#ssKey').placeholder = x.has_key ? '(saved — paste a new key to change it)' : 'paste the SimpleSender API key';
   const pick = $('#ssNumberPick');
@@ -1361,26 +1388,90 @@ function showSimplesender(x) {
   $('#ssPerSeg').value = cs.per_segment ?? 1;
   $('#ssMms').value = cs.mms_cost ?? 3;
   const cr = x.credits;
-  $('#ssState').textContent = !x.enabled ? 'Off — people do not see SimpleSender or credits.'
-    : x.ready ? 'On ✓' + (x.number ? ' People text ' + x.number + '.' : ' Pick the number people text below.')
-    : 'On, but no API key yet — paste it below.';
-  $('#ssState').className = 'state ' + (x.ready ? 'ok' : 'muted');
+  const modeWords = x.mode === 'private' ? 'private per user only'
+    : x.mode === 'both' ? 'both general + private per user' : 'system/general only';
+  const privReady = (x.private_users || []).filter(u => u.ready).length;
+  $('#ssState').textContent = !x.enabled ? 'Off — people do not see SimpleSender or credits. Mode when on: ' + modeWords + '.'
+    : 'On \u2713 ' + modeWords + '.'
+      + (x.system_allowed ? (x.system_ready ? ' General number ' + (x.number || '(SimpleSender default)') + '.' : ' General account needs its API key below.') : '')
+      + (x.private_allowed ? ' ' + privReady + ' private account(s) connected.' : '');
+  $('#ssState').className = 'state ' + (x.enabled && x.ready ? 'ok' : 'muted');
   $('#ssStatus').innerHTML =
-    `<span>SimpleSender credits left</span><b>${cr && cr.creditsRemaining !== undefined ? esc(String(cr.creditsRemaining)) : '— (test the key)'}</b>` +
+    `<span>System SimpleSender balance</span><b>${esc(x.balance_words || (cr && cr.creditsRemaining !== undefined ? cr.creditsRemaining + ' credits left' : '— (test the key)'))}</b>` +
     `<span>Last message in</span><b>${x.last_in ? when(x.last_in) : 'never'}</b>` +
     `<span>Last message out</span><b>${x.last_out ? when(x.last_out) : 'never'}</b>` +
     `<span>Last tested</span><b>${x.last_test ? when(x.last_test) : 'never'}</b>` +
     (x.last_error ? `<span>Last problem</span><b>${esc(x.last_error)}</b>` : '');
+  $('#ssLowNotice').innerHTML = x.low_notice && x.low_notice.active
+    ? `<p class="msg err">\u26a0 ${esc(x.low_notice.text)}</p>` : '';
+  renderSsPrivateUsers();
+}
+function renderSsPrivateUsers() {
+  const x = SS_LAST; if (!x || !$('#ssPrivateSeeUsers')) return;
+  const list = x.private_users || [];
+  $('#ssPrivateSeeUsers').textContent = (SS_PRIVATE_OPEN ? 'Hide users' : 'See users') + ' (' + list.length + ')';
+  $('#ssPrivateSeeUsers').setAttribute('aria-expanded', SS_PRIVATE_OPEN ? 'true' : 'false');
+  $('#ssPrivatePeople').classList.toggle('hidden', !SS_PRIVATE_OPEN);
+  if (!SS_PRIVATE_OPEN) return;
+  $('#ssPrivatePeople').innerHTML = list.length ? list.map(u => `
+    <div class="ssperson" data-ssprivate="${u.owner_id}">
+      <div class="sspersonhead"><span><b>${esc(u.label)}</b> <span class="muted small">${esc(u.phone || '')}</span></span>
+      <b>${u.admin_disabled ? 'disabled by admin' : u.ready ? 'connected \u2713' : esc(u.status || 'not connected')}</b></div>
+      <div class="muted small">Private number: <b>${esc(u.number || 'not picked yet')}</b> \u00b7 ${esc(u.balance_words || '')} \u00b7 key ${esc(u.masked_key || 'not saved')} \u00b7 ${u.allowlist_count || 0} allowed number(s) \u00b7 warn at ${esc(String(u.low_threshold ?? 100))}${u.low_notice && u.low_notice.active ? ' \u00b7 \u26a0 low credits' : ''}${u.last_error ? '<br>Last problem: ' + esc(u.last_error) : ''}</div>
+      <div class="row wrap">
+        <button type="button" data-ssprivtest>Test connection</button>
+        <button type="button" data-ssprivdisable>${u.admin_disabled ? 'Enable private' : 'Disable private'}</button>
+      </div>
+    </div>`).join('') : '<p class="muted small">No private SimpleSender accounts yet. Approved users connect their own key on their page under Connected accounts.</p>';
+  $$('#ssPrivatePeople [data-ssprivate]').forEach(row => {
+    const id = row.dataset.ssprivate;
+    const u = list.find(v => String(v.owner_id) === String(id));
+    row.querySelector('[data-ssprivtest]').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
+      try {
+        const r = await POST(`/api/simplesender/private/${id}/test`);
+        showSimplesender(r.simplesender);
+        const t = r.simplesender.test;
+        msg($('#ssPrivateMsg'), t.ok ? t.message : t.error, t.ok);
+        showResult(t.ok ? 'Private SimpleSender connected \u2713' : 'Private test failed', t.ok ? t.message : t.error, t.ok);
+      } catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('Private test failed', er.message, false); }
+    });
+    row.querySelector('[data-ssprivdisable]').onclick = (e) => busy(e.currentTarget, 'Saving\u2026', async () => {
+      try {
+        const r = await POST(`/api/simplesender/private/${id}/disable`, { disabled: !(u && u.admin_disabled) });
+        showSimplesender(r.simplesender);
+        const words = u && u.admin_disabled ? 'Private SimpleSender enabled again for that user.' : 'Private SimpleSender disabled for that user. Their key stays sealed; nothing sends or polls until you enable it.';
+        msg($('#ssPrivateMsg'), words, true); showResult('Saved \u2713', words, true); refreshOverview();
+      } catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('Could not save', er.message, false); }
+    });
+  });
 }
 async function loadSimplesender() {
   try { showSimplesender((await GET('/api/simplesender')).simplesender); } catch {}
   loadSsUsers();
 }
 $('#ssNumberPick').onchange = () => { if ($('#ssNumberPick').value) $('#ssNumber').value = $('#ssNumberPick').value; };
+$('#ssMode').onchange = () => {
+  const m = $('#ssMode').value;
+  $('#ssSystemBox').classList.toggle('hidden', m === 'private');
+  $('#ssPrivateBox').classList.toggle('hidden', m === 'system');
+  msg($('#ssModeMsg'), 'Press Save mode + warning levels to apply — people only see the option(s) you pick.', true);
+};
+$('#ssPrivateSeeUsers').onclick = () => { SS_PRIVATE_OPEN = !SS_PRIVATE_OPEN; renderSsPrivateUsers(); };
+$('#ssModeSave').onclick = (e) => busy(e.currentTarget, 'Saving\u2026', async () => {
+  try {
+    const r = await POST('/api/simplesender', ssModeBody());
+    showSimplesender(r.simplesender); loadSsUsers();
+    const words = 'Saved \u2713 SimpleSender is ' + (r.simplesender.enabled ? 'on' : 'off') + ' — ' +
+      (r.simplesender.mode === 'private' ? 'private per user only. Users see only their own private SimpleSender card; the general number and system credits are hidden.'
+        : r.simplesender.mode === 'both' ? 'both the general number and private per user. Users see both options.'
+        : 'system/general only. Users see the general number and their system credits; private cards are hidden.');
+    msg($('#ssModeMsg'), words, true); showResult('SimpleSender mode saved \u2713', words, true); refreshOverview();
+  } catch (er) { msg($('#ssModeMsg'), er.message); showResult('Could not save', er.message, false); }
+});
 $('#ssSave').onclick = (e) => busy(e.currentTarget, 'Saving + testing\u2026', async () => {
   const say = (t, ok) => msg($('#ssMsg'), t, ok);
   try {
-    const body = { enabled: $('#ssEnabled').checked, number: $('#ssNumber').value.trim() };
+    const body = { ...ssModeBody(), number: $('#ssNumber').value.trim() };
     if ($('#ssKey').value.trim()) body.api_key = $('#ssKey').value.trim();
     const r = await POST('/api/simplesender', body);
     showSimplesender(r.simplesender);
@@ -1408,7 +1499,8 @@ $('#ssSecretBtn').onclick = (e) => busy(e.currentTarget, 'Generating\u2026', asy
 $('#ssCreditsSave').onclick = (e) => busy(e.currentTarget, 'Saving\u2026', async () => {
   try {
     const r = await POST('/api/simplesender', { credits_default_start: $('#ssStart').value,
-      credits_per_segment: $('#ssPerSeg').value, credits_mms_cost: $('#ssMms').value });
+      credits_per_segment: $('#ssPerSeg').value, credits_mms_cost: $('#ssMms').value,
+      simplesender_low_threshold: $('#ssLowThreshold').value });
     showSimplesender(r.simplesender);
     msg($('#ssCreditsMsg'), 'Credit settings saved \u2713 Starting credits apply to people who have not started yet; top up one person under Credits per person below.', true);
   } catch (er) { msg($('#ssCreditsMsg'), er.message); showResult('Could not save', er.message, false); }

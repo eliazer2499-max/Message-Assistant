@@ -26,18 +26,19 @@ export function questionText(o) {
   return `Please confirm this order:\n• What: ${o.summary}\n• From: ${o.store || 'the provider'}\n• Price: ${o.price_text || '—'}\n• When / details: ${o.delivery_text || '—'}\n• Total: ${o.total_text || '—'}\n\nReply YES to place this order, or NO to cancel. Nothing is ordered or booked until you reply YES.`;
 }
 /** The assistant prepared everything and asks. Sends the exact question on their channel. */
-export function requestConfirmation(user, { summary, store = '', price = '', delivery = '', total = '', channel = 'text' } = {}) {
+export function requestConfirmation(user, { summary, store = '', price = '', delivery = '', total = '', channel = 'text', ss = null } = {}) {
   const s = clean(summary, 500);
   if (!s) throw bad('Say exactly what would be ordered.');
   if (!clean(total, 80)) throw bad('Give the total (price + delivery) so the person can confirm the real amount.');
   // a fresh question replaces an older unanswered one (price/item changed = fresh YES)
   run("UPDATE orders SET status='cancelled' WHERE user_id=? AND status='pending_confirmation'", user.id);
-  const r = run(`INSERT INTO orders(user_id, summary, store, price_text, delivery_text, total_text, status, created, expires)
-    VALUES(?,?,?,?,?,?,'pending_confirmation',?,?)`,
-    user.id, s, clean(store, 120), clean(price, 80), clean(delivery, 80), clean(total, 80), now(), now() + ORDER_TTL_MS);
+  const r = run(`INSERT INTO orders(user_id, summary, store, price_text, delivery_text, total_text, status, created, expires, ss_account_id, ss_to_phone, ss_from_number)
+    VALUES(?,?,?,?,?,?,'pending_confirmation',?,?,?,?,?)`,
+    user.id, s, clean(store, 120), clean(price, 80), clean(delivery, 80), clean(total, 80), now(), now() + ORDER_TTL_MS,
+    ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null);
   const o = get('SELECT * FROM orders WHERE id=?', Number(r.lastInsertRowid));
   const text = questionText(o);
-  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(channel) ? channel : 'text' });
+  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(channel) ? channel : 'text', ss });
   addMessage(user.id, 'assistant', text);
   audit('assistant', 'order.confirmation_asked', `#${o.id} for user ${user.id}: ${s.slice(0, 120)} — total ${o.total_text}`);
   return o;
@@ -56,14 +57,14 @@ export function decide(user, yes) {
   return get('SELECT * FROM orders WHERE id=?', o.id);
 }
 /** After checkout: record + tell the person in plain words (no links unless asked). */
-export function placed(user, orderId, confirmation, channel = 'text') {
+export function placed(user, orderId, confirmation, channel = 'text', ss = null) {
   const o = get('SELECT * FROM orders WHERE id=? AND user_id=?', Number(orderId), user.id);
   if (!o) throw bad('That order is not waiting.');
   if (o.status !== 'confirmed') throw bad(`That order is ${o.status.replace(/_/g, ' ')} — it can only be placed after the person replies YES.`);
   const detail = clean(confirmation, 600) || 'Order placed.';
   run("UPDATE orders SET status='placed', placed_at=?, confirmation_detail=? WHERE id=?", now(), detail, o.id);
   const text = `Your order is placed ✓\n• ${o.summary}\n• From: ${o.store || 'the provider'}\n• Total: ${o.total_text}\n• ${detail}`;
-  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(channel) ? channel : 'text' });
+  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(channel) ? channel : 'text', ss: ss || (o.ss_account_id !== null && o.ss_account_id !== undefined ? { accountId: Number(o.ss_account_id) || 0, toPhone: o.ss_to_phone || null, fromNumber: o.ss_from_number || null } : null) });
   addMessage(user.id, 'assistant', text);
   audit('assistant', 'order.placed', `#${o.id} for user ${user.id}: ${o.summary.slice(0, 120)} — total ${o.total_text}`);
   return get('SELECT * FROM orders WHERE id=?', o.id);

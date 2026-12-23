@@ -75,7 +75,7 @@ let running = 0;
 const runningUsers = new Set();
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-export function enqueueJob(userId, text, media = null, channel = 'text', chatId = null) {
+export function enqueueJob(userId, text, media = null, channel = 'text', chatId = null, ss = null) {
   const ch = ['whatsapp', 'web', 'simplesender'].includes(channel) ? channel : 'text';
   // 1.1.40 (FLS): "if I send 2 messages one after the other it could be a part of
   // the question, so I don't need always 2 answers." Messages in quick succession
@@ -84,8 +84,8 @@ export function enqueueJob(userId, text, media = null, channel = 'text', chatId 
   // A message arriving while the brain already works queues as the next turn and
   // is answered in context (history carries both), never a duplicate answer.
   if (cfg.batchMs > 0) {
-    const open = get("SELECT * FROM jobs WHERE user_id=? AND status='queued' AND channel=? AND COALESCE(chat_id,0)=COALESCE(?,0) ORDER BY id DESC LIMIT 1",
-      Number(userId), ch, chatId ? Number(chatId) : null);
+    const open = get("SELECT * FROM jobs WHERE user_id=? AND status='queued' AND channel=? AND COALESCE(chat_id,0)=COALESCE(?,0) AND COALESCE(ss_account_id,-1)=COALESCE(?,-1) AND COALESCE(ss_to_phone,'')=COALESCE(?,'') ORDER BY id DESC LIMIT 1",
+      Number(userId), ch, chatId ? Number(chatId) : null, ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null);
     if (open) {
       let mergedMedia = null;
       try { mergedMedia = open.media ? JSON.parse(open.media) : null; } catch {}
@@ -99,9 +99,10 @@ export function enqueueJob(userId, text, media = null, channel = 'text', chatId 
       return Number(open.id);
     }
   }
-  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel, chat_id, retry_at) VALUES(?, 'queued', ?, ?, ?, ?, ?, ?, ?)",
+  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel, chat_id, retry_at, ss_account_id, ss_to_phone, ss_from_number) VALUES(?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null,
-    now(), now(), ch, chatId ? Number(chatId) : null, cfg.batchMs > 0 ? now() + cfg.batchMs : 0);
+    now(), now(), ch, chatId ? Number(chatId) : null, cfg.batchMs > 0 ? now() + cfg.batchMs : 0,
+    ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null);
   if (cfg.batchMs > 0) setTimeout(pump, cfg.batchMs + 20).unref?.(); else setImmediate(pump);
   return Number(r.lastInsertRowid);
 }
@@ -149,7 +150,7 @@ export function systemPrompt(user) {
     `Think first, like a person: read their message again and be sure what they are actually asking; answer THAT — not a nearby question and not a canned reply. If their words could mean two different things and the difference matters, ask one short question instead of guessing. When they ask for something that can be shown or played — a picture, a song, a video, a file — send the thing itself in this chat (a picture as a picture, audio as a voice note); don't just describe it or talk about it. If you don't know something, say so plainly and offer the closest thing you can do.`,
     // 1.1.45 (FLS): "a brain to really think about it and what I need... like a real person"
     `Thinking brain — for anything creative or multi-step, work like a real person who cares: (1) understand what they really need and why (who is it for, what feeling, what must be in it), using the conversation and what you remember about them; (2) ask ONE short question only if it is truly ambiguous and guessing would waste their time — otherwise just make it; (3) plan the steps silently, then execute with your tools; (4) check the result before sending (did the tool succeed, does it match what they asked); (5) deliver naturally: a warm line about what you made, any plain limit, and one easy follow-up offer ("want it taller for status / different colors / shorter?"). Never a bare "Done.", never a flat refusal when a tool or a close alternative exists.`,
-    (imageEnabled() || videoEnabled()) ? `Making pictures and videos — you CAN, end-to-end, in this chat: ${imageEnabled() ? 'image_generate makes a picture (or edits a picture they sent) and sends it as the file itself. ' : ''}${videoEnabled() ? 'video_make makes a real video on our own canvas: you plan 3-6 scenes (caption | picture prompt | narration), the system draws and animates them with captions and a title, records a voiceover in their language, mixes generated background music under the voice, and sends the MP4 as the file itself. ' : ''}When they say "make/draw/generate a picture of X" or "make/create me a video of/about X", think first (style, composition, exact text, audience, feeling), then CALL the tool in this same turn — never answer "I can't make videos/pictures", never send them to an app or website, never just describe what it would look like. A follow-up like "make it blue / shorter / taller" edits the same idea from context. If a tool reports a plain failure, tell them that reason honestly and offer the closest alternative (another style, a picture instead of a video, try again shortly).` : '',
+    (imageEnabled() || videoEnabled()) ? `Making pictures and videos — you CAN, end-to-end, in this chat: ${imageEnabled() ? 'image_generate makes a picture (or edits a picture they sent) and sends it as the file itself. ' : ''}${videoEnabled() ? 'video_make makes a video with REAL motion scenes by default (each scene filmed as a generated motion clip, stitched with captions, a title, voiceover in their language and generated background music, MP4 sent as the file itself). Real clips cost money: the tool may send an approx-cost question and wait for their YES VIDEO — that is right, end that turn with one short line and never work around it. If the tool says no real-scene key is ready, tell them plainly (cheapest option + approx price from the tool result) and offer our canvas — animated drawn stills, NOT real motion; only call with style "canvas" when they say canvas/free/animated or accept that offer. Never pass canvas off as real scenes. ' : ''}When they say "make/draw/generate a picture of X" or "make/create me a video of/about X" or "real scenes", think first (style, composition, motion + camera per scene, exact text, audience, feeling), then CALL the tool in this same turn — never answer "I can't make videos/pictures", never send them to an app or website, never just describe what it would look like. A follow-up like "make it blue / shorter / taller / canvas" edits the same idea from context. If a tool reports a plain failure, tell them that reason honestly and offer the closest alternative (another style, canvas instead of real, a picture instead of a video, try again shortly).` : '',
     `Now: ${nowText} (${tz}).`,
     s.name ? `Their name: ${s.name}.` : (user.name && !/^\+?[\d\s().-]+$/.test(user.name) ? `Their name may be: ${user.name}.` : ''),
     s.language ? `Answer in ${s.language}.` : 'Answer in the language they write in.',
@@ -190,7 +191,10 @@ export async function runJob(j) {
   // 1.1.24: the answer goes back where the message came from (text, or their WhatsApp agent)
   const channel = ['whatsapp', 'simplesender'].includes(j.channel) ? j.channel : 'text';   // web replies still go by text, as before
   const chatId = resolveChatId(u.id, j.chat_id);   // 1.1.27: this conversation's history + replies
-  const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel, chatId });
+  // 1.1.46: exact SimpleSender route for this job (system general vs private owner)
+  const ss = channel === 'simplesender' && j.ss_account_id !== null && j.ss_account_id !== undefined
+    ? { accountId: Number(j.ss_account_id) || 0, toPhone: j.ss_to_phone || null, fromNumber: j.ss_from_number || null } : null;
+  const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel, chatId, ss });
   // 1.1.4: react to their message like a human would (🔍 for a search, 🎵 for a song…) — right away, before thinking.
   // 1.1.24: reactions are a Google Messages thing; on WhatsApp there is no reaction route, and an
   // emoji must never go as a separate message (standing rule), so WhatsApp jobs simply don't react.
@@ -199,7 +203,7 @@ export async function runJob(j) {
   const T = { queued_ms: now() - j.created, calls: [], tools: [], start: now() };
   const maxSteps = Math.max(2, Math.min(30, parseInt(setting('max_steps'), 10) || 12));
   const deadline = now() + Math.max(1, Math.min(30, parseInt(setting('job_minutes'), 10) || 6)) * 60000;
-  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel, chatId, toolsUsed: [] };   // 1.1.26: tools that message the person (secure vault link) use the same channel
+  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel, chatId, ss, toolsUsed: [] };   // 1.1.26: tools that message the person (secure vault link) use the same channel
   const items = toItems(history(u.id, Math.min(40, Math.max(24, parseInt(setting('history_messages'), 10) || 24)), null, chatId));   // 1.1.37: enough recent conversation to resolve follow-ups in context
   if (!items.length || items[items.length - 1].role !== 'user') items.push({ role: 'user', text: j.text });
   // the job's text is this turn's full wording (history holds the short shown form, e.g. "[Photo]" — the
@@ -316,7 +320,7 @@ export async function runJob(j) {
       && !ctx.toolsUsed.some(t => ['image_generate', 'video_make'].includes(t))) {
     audit('assistant', 'creative.refusal_replaced', `user ${u.id}: flat ${creative} refusal replaced with a making offer`);
     final = creative === 'video'
-      ? 'I can make that video for you right here — scenes, captions, voiceover and music, sent as the file itself. Tell me in one line what it should show and say (or just say "make it" and I will plan it from what you wrote), and I will create it now.'
+      ? 'I can make that video for you right here — real motion scenes when a video key is ready (I will show the approx cost and ask YES first), or our canvas animated scenes meanwhile; either way captions, voiceover and music, sent as the file itself. Tell me in one line what it should show and say (or just say "make it" and I will plan it from what you wrote), and I will create it now.'
       : 'I can make that picture for you right here and send it as the file itself. Tell me any style you like (photo, drawing, poster) or just say "make it" and I will create it from what you wrote.';
   }
   // 1.0.2: no pasted page code (a picture instead), and no second "reply YES" next to the one publish question
@@ -346,11 +350,11 @@ export async function runJob(j) {
   log('agent', `job ${j.id}: ${T.calls.length} AI call(s) ${ai} ms [${T.calls.map(c => c.ms).join(', ')}], ${T.tools.length} tool(s) ${tl} ms, waited ${T.queued_ms} ms in the queue, ${total} ms thinking${fast ? ' (plain chat: no tools)' : ''}`);
   run("UPDATE jobs SET status='done', result=?, updated=? WHERE id=?", (final || '(picture / question)').slice(0, 2000), now(), j.id);
   // order on the phone: the picture(s), the answer, the file(s), then the one publish question
-  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media, channel, chatId }); notePicSent(u.id, p.project); }
+  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media, channel, chatId, ss }); notePicSent(u.id, p.project); }
   for (const part of answerParts) reply(part);   // bare Done already replaced above — never sent as-is
-  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media, channel, chatId });
+  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media, channel, chatId, ss });
   for (const a of ctx.asks) {
     const r = SITES.requestById(a.id);
-    if (r && r.status === 'ask_user') await askUser(r, { picSent: ctx.pics.some(p => p.project === r.project), channel }).catch(e => log('agent', 'publish question failed:', e.message));
+    if (r && r.status === 'ask_user') await askUser(r, { picSent: ctx.pics.some(p => p.project === r.project), channel, ss }).catch(e => log('agent', 'publish question failed:', e.message));
   }
 }

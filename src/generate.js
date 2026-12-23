@@ -21,6 +21,7 @@ import { all, get, run, now, setting, setSetting, secret, setSecret, audit, log 
 import { cfg } from './config.js';
 import * as aikeys from './aikeys.js';
 import { cfGenerate, cfPlan, cfModelsFor, cfAddUsage, cfCost, cfBase, CF_AUTO } from './cloudflare.js';
+import { realProviderStatus, testRealKey, scenesMode, realOrder, maxClips, clipSeconds, confirmBeforeSpend, money } from './realvideo.js';   // 1.1.46 real motion scenes
 
 export const imageEnabled = () => setting('gen_image_enabled') !== '0';
 export const videoEnabled = () => setting('gen_video_enabled') !== '0';
@@ -35,6 +36,9 @@ function ensureJobs() {
   if (jobsReady) return; jobsReady = true;
   run(`CREATE TABLE IF NOT EXISTS gen_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, kind TEXT,
     status TEXT, stage TEXT, provider TEXT, detail TEXT, created INTEGER, updated INTEGER)`);
+  const cols = all('PRAGMA table_info(gen_jobs)').map(c => c.name);   // 1.1.46: real-scene clips + approx cost
+  if (!cols.includes('clips')) run('ALTER TABLE gen_jobs ADD COLUMN clips INTEGER DEFAULT 0');
+  if (!cols.includes('approx_cost')) run('ALTER TABLE gen_jobs ADD COLUMN approx_cost REAL');
 }
 export function startJob(userId, kind) {
   ensureJobs();
@@ -47,10 +51,12 @@ export function jobStage(id, stage, provider = '') {
   run('UPDATE gen_jobs SET stage=?, provider=CASE WHEN ?<>\'\' THEN ? ELSE provider END, updated=? WHERE id=?',
     String(stage).slice(0, 120), provider, provider, now(), id);
 }
-export function finishJob(id, ok, detail = '', provider = '') {
+export function finishJob(id, ok, detail = '', provider = '', extra = {}) {
   if (!id) return; ensureJobs();
-  run('UPDATE gen_jobs SET status=?, stage=?, detail=?, provider=CASE WHEN ?<>\'\' THEN ? ELSE provider END, updated=? WHERE id=?',
-    ok ? 'done' : 'failed', ok ? 'done' : 'failed', String(detail).slice(0, 300), provider, provider, now(), id);
+  run(`UPDATE gen_jobs SET status=?, stage=?, detail=?, provider=CASE WHEN ?<>'' THEN ? ELSE provider END,
+    clips=?, approx_cost=?, updated=? WHERE id=?`,
+    ok ? 'done' : 'failed', ok ? 'done' : 'failed', String(detail).slice(0, 300), provider, provider,
+    Number(extra.clips) || 0, extra.approx_cost == null ? null : Number(extra.approx_cost), now(), id);
 }
 export function genSummary() {
   ensureJobs();
@@ -61,9 +67,14 @@ export function genSummary() {
     LEFT JOIN users u ON u.id=g.user_id WHERE g.status='working' AND g.updated>? ORDER BY g.id DESC LIMIT 10`, now() - 15 * 60000);
   const recent = all(`SELECT g.id,g.kind,g.status,g.provider,g.detail,g.created,u.name,u.phone FROM gen_jobs g
     LEFT JOIN users u ON u.id=g.user_id WHERE g.status<>'working' ORDER BY g.id DESC LIMIT 8`);
+  const realToday = get(`SELECT COALESCE(SUM(clips),0) clips, COALESCE(SUM(approx_cost),0) cost FROM gen_jobs
+    WHERE created>=? AND kind='video' AND status='done'`, dayStart.getTime()) || {};
   return {
     image_enabled: imageEnabled(), video_enabled: videoEnabled(), order: providerOrder(),
-    today: { images: count('image', 'done'), videos: count('video', 'done'), failed: count('image', 'failed') + count('video', 'failed') },
+    scenes_mode: scenesMode(), real_order: realOrder(), real_providers: realProviderStatus(),
+    today: { images: count('image', 'done'), videos: count('video', 'done'), failed: count('image', 'failed') + count('video', 'failed'),
+      real_clips: Number(realToday.clips) || 0, approx_cost: Math.round((Number(realToday.cost) || 0) * 100) / 100,
+      approx_cost_words: money(Math.round((Number(realToday.cost) || 0) * 100) / 100) },
     active: active.map(r => ({ id: r.id, kind: r.kind, stage: r.stage, provider: r.provider || '', who: r.name || r.phone || '', seconds: Math.round((now() - r.created) / 1000) })),
     recent: recent.map(r => ({ id: r.id, kind: r.kind, status: r.status, provider: r.provider || '', detail: r.detail || '', who: r.name || r.phone || '', at: r.created })),
     providers: providerStatus(),
@@ -364,6 +375,7 @@ export async function saveGenKeys(b = {}, actor = 'admin') {
       const j = await r.json().catch(() => ({}));
       return 'ElevenLabs key works' + (j.subscription?.tier ? ' (' + j.subscription.tier + ' plan)' : '') + '.';
     }
+    if (kind === 'fal' || kind === 'replicate') return testRealKey(kind, key);   // 1.1.46: auth check only, never spends
     if (kind === 'openai_tts') {
       const r = await fetch(cfg.openaiTtsBase + '/models', { signal: AbortSignal.timeout(20000), headers: { Authorization: 'Bearer ' + key } });
       if (!r.ok) throw new Error('OpenAI did not accept that key (' + r.status + '). Check it and paste again — nothing was saved.');
@@ -375,7 +387,8 @@ export async function saveGenKeys(b = {}, actor = 'admin') {
     return 'Video provider saved. It is tried first for “make a video”; if it fails, our own canvas makes the video.';
   };
   for (const [field, secretName, kind] of [['elevenlabs_key', 'gen_elevenlabs_key', 'elevenlabs'],
-    ['openai_tts_key', 'gen_openai_tts_key', 'openai_tts'], ['video_provider_key', 'gen_video_provider_key', 'video']]) {
+    ['openai_tts_key', 'gen_openai_tts_key', 'openai_tts'], ['video_provider_key', 'gen_video_provider_key', 'video'],
+    ['fal_key', 'gen_fal_key', 'fal'], ['replicate_key', 'gen_replicate_key', 'replicate']]) {
     if (b[field] === undefined) continue;
     const v = String(b[field] || '').trim();
     if (!v) { setSecret(secretName, ''); out[field] = 'Removed.'; continue; }
@@ -383,7 +396,8 @@ export async function saveGenKeys(b = {}, actor = 'admin') {
     setSecret(secretName, v);
   }
   for (const k of ['gen_video_provider_url', 'gen_video_provider_model', 'gen_elevenlabs_voice', 'gen_elevenlabs_model',
-    'gen_openai_tts_model', 'gen_openai_tts_voice']) if (b[k] !== undefined) setSetting(k, String(b[k]).slice(0, 300));
+    'gen_openai_tts_model', 'gen_openai_tts_voice', 'gen_fal_model', 'gen_replicate_model', 'gen_gemini_video_model',
+    'gen_custom_clip_cost']) if (b[k] !== undefined) setSetting(k, String(b[k]).slice(0, 300));
   audit(actor, 'gen.keys_saved', Object.keys(out).join(',') || 'settings');
   return { results: out, status: genAdminStatus() };
 }
@@ -391,7 +405,12 @@ export function genAdminStatus() {
   return {
     image_enabled: imageEnabled(), video_enabled: videoEnabled(), order: providerOrder(), tts_order: ttsOrder(),
     providers: providerStatus(), tts: ttsStatus(),
-    keys: { elevenlabs: !!secret('gen_elevenlabs_key'), openai_tts: !!secret('gen_openai_tts_key'), video_provider: videoProviderReady() },
+    keys: { elevenlabs: !!secret('gen_elevenlabs_key'), openai_tts: !!secret('gen_openai_tts_key'), video_provider: videoProviderReady(),
+      fal: !!secret('gen_fal_key'), replicate: !!secret('gen_replicate_key') },
+    real_providers: realProviderStatus(), scenes_mode: scenesMode(), real_order: realOrder(),
+    real_max_clips: maxClips(), real_clip_seconds: clipSeconds(), real_confirm: confirmBeforeSpend(),
+    fal_model: setting('gen_fal_model'), replicate_model: setting('gen_replicate_model'),
+    gemini_video_model: setting('gen_gemini_video_model'), custom_clip_cost: setting('gen_custom_clip_cost'),
     video_provider_url: setting('gen_video_provider_url'), video_provider_model: setting('gen_video_provider_model'),
     elevenlabs_voice: setting('gen_elevenlabs_voice'), elevenlabs_model: setting('gen_elevenlabs_model'),
     openai_tts_model: setting('gen_openai_tts_model'), openai_tts_voice: setting('gen_openai_tts_voice'),

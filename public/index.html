@@ -278,7 +278,7 @@
         <button type="button" class="setmenuitem" data-setpage="brainCard"><span class="tileicon" aria-hidden="true">🧠</span><span class="setmenutext"><b>Brain</b><span>Whose AI keys answer people</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="genCard"><span class="tileicon" aria-hidden="true">🎬</span><span class="setmenutext"><b>Image &amp; video</b><span>Picture + video generator, voiceover keys, music</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="whatsappCard"><span class="tileicon" aria-hidden="true">💬</span><span class="setmenutext"><b>WhatsApp</b><span>People connect their own agent, contact icon</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
-        <button type="button" class="setmenuitem" data-setpage="simplesenderCard"><span class="tileicon" aria-hidden="true">✉️</span><span class="setmenutext"><b>SimpleSender</b><span>Texting number, API key, numbers, credits, webhook</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="simplesenderCard"><span class="tileicon" aria-hidden="true">✉️</span><span class="setmenutext"><b>SimpleSender</b><span>System/general + private per user, numbers, credits, allowlists, webhooks</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="emailCard"><span class="tileicon" aria-hidden="true">📧</span><span class="setmenutext"><b>Email</b><span>Outgoing mail for sign-in codes</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="googleCard"><span class="tileicon" aria-hidden="true">🔗</span><span class="setmenutext"><b>Google</b><span>Connect + sign in, the one-time key, setup values</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="setForm"><span class="tileicon" aria-hidden="true">🤖</span><span class="setmenutext"><b>Assistant</b><span>Name, texts, limits, browser, alerts, speed</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
@@ -375,47 +375,80 @@
         <p id="waMsg" class="msg"></p>
       </div>
       <div class="card hidden" id="simplesenderCard">
-        <h2>SimpleSender — texting number + credits</h2>
-        <p class="muted small">People text your SimpleSender number and chat with the same assistant — same person by phone number, same default chat, brain and history as text/WhatsApp/app. Replies go back by SimpleSender and use the person's <b>credits</b> (below). Pictures go as MMS; voice notes/files cannot go on this number, so the person is told in plain words (never a link). Off: people never hear about SimpleSender or credits.</p>
+        <h2>SimpleSender — system/general + private per user</h2>
+        <p class="muted small">Two ways people can text the assistant on SimpleSender — <b>you choose which ones exist</b>, and people only ever see the option(s) you allow:</p>
+        <p class="muted small"><b>System / general:</b> your SimpleSender account + dedicated number below. A person's phone number is linked to their account, they text the general number, and replies use their <b>system credits</b> (starting credits + pricing below).<br>
+        <b>Private per user:</b> each user connects <b>their own</b> SimpleSender account + number on their own page (key sealed, tested on entry). They keep an allowed list of numbers that may text their private number; replies come from their number on their key, and <b>their SimpleSender credits are the limit — no system credits are deducted</b>. Allowed numbers with an account keep their own history; others are guests under the owner with separate history per number.</p>
         <p id="ssState" class="state"></p>
         <label class="check"><input type="checkbox" id="ssEnabled"> SimpleSender texting is on</label>
-        <label>API key<input id="ssKey" type="password" autocomplete="off" placeholder="paste the SimpleSender API key"></label>
-        <p class="muted small">From your SimpleSender developer page. The key is stored sealed, never shown again, and <b>tested as soon as you save it</b> — you see right away whether it works, with the credits left there.</p>
-        <h3>Numbers</h3>
-        <div id="ssNumbers" class="ssnumbers"><p class="muted small">No numbers yet — save and test the API key and your SimpleSender numbers show here.</p></div>
-        <label>Number people text (dedicated number)
-          <select id="ssNumberPick"><option value="">SimpleSender default</option></select></label>
-        <label>…or type a number<input id="ssNumber" placeholder="+1 800 555 0100" autocomplete="off"></label>
-        <div class="row wrap"><button class="primary" id="ssSave" type="button">Save + test the key</button><button id="ssTest" type="button">Test connection</button></div>
-        <p id="ssMsg" class="msg"></p>
-        <div id="ssStatus" class="kv"></div>
-        <h3>Receiving messages (webhook)</h3>
-        <p class="muted small">In SimpleSender's dashboard → Webhook settings, paste this address so incoming texts reach the assistant right away:</p>
-        <div class="copyrows"><div class="copyrow"><span>Webhook URL</span><code id="ssWebhookUrl">…</code><button type="button" class="small" data-copy="ssWebhookUrl">Copy</button></div></div>
-        <p class="muted small">If SimpleSender lets you add a secret/header, generate one here and paste it there too (header <code>x-webhook-secret</code>). A webhook carrying the wrong secret is refused; one with no secret is still accepted and flagged in Activity, so texting cannot break silently. Even without the webhook, the server checks SimpleSender for new messages every 30 seconds.</p>
-        <div class="row wrap"><button id="ssSecretBtn" type="button">Generate webhook secret</button></div>
-        <p class="muted small" id="ssSecretWords"></p>
-        <h3>Credits (SimpleSender only)</h3>
-        <p class="muted small">Each text segment in <b>and</b> out costs credits (a short English text = 1 segment; long or emoji/Hebrew texts = more segments). A picture costs the flat MMS amount. Texting <b>BALANCE</b> is free. A message that crosses zero is still answered; after that, no service until you top the person up below (<b>Credits per person</b>) or in <b>People → that person → Settings</b>. Your own admin number never uses credits. Google Messages / WhatsApp / app chat never cost credits.</p>
-        <div class="fieldgrid">
-          <label>Starting credits (each person, once)<input id="ssStart" inputmode="decimal"></label>
-          <label>Credits per segment (in + out)<input id="ssPerSeg" inputmode="decimal"></label>
-          <label>Picture (MMS) cost<input id="ssMms" inputmode="decimal"></label>
-        </div>
-        <div class="row"><button class="primary" id="ssCreditsSave" type="button">Save credit settings</button></div>
-        <p id="ssCreditsMsg" class="msg"></p>
-        <h3>Credits per person</h3>
-        <p class="muted small">See each person's balance and add or set credits here — the same balances as in People.</p>
-        <button type="button" id="ssSeeUsers" aria-expanded="false">See users (0)</button>
-        <div id="ssPeople" class="hidden"></div>
-        <p id="ssPeopleMsg" class="msg"></p>
-        <h3>Where login PINs come from</h3>
-        <label>Login PINs come from
-          <select data-s="otp_source">
-            <option value="google">Google Messages (the paired phone)</option>
-            <option value="simplesender">SimpleSender number (the number people text)</option>
+        <label>Who may use SimpleSender?
+          <select id="ssMode">
+            <option value="system">System / general account + number only</option>
+            <option value="private">Private per user only (each user's own account + number)</option>
+            <option value="both">Both — general number and private per user</option>
           </select></label>
-        <p class="muted small">This covers every login PIN: people signing in, the admin texted PIN, and phone-number verification. Pick <b>SimpleSender number</b> and the PIN arrives <b>from the same number people text</b> to chat with the assistant. If SimpleSender cannot send, the PIN falls back to Google Messages and Activity says so — a code is never lost silently. Login PINs never use a person's credits. Saved with the Save button at the top.</p>
+        <div class="row wrap"><button class="primary" id="ssModeSave" type="button">Save mode + warning levels</button></div>
+        <p id="ssModeMsg" class="msg"></p>
+        <div id="ssSystemBox">
+          <h3>System / general account</h3>
+          <p class="muted small">People text this number and chat with the same assistant — same person by phone number, same default chat, brain and history as text/WhatsApp/app. Pictures go as MMS; voice notes/files cannot go on this number, so the person is told in plain words (never a link).</p>
+          <label>API key<input id="ssKey" type="password" autocomplete="off" placeholder="paste the SimpleSender API key"></label>
+          <p class="muted small">From your SimpleSender developer page. The key is stored sealed, never shown again, and <b>tested as soon as you save it</b> — you see right away whether it works, with the credits left there.</p>
+          <h3>Numbers</h3>
+          <div id="ssNumbers" class="ssnumbers"><p class="muted small">No numbers yet — save and test the API key and your SimpleSender numbers show here.</p></div>
+          <label>Number people text (dedicated number)
+            <select id="ssNumberPick"><option value="">SimpleSender default</option></select></label>
+          <label>…or type a number<input id="ssNumber" placeholder="+1 800 555 0100" autocomplete="off"></label>
+          <div class="row wrap"><button class="primary" id="ssSave" type="button">Save + test the key</button><button id="ssTest" type="button">Test connection</button></div>
+          <p id="ssMsg" class="msg"></p>
+          <div id="ssStatus" class="kv"></div>
+          <div id="ssLowNotice"></div>
+          <label>Warn me when system SimpleSender credits/balance reach<input id="ssLowThreshold" inputmode="decimal" placeholder="100 (0 = off)"></label>
+          <p class="muted small">Checked on test, polling and sending. You are warned <b>once</b> when it crosses this level (dashboard + text/WhatsApp as available), and the warning re-arms after you top back up above it. Saved with <b>Save mode + warning levels</b> above or the credit settings below.</p>
+          <h3>Receiving messages (webhook)</h3>
+          <p class="muted small">In SimpleSender's dashboard → Webhook settings, paste this address so incoming texts to the <b>general</b> number reach the assistant right away:</p>
+          <div class="copyrows"><div class="copyrow"><span>Webhook URL</span><code id="ssWebhookUrl">…</code><button type="button" class="small" data-copy="ssWebhookUrl">Copy</button></div></div>
+          <p class="muted small">If SimpleSender lets you add a secret/header, generate one here and paste it there too (header <code>x-webhook-secret</code>). A webhook carrying the wrong secret is refused; one with no secret is still accepted and flagged in Activity, so texting cannot break silently. Even without the webhook, the server checks SimpleSender for new messages every 30 seconds.</p>
+          <div class="row wrap"><button id="ssSecretBtn" type="button">Generate webhook secret</button></div>
+          <p class="muted small" id="ssSecretWords"></p>
+          <h3>Credits (system/general number only)</h3>
+          <p class="muted small">Each text segment in <b>and</b> out costs credits (a short English text = 1 segment; long or emoji/Hebrew texts = more segments). A picture costs the flat MMS amount. Texting <b>BALANCE</b> is free. A message that crosses zero is still answered; after that, no service until you top the person up below (<b>Credits per person</b>) or in <b>People → that person → Settings</b>. Your own admin number never uses credits. Google Messages / WhatsApp / app chat / private SimpleSender numbers never cost system credits.</p>
+          <div class="fieldgrid">
+            <label>Starting credits (each person, once)<input id="ssStart" inputmode="decimal"></label>
+            <label>Credits per segment (in + out)<input id="ssPerSeg" inputmode="decimal"></label>
+            <label>Picture (MMS) cost<input id="ssMms" inputmode="decimal"></label>
+          </div>
+          <div class="row"><button class="primary" id="ssCreditsSave" type="button">Save credit settings</button></div>
+          <p id="ssCreditsMsg" class="msg"></p>
+          <h3>Credits per person</h3>
+          <p class="muted small">See each person's balance and add or set credits here — the same balances as in People.</p>
+          <button type="button" id="ssSeeUsers" aria-expanded="false">See users (0)</button>
+          <div id="ssPeople" class="hidden"></div>
+          <p id="ssPeopleMsg" class="msg"></p>
+          <h3>Where login PINs come from</h3>
+          <label>Login PINs come from
+            <select data-s="otp_source">
+              <option value="google">Google Messages (the paired phone)</option>
+              <option value="simplesender">SimpleSender system/general number</option>
+            </select></label>
+          <p class="muted small">Login PINs only ever use the <b>system/general</b> number — never a user's private key. If SimpleSender cannot send, the PIN falls back to Google Messages and Activity says so — a code is never lost silently. Login PINs never use a person's credits. Saved with the Save button at the top.</p>
+        </div>
+        <div id="ssPrivateBox">
+          <h3>Private per user</h3>
+          <p class="muted small">Each approved user gets a <b>SimpleSender</b> card under <b>Connected accounts</b> on their own page: paste their own API key (sealed, tested on entry, never shown back), see their balance + dedicated numbers, pick their number, set their low-credit warning level, copy their private webhook URL, and add/remove allowed numbers. Incoming texts route by that dedicated number (webhook + polling on their key); replies go from their number. You can see and disable each private account below — keys stay masked (last 4 only).</p>
+          <label>Unknown number texts a private number
+            <select id="ssUnknownDefault">
+              <option value="reply_once">One plain “not on the allowed list” reply (at most once a day)</option>
+              <option value="silence">Silence — no reply</option>
+              <option value="owner_choice">Owner chooses on their own page</option>
+            </select></label>
+          <label>Starting low-credit warning level for a new private account<input id="ssPrivateDefaultLow" inputmode="decimal" placeholder="100 (0 = off; owner can change theirs)"></label>
+          <p class="muted small">Saved with <b>Save mode + warning levels</b> at the top. A private owner is warned once when their SimpleSender credits/balance cross their level (in-app notice + WhatsApp/web/text as available), re-armed when they top back up. Checked on test, polling and sending.</p>
+          <h3>Private SimpleSender users</h3>
+          <button type="button" id="ssPrivateSeeUsers" aria-expanded="false">See users (0)</button>
+          <div id="ssPrivatePeople" class="hidden"></div>
+          <p id="ssPrivateMsg" class="msg"></p>
+        </div>
       </div>
       <div class="card hidden" id="emailCard">
         <h2>Email — outgoing mail</h2>
@@ -636,9 +669,9 @@
       </div>
       <div class="card hidden" id="genCard">
         <h2>Image &amp; video generator</h2>
-        <p class="muted small">People can say <b>“make a picture of…”</b> or <b>“create me a video about…”</b> and get the file itself in the chat (saved in their My Stuff). Pictures use the regular API tokens, tried in order. Videos are made on <b>our own canvas</b> on this server: the brain plans scenes, the picture routes draw them, then they are animated with captions, a title, a voiceover and generated background music — no paid video service needed.</p>
+        <p class="muted small">People can say <b>“make a picture of…”</b> or <b>“create me a video about…”</b> and get the file itself in the chat (saved in their My Stuff). Pictures use the regular API tokens, tried in order. Videos use <b>real motion scenes</b> when a real-video key below is ready (each scene filmed as a generated motion clip, stitched with captions, a title, voiceover and generated background music). There is <b>no free real-motion route</b> on the regular tokens — every real clip costs a little, so the person sees the approx cost and replies YES before anything is spent. Our own <b>canvas</b> (animated drawn stills) is the free fallback and is always labelled as not real motion.</p>
         <label class="check"><input type="checkbox" data-s="gen_image_enabled"> Picture generator on</label>
-        <label class="check"><input type="checkbox" data-s="gen_video_enabled"> Video generator (own canvas) on</label>
+        <label class="check"><input type="checkbox" data-s="gen_video_enabled"> Video generator (real scenes + canvas fallback) on</label>
         <h3>Picture routes — tried in this order</h3>
         <div id="genProviders" class="kv"></div>
         <label>Provider order (comma separated)<input data-s="gen_provider_order" placeholder="cloudflare,gemini,openai,pollinations"></label>
@@ -662,11 +695,36 @@
         <div class="row"><label>ElevenLabs voice ID<input id="genElevenVoice" placeholder="blank = default voice"></label><label>ElevenLabs model<input id="genElevenModel" placeholder="eleven_multilingual_v2"></label></div>
         <label>OpenAI TTS API key<input id="genOpenaiKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
         <div class="row"><label>OpenAI TTS model<input id="genOpenaiModel" placeholder="gpt-4o-mini-tts"></label><label>OpenAI voice<input id="genOpenaiVoice" placeholder="alloy"></label></div>
-        <h3>Real AI-video provider (optional)</h3>
-        <p class="muted small">True AI video services are paid. If you ever get a key for one, save it here and it is tried first for “make a video”; if it fails, our own canvas makes the video anyway. The address must accept a POST of {model, prompt, duration_seconds, aspect_ratio} with your key as Bearer and answer with an MP4, a video_url, or a status_url to poll.</p>
+        <h3>Real motion scenes (paid per clip — approx prices, checked Dec 2026)</h3>
+        <p class="muted small"><b>Real scenes</b> = true generated motion, not animated stills. Honest fact: <b>no free real-motion API exists</b> on the regular tokens — Google video has no free tier (your Gemini key works only with billing on that Google project, ≈ $0.07/second), Cloudflare has no video model, Pollinations video is paid-credit alpha. Cheapest good route: <b>fal.ai Wan 2.2 Turbo ≈ $0.10 per clip</b> at 720p ($0.05 at 480p), so a 4-scene video ≈ $0.40. Keys are tested on entry <b>without spending</b> and saved sealed. Cost guards below: most clips per video + the person confirms the approx cost with YES VIDEO before anything is spent.</p>
+        <div id="genRealProviders" class="kv"></div>
+        <label>Scenes mode<select data-s="gen_video_scenes"><option value="real_first">Real scenes first (canvas only as labelled fallback / when asked)</option><option value="real_only">Real scenes only (no canvas fallback)</option><option value="canvas_only">Canvas only (animated stills, free)</option></select></label>
+        <label>Real-scene provider order (comma separated)<input data-s="gen_real_video_order" placeholder="fal,gemini,replicate,custom"></label>
+        <div class="row">
+          <label>Most real clips in one video (cost guard)<input data-s="gen_real_max_clips" inputmode="numeric"></label>
+          <label>Seconds per real clip<input data-s="gen_real_clip_seconds" inputmode="numeric"></label>
+          <label>Real clip quality<select data-s="gen_real_resolution"><option value="480p">480p (cheapest)</option><option value="720p">720p</option><option value="1080p">1080p</option></select></label>
+        </div>
+        <label class="check"><input type="checkbox" data-s="gen_real_confirm"> Ask the person YES with the approx cost before spending (recommended)</label>
+        <label class="check"><input type="checkbox" data-s="gen_canvas_fallback"> If the real provider fails, make the canvas version instead (told plainly it is not real motion)</label>
+        <label class="check"><input type="checkbox" data-s="gen_real_scene_image"> Draw a scene picture first and animate it (image-to-video, steadier scenes) where the provider supports it</label>
+        <h3>fal.ai key — cheapest real scenes (≈ $0.10/clip)</h3>
+        <p class="muted small">Get it: fal.ai → sign in → add a little prepaid credit → Dashboard → API keys → create key → paste here. Model can be changed (e.g. an LTX or Kling endpoint id from fal.ai/models).</p>
+        <label>fal.ai API key<input id="genFalKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
+        <label>fal model / endpoint<input id="genFalModel" placeholder="fal-ai/wan/v2.2-a14b/text-to-video/turbo"></label>
+        <h3>Google Gemini video — your existing Gemini key (needs billing)</h3>
+        <p class="muted small">No new key: the regular Gemini key above is used, but Google video is paid-only — turn on billing for that Google project in Google AI Studio / Google Cloud, or it answers “limit 0”. Model: Gemini Omni Flash (Veo preview ids were retired 2026-10-22; a veo-* model name still works here if Google offers it on your project).</p>
+        <label>Gemini video model<input id="genGeminiVideoModel" placeholder="gemini-omni-1.2-flash"></label>
+        <h3>Replicate key — Wan (≈ $0.05/clip at 480p)</h3>
+        <p class="muted small">Get it: replicate.com → sign in → add prepaid credit → Account → API tokens → paste here.</p>
+        <label>Replicate API token<input id="genReplicateKey" type="password" autocomplete="off" placeholder="paste token — blank keeps the saved one"></label>
+        <label>Replicate model<input id="genReplicateModel" placeholder="wan-video/wan-2.2-t2v-fast"></label>
+        <h3>Custom video endpoint (optional)</h3>
+        <p class="muted small">Any HTTPS endpoint that accepts a POST of {model, prompt, duration_seconds, aspect_ratio, image?} with your key as Bearer and answers an MP4, a video_url, or a status_url to poll — called once per scene.</p>
         <label>Provider address (https://…)<input id="genVideoUrl" placeholder="https://…"></label>
-        <div class="row"><label>Model<input id="genVideoModel" placeholder="provider model name"></label><label>API key<input id="genVideoKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label></div>
-        <div class="row wrap"><button type="button" class="primary" id="genKeysSave">Test &amp; save voice/video keys</button></div>
+        <div class="row"><label>Model<input id="genVideoModel" placeholder="provider model name"></label><label>Approx $ per clip<input id="genCustomCost" inputmode="decimal" placeholder="e.g. 0.20 — blank = unknown, said so"></label></div>
+        <label>API key<input id="genVideoKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
+        <div class="row wrap"><button type="button" class="primary" id="genKeysSave">Test &amp; save voice + real-scene keys</button></div>
         <p id="genKeysMsg" class="msg"></p>
         <p class="muted small">Switches and defaults above save with the Save button at the top. Keys save with their own button (each key is tested first — a dead key is never saved silently). Live making jobs and counts are in Usage monitor → Image &amp; video making.</p>
       </div>

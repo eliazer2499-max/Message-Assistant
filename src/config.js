@@ -25,6 +25,10 @@ export const cfg = {
   pollinationsBase: (env.MSA_POLLINATIONS_BASE || 'https://image.pollinations.ai').replace(/\/+$/, ''),  // 1.1.45 free image fallback (test override)
   elevenlabsBase: (env.MSA_ELEVENLABS_BASE || 'https://api.elevenlabs.io').replace(/\/+$/, ''),  // 1.1.45 external TTS (test override)
   openaiTtsBase: (env.MSA_OPENAI_TTS_BASE || 'https://api.openai.com/v1').replace(/\/+$/, ''),  // 1.1.45 external TTS (test override)
+  falBase: (env.MSA_FAL_BASE || 'https://queue.fal.run').replace(/\/+$/, ''),        // 1.1.46 real-motion video (test override)
+  replicateBase: (env.MSA_REPLICATE_BASE || 'https://api.replicate.com/v1').replace(/\/+$/, ''),  // 1.1.46 (test override)
+  realVideoPollMs: int(env.MSA_REAL_VIDEO_POLL_MS, 8000),  // 1.1.46: how often a real-scene job is checked
+  realVideoTimeoutMs: int(env.MSA_REAL_VIDEO_TIMEOUT_MS, 600000),
   searchBase: env.MSA_SEARCH_BASE || '',          // test override for web_search
   newsBase: env.MSA_NEWS_BASE || '',              // test override for latest_news (Google News RSS)
   ytdlp: env.MSA_YTDLP || '',                     // yt-dlp binary for youtube_audio (blank = find it)
