@@ -33,7 +33,8 @@ import { handleWebText } from './router.js';
 import * as CHATS from './chats.js';   // 1.1.27: multiple chats per person
 import * as SS from './simplesender.js';   // 1.1.31: SimpleSender texting + credits
 import * as MAIL from './mail.js';         // 1.1.31: outgoing email
-import * as CREDITS from './credits.js';   // 1.1.31: per-person credits
+import * as CREDITS from './credits.js';
+import * as GEN from './generate.js';   // 1.1.45 image + video generator   // 1.1.31: per-person credits
 
 let CH = null;
 const PUBLIC = path.join(APP_DIR, 'public');
@@ -42,7 +43,8 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled', 'whatsapp_contact_icon',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
-  'vault_enabled', 'vault_card_enabled', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source'];   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
+  'vault_enabled', 'vault_card_enabled', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
+  'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order'];   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -183,6 +185,10 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
   // people can sign in, must refuse with a clear message and change nothing.
   if (b.brain_key_policy !== undefined && !['system', 'own', 'both'].includes(String(b.brain_key_policy)))
     throw Object.assign(new Error('Unknown choice for whose AI keys answer'), { status: 400 });
+  if (b.gen_video_aspect !== undefined && !['16:9', '9:16', '1:1'].includes(String(b.gen_video_aspect)))
+    throw Object.assign(new Error('Video shape must be 16:9, 9:16 or 1:1.'), { status: 400 });
+  if (b.gen_video_seconds !== undefined && !(Number(b.gen_video_seconds) >= 6 && Number(b.gen_video_seconds) <= 90))
+    throw Object.assign(new Error('Video length must be between 6 and 90 seconds.'), { status: 400 });
   if (b.otp_source !== undefined && !['google', 'simplesender'].includes(String(b.otp_source)))
     throw Object.assign(new Error('Pick where login PINs are sent: Google Messages or SimpleSender.'), { status: 400 });
   if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled', 'email_login_enabled'].some(k => b[k] !== undefined)) {
@@ -363,6 +369,10 @@ on('GET', /^\/api\/bulk$/, async () => ({ recent: BULK.recent(10) }));
 on('GET', /^\/api\/analytics$/, async (req, { url }) => ANALYTICS.analytics(url.searchParams.get('range') || '7'));
 // 1.1.44: live monitor — accounts, tasks now, CPU/server, global brain, usage today
 on('GET', /^\/api\/monitor$/, async () => MONITOR.monitor({ messages: messagesStatus(), browser: B.stats() }));
+// 1.1.45: Image & Video generator — provider status, external voice/video keys (tested on entry), route test
+on('GET', /^\/api\/generate$/, async () => ({ generate: GEN.genAdminStatus() }));
+on('POST', /^\/api\/generate\/keys$/, async (req, { b }) => { const r = await GEN.saveGenKeys(b || {}, 'admin'); return { generate: r.status, results: r.results }; });
+on('POST', /^\/api\/generate\/test$/, async () => ({ test: await GEN.testPictureRoutes('admin'), generate: GEN.genAdminStatus() }));
 on('POST', /^\/api\/security\/unblock$/, async (req, { b }) => SECURITY.unblock(String(b.ip || ''), 'admin'));   // 1.1.44
 on('GET', /^\/api\/terms$/, async () => TERMS.current());
 on('POST', /^\/api\/terms$/, async (req, { b }) => TERMS.publish(b || {}, 'admin'));

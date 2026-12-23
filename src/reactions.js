@@ -4,6 +4,7 @@
 // the answer is even written. Plain chat gets no reaction (a human doesn't react to everything either).
 const RULES = [
   [/thank|\btoda\b|🙏/i, '❤️'],
+  [/\b(make|create|generate|edit)\b[^.?!]{0,40}\b(video|movie|clip|reel)\b|סרטון/i, '🎬'],   // 1.1.45
   [/song|music|youtube|video|play (me|the|a)|listen|shiur|lecture|niggun|album/i, '🎵'],
   [/\b(look|search|find|check|google)\b|look up|what(’|')?s|what is|who is|when (is|does|did)|where (is|can)|how (much|many|long|far)/i, '🔍'],   // nouns alone (weather/news/price) don't count — a statement about the weather is just chat; a question still lands here via what's/how, or via the trailing-? rule
   [/remind|alarm|wake me|at \d{1,2}(:\d{2})?\s*(am|pm)|tomorrow at/i, '⏰'],

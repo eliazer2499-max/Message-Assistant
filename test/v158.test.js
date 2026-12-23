@@ -48,7 +48,7 @@ db.run("INSERT INTO jobs(user_id, status, text, channel, created, updated, timin
   alice, t - 3600000, t - 3590000, JSON.stringify({ calls: [
     { ms: 900, key: 'Gemini main', key_id: sysKey.id, own: false, tokens_in: 10000, tokens_out: 500, tokens_total: 10500, tokens_estimated: false },
     { ms: 700, key: 'Alice own', key_id: ownKey.id, own: true, tokens_in: 2000, tokens_out: 200, tokens_total: 2200, tokens_estimated: true }] }));
-db.run("INSERT INTO outbox(user_id, text, kind, channel, status, created, media) VALUES(?, 'x', 'reply', 'whatsapp', 'queued', ?, 'tok')", alice, t - 5000);
+db.run("INSERT INTO outbox(user_id, text, kind, channel, status, created, media) VALUES(?, 'x', 'reply', 'simplesender', 'queued', ?, 'tok')", alice, t - 5000);   // 1.1.45: simplesender off = row stays queued (whatsapp sender raced the assert)
 db.run("INSERT INTO outbox(user_id, text, kind, channel, status, created, sent_at) VALUES(?, 'x', 'reply', 'whatsapp', 'sent', ?, ?)", alice, t - 60000, t - 59000);
 db.run('INSERT INTO reminders(user_id, text, due, active, created) VALUES(?,?,?,?,?)', bob, 'call the bank', t + 3600000, 1, t);
 db.run("INSERT INTO orders(user_id, summary, store, total_text, status, created, expires) VALUES(?, 'Taxi Tzfat to Jerusalem', 'Tzfat Taxi', '650 NIS', 'pending_confirmation', ?, ?)",

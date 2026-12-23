@@ -8,6 +8,8 @@ import { addUsage, setUserSettings, userSettings } from '../users.js';
 import * as B from '../browser.js';
 import { SITE_TOOLS } from './sites.js';
 import { MEDIA_TOOLS } from './media.js';
+import { GEN_TOOLS } from './generate.js';   // 1.1.45 image + video generator
+import { imageEnabled, videoEnabled } from '../generate.js';
 import * as VAULT from '../vault.js';
 import { allowed as sitesAllowed, saveMedia } from '../sites.js';
 import { userById } from '../users.js';
@@ -411,6 +413,7 @@ export const TOOLS = [
 ];
 TOOLS.push(...SITE_TOOLS);     // 1.0.2
 TOOLS.push(...MEDIA_TOOLS);    // 1.1.1: extract audio from a video, media info (ffmpeg on the server)
+TOOLS.push(...GEN_TOOLS);      // 1.1.45: image_generate + video_make (own canvas)
 // 1.1.4: the secure vault — names only for the brain; browser_login fills the password in server-side.
 TOOLS.push(
   { name: 'vault_list', vault: true, description: 'List what THIS person keeps in their secure vault (their own page → Secure vault): logins, API tokens and secrets for any accounts (e.g. Cloudflare). You see labels only — never the secrets themselves.', params: {},
@@ -608,6 +611,7 @@ export function declarations(list = TOOLS, user = null) {
   const vault = VAULT.vaultEnabled();
   const googleLogin = user ? INTEG.googleLoginForSites(user) : false;
   return list.filter(t => (!t.browser || setting('browser_enabled') === '1') && (!t.site || sites) && (!t.google || google)
+    && (t.gen !== 'image' || imageEnabled()) && (t.gen !== 'video' || videoEnabled())
     && (!t.vault || vault) && (!t.googleLogin || googleLogin)).map(t => ({ name: t.name, description: t.description, parameters: { type: 'object', properties: t.params || {}, required: t.required || [] } }));
 }
 export async function execTool(name, args, ctx) {

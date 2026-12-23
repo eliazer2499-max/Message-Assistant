@@ -630,9 +630,9 @@ export function removeUserKey(userId, id) {
   return { ok: true };
 }
 /** Gemini keys for picture creation: tagged "Pictures" first, then the other Gemini keys; free ones before resting ones. */
-export function geminiKeys() {
+export function geminiKeys(userId = 0) {   // 1.1.45: a person's own keys count too (policy-aware)
   const t = now();
-  const rows = usableKeys({ use: 'pictures' }).filter(r => r.kind === 'gemini');
+  const rows = usableKeys({ use: 'pictures', userId }).filter(r => r.kind === 'gemini');
   const free = (r) => !(r.cool_until > t) && !r.problem;
   const noPic = (r) => freshCaps(r)?.pictures === false;          // 2.3.2: Test showed this key can't reach the picture model
   return [...rows.filter(r => free(r) && !noPic(r)), ...rows.filter(r => !free(r) && !noPic(r)), ...rows.filter(r => noPic(r))].map(r => ({ id: r.id, name: r.name, key: keyValue(r.id), tagged: r.tagged }));
@@ -641,10 +641,10 @@ export function geminiKeys() {
  * 2.3.10: other keys that may make pictures: active, not Gemini, ticked "Pictures" by him, and their Test showed
  * the model can (or probably can). In his order; free ones before resting ones.
  */
-export function otherPictureKeys() {
+export function otherPictureKeys(userId = 0) {   // 1.1.45: own keys too
   const t = now();
   // 2.3.11: a Cloudflare key ticked "Pictures" is used unless its last Test failed (it is free, and made for pictures)
-  const rows = usableKeys({ use: 'pictures' }).filter(r => r.kind !== 'gemini' && r.tagged && (useSupport(r).pictures.ok === true || (r.kind === 'cloudflare' && useSupport(r).pictures.ok !== false)));
+  const rows = usableKeys({ use: 'pictures', userId }).filter(r => r.kind !== 'gemini' && r.tagged && (useSupport(r).pictures.ok === true || (r.kind === 'cloudflare' && useSupport(r).pictures.ok !== false)));
   const free = (r) => !(r.cool_until > t) && !r.problem;
   return [...rows.filter(free), ...rows.filter(r => !free(r))].map(r => ({ id: r.id, name: r.name, kind: r.kind, key: keyValue(r.id), base_url: r.base_url, model: r.kind === 'cloudflare' ? effModel(r) : r.model,
     pictures_via: freshCaps(r)?.pictures_via || 'images', guess: !!freshCaps(r)?.pictures_guess, tagged: true }));
@@ -659,4 +659,10 @@ export function statusSummary() {
     can_do: k.caps_fresh ? capsLine(k.caps) : 'not tested yet (tap Test)',
     status: !k.active ? 'inactive' : k.resting_until ? 'resting until ' + k.resting_until_text : k.problem ? k.problem : k.last_ok ? 'working' : 'not used yet',
     last_error: k.last_error || undefined }));
+}
+
+/** 1.1.45: Groq keys (regular token) — their Orpheus TTS can voice a canvas video in English. */
+export function groqKeys(userId = 0) {
+  return usableKeys({ use: 'chat', userId }).filter(r => String(r.base_url || '').includes('groq.com'))
+    .map(r => ({ id: r.id, name: r.name, key: keyValue(r.id), base_url: String(r.base_url).replace(/\/+$/, '') }));
 }

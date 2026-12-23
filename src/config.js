@@ -22,6 +22,9 @@ export const cfg = {
   mockModule: env.MSA_MOCK_MODULE || '',
   geminiBase: env.MSA_GEMINI_BASE || '',          // test override
   cloudflareBase: env.MSA_CLOUDFLARE_BASE || '',  // test override (ends in /client/v4)
+  pollinationsBase: (env.MSA_POLLINATIONS_BASE || 'https://image.pollinations.ai').replace(/\/+$/, ''),  // 1.1.45 free image fallback (test override)
+  elevenlabsBase: (env.MSA_ELEVENLABS_BASE || 'https://api.elevenlabs.io').replace(/\/+$/, ''),  // 1.1.45 external TTS (test override)
+  openaiTtsBase: (env.MSA_OPENAI_TTS_BASE || 'https://api.openai.com/v1').replace(/\/+$/, ''),  // 1.1.45 external TTS (test override)
   searchBase: env.MSA_SEARCH_BASE || '',          // test override for web_search
   newsBase: env.MSA_NEWS_BASE || '',              // test override for latest_news (Google News RSS)
   ytdlp: env.MSA_YTDLP || '',                     // yt-dlp binary for youtube_audio (blank = find it)

@@ -247,6 +247,19 @@ export const DEFAULTS = {
   mail_method: '',                              // '' | smtp | form (Google form-submit handler)
   smtp_host: '', smtp_port: '587', smtp_secure: 'starttls', smtp_user: '', smtp_from: '',
   mail_form_url: '', mail_last_error: '', mail_last_test: '0',
+  // 1.1.45: image + video generator (own canvas). Provider order is tried left to right.
+  gen_image_enabled: '1', gen_video_enabled: '1',
+  gen_provider_order: 'cloudflare,gemini,openai,pollinations',
+  gen_pollinations: '1',                       // free no-key fallback picture route
+  gen_image_model: 'gemini-2.5-flash-image',   // Gemini picture model (needs a billed key today)
+  gen_video_seconds: '20', gen_video_aspect: '16:9',
+  gen_voiceover: '1', gen_music: '1',          // canvas video: narration + generated background music
+  gen_tts_voice: 'Kore',                       // Gemini TTS voice name
+  gen_tts_order: 'elevenlabs,openai,gemini,cloudflare,local',
+  gen_elevenlabs_voice: '', gen_elevenlabs_model: 'eleven_multilingual_v2',
+  gen_openai_tts_model: 'gpt-4o-mini-tts', gen_openai_tts_voice: 'alloy',
+  gen_video_provider_url: '', gen_video_provider_model: '',   // optional real AI-video provider slot (key sealed)
+  gen_last_test: '0', gen_last_error: '',
 };
 export function setting(k) {
   const r = get('SELECT v FROM settings WHERE k=?', k);

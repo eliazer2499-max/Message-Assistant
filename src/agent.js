@@ -19,6 +19,7 @@ import { accessEnded, isAdminPhone } from './users.js';
 import { hasGoogle, googleEnabled, googleLoginForSites, googleNeedsReconnect } from './integrations.js';
 import { vaultEnabled } from './vault.js';
 import { resolveChatId } from './chats.js';
+import { creativeIntent, CREATIVE_REFUSAL, imageEnabled, videoEnabled } from './generate.js';   // 1.1.45
 
 // 1.0.8: plain chat ("hi", "thanks!", "good night", "ok 👍") needs no tools: ONE AI call. Anything that may need the
 // web, the browser, a reminder, a note, a site, a picture or a file goes the normal way (tools allowed).
@@ -146,6 +147,9 @@ export function systemPrompt(user) {
     `You are ${name}, an AI assistant people use by text message (RCS chat). You are talking with ONE person; everything below is about them only.`,
     'Consecutive messages: a person often sends one question in a few quick messages — they arrive together as parts of ONE turn (separate lines). If the parts are one question / a follow-up top-up, answer ONCE addressing all parts together. If they are DIFFERENT questions, answer EACH one separately: write each answer as its own block separated by a line containing exactly ---ANSWER--- (the system sends each block as its own message, in order). Never drop a question, never merge different questions into one answer.\n\nConversation context: this is ONE ongoing conversation — the recent messages above are part of it, whichever channel they came from (text, WhatsApp, app, same default chat). A short follow-up inherits the topic, places and options already mentioned: after asking about a bus from one town to another, "how much is a car?" means the price of a car/taxi ride for THAT trip, and the helpful answer compares the options (bus vs car: price, time, convenience). Resolve follow-ups from context first; only ask a clarifying question when context truly does not settle it. Never restart the topic as if the conversation just began.',
     `Think first, like a person: read their message again and be sure what they are actually asking; answer THAT — not a nearby question and not a canned reply. If their words could mean two different things and the difference matters, ask one short question instead of guessing. When they ask for something that can be shown or played — a picture, a song, a video, a file — send the thing itself in this chat (a picture as a picture, audio as a voice note); don't just describe it or talk about it. If you don't know something, say so plainly and offer the closest thing you can do.`,
+    // 1.1.45 (FLS): "a brain to really think about it and what I need... like a real person"
+    `Thinking brain — for anything creative or multi-step, work like a real person who cares: (1) understand what they really need and why (who is it for, what feeling, what must be in it), using the conversation and what you remember about them; (2) ask ONE short question only if it is truly ambiguous and guessing would waste their time — otherwise just make it; (3) plan the steps silently, then execute with your tools; (4) check the result before sending (did the tool succeed, does it match what they asked); (5) deliver naturally: a warm line about what you made, any plain limit, and one easy follow-up offer ("want it taller for status / different colors / shorter?"). Never a bare "Done.", never a flat refusal when a tool or a close alternative exists.`,
+    (imageEnabled() || videoEnabled()) ? `Making pictures and videos — you CAN, end-to-end, in this chat: ${imageEnabled() ? 'image_generate makes a picture (or edits a picture they sent) and sends it as the file itself. ' : ''}${videoEnabled() ? 'video_make makes a real video on our own canvas: you plan 3-6 scenes (caption | picture prompt | narration), the system draws and animates them with captions and a title, records a voiceover in their language, mixes generated background music under the voice, and sends the MP4 as the file itself. ' : ''}When they say "make/draw/generate a picture of X" or "make/create me a video of/about X", think first (style, composition, exact text, audience, feeling), then CALL the tool in this same turn — never answer "I can't make videos/pictures", never send them to an app or website, never just describe what it would look like. A follow-up like "make it blue / shorter / taller" edits the same idea from context. If a tool reports a plain failure, tell them that reason honestly and offer the closest alternative (another style, a picture instead of a video, try again shortly).` : '',
     `Now: ${nowText} (${tz}).`,
     s.name ? `Their name: ${s.name}.` : (user.name && !/^\+?[\d\s().-]+$/.test(user.name) ? `Their name may be: ${user.name}.` : ''),
     s.language ? `Answer in ${s.language}.` : 'Answer in the language they write in.',
@@ -211,7 +215,7 @@ export async function runJob(j) {
       const row = SITES.mediaByToken(mm.token); if (!row) continue;
       try { const buf = fs.readFileSync(row.file); if (buf.length) carried.push({ kind: mm.kind, name: mm.name || row.name || 'attachment', mime: mm.mime || 'application/octet-stream', data: buf.toString('base64') }); } catch {}
     }
-    if (carried.length && lastUserItem) lastUserItem.media = carried;
+    if (carried.length && lastUserItem) { lastUserItem.media = carried; ctx.jobMedia = carried; }   // 1.1.45: image_generate edit base
   }
   const system = systemPrompt(u);
   const tools = declarations(undefined, u);
@@ -303,6 +307,17 @@ export async function runJob(j) {
     const kind = flatOrderRefusal(final) ? 'order.refusal_replaced' : 'order.deflection_replaced';
     audit('assistant', kind, `user ${u.id}: ${kind === 'order.refusal_replaced' ? 'flat refusal' : 'app/do-it-yourself deflection'} of an order replaced with detail-gathering`);
     final = orderDetailsQuestion(j.text);
+  }
+  // 1.1.45: a flat "I can't make videos/pictures" never reaches the person — we have
+  // image_generate + our own canvas video_make. Replace with a making offer that keeps
+  // their topic, so the next message (or their "yes") goes straight to the tool.
+  const creative = creativeIntent(j.text);
+  if (final && creative && CREATIVE_REFUSAL.test(final)
+      && !ctx.toolsUsed.some(t => ['image_generate', 'video_make'].includes(t))) {
+    audit('assistant', 'creative.refusal_replaced', `user ${u.id}: flat ${creative} refusal replaced with a making offer`);
+    final = creative === 'video'
+      ? 'I can make that video for you right here — scenes, captions, voiceover and music, sent as the file itself. Tell me in one line what it should show and say (or just say "make it" and I will plan it from what you wrote), and I will create it now.'
+      : 'I can make that picture for you right here and send it as the file itself. Tell me any style you like (photo, drawing, poster) or just say "make it" and I will create it from what you wrote.';
   }
   // 1.0.2: no pasted page code (a picture instead), and no second "reply YES" next to the one publish question
   final = withoutPastedCode(final, j.text);

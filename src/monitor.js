@@ -11,6 +11,7 @@ import * as SECURITY from './security.js';
 import { all, get, now, setting } from './db.js';
 import { cfg, VERSION } from './config.js';
 import * as aikeys from './aikeys.js';
+import { genSummary } from './generate.js';   // 1.1.45 generation jobs
 
 const DAY = 86400000;
 const dayStr = (t) => { try { return new Date(t).toLocaleDateString('en-CA', { timeZone: setting('timezone') || 'America/New_York' }); } catch { return new Date(t).toISOString().slice(0, 10); } };
@@ -233,5 +234,6 @@ function usageToday(t) {
 export function monitor(extras = {}) {
   const t = now();
   return { at: t, server: serverInfo(extras), accounts: accounts(t),
-    tasks: tasksNow(t, extras), brain: brain(t), usage: usageToday(t), security: SECURITY.summary() };
+    tasks: tasksNow(t, extras), brain: brain(t), usage: usageToday(t), security: SECURITY.summary(),
+    generation: genSummary() };   // 1.1.45: image/video jobs + provider status
 }

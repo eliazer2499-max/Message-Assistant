@@ -789,7 +789,7 @@ async function loadSpeed() {
   } catch {}
 }
 async function loadSettings() {
-  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadTerms(); loadSimplesender(); loadMail();
+  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadTerms(); loadSimplesender(); loadMail(); loadGenerate();
   checkUpdates(false);   // 1.0.3: first and on its own (before, a slow or failed part above it left "Checking…" forever)
   try {
     const d = await GET('/api/settings');
@@ -803,6 +803,42 @@ async function loadSettings() {
   try { const me = await GET('/api/me'); $('#ver').textContent = 'Message Assistant ' + me.version; reloadIfNewVersion(me.version); } catch {}
   try { const m = await GET('/api/messages/status'); $('#diagBrowser').textContent = browserDiag(m.browserInfo); } catch {}
 }
+// ---------------- 1.1.45: Image & Video generator settings ----------------
+async function loadGenerate() {
+  try {
+    const d = await GET('/api/generate'); const g = d.generate;
+    const rows = (list) => list.map(p => `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} — ${esc(p.note)}</b>`).join('');
+    $('#genProviders').innerHTML = rows(g.providers || []);
+    $('#genTts').innerHTML = rows(g.tts || []);
+    $('#genVideoUrl').value = g.video_provider_url || ''; $('#genVideoModel').value = g.video_provider_model || '';
+    $('#genElevenVoice').value = g.elevenlabs_voice || ''; $('#genElevenModel').value = g.elevenlabs_model || '';
+    $('#genOpenaiModel').value = g.openai_tts_model || ''; $('#genOpenaiVoice').value = g.openai_tts_voice || '';
+    if (g.last_test) msg($('#genTestMsg'), (g.last_error ? 'Last test failed: ' + g.last_error : 'Last test worked ✓') + ' (' + when(g.last_test) + ')', !g.last_error);
+  } catch {}
+}
+$('#genTestBtn').onclick = (ev) => busy(ev.currentTarget, 'Making a test picture…', async () => {
+  try {
+    const r = await api('POST', '/api/generate/test', {}, 180000);
+    msg($('#genTestMsg'), r.test.words, r.test.ok);
+    showResult(r.test.ok ? 'Picture routes work ✓' : 'Picture routes could not make it', r.test.words, r.test.ok);
+    loadGenerate();
+  } catch (er) { msg($('#genTestMsg'), er.message); showResult('Test failed', er.message, false); }
+});
+$('#genKeysSave').onclick = (ev) => busy(ev.currentTarget, 'Testing keys…', async () => {
+  const b = { gen_video_provider_url: $('#genVideoUrl').value, gen_video_provider_model: $('#genVideoModel').value,
+    gen_elevenlabs_voice: $('#genElevenVoice').value, gen_elevenlabs_model: $('#genElevenModel').value,
+    gen_openai_tts_model: $('#genOpenaiModel').value, gen_openai_tts_voice: $('#genOpenaiVoice').value };
+  if ($('#genElevenKey').value.trim()) b.elevenlabs_key = $('#genElevenKey').value.trim();
+  if ($('#genOpenaiKey').value.trim()) b.openai_tts_key = $('#genOpenaiKey').value.trim();
+  if ($('#genVideoKey').value.trim()) b.video_provider_key = $('#genVideoKey').value.trim();
+  try {
+    const r = await api('POST', '/api/generate/keys', b, 60000);
+    const words = Object.values(r.results || {}).join(' ') || 'Saved ✓';
+    msg($('#genKeysMsg'), words, true); showResult('Voice/video keys saved ✓', words, true);
+    $('#genElevenKey').value = ''; $('#genOpenaiKey').value = ''; $('#genVideoKey').value = '';
+    loadGenerate();
+  } catch (er) { msg($('#genKeysMsg'), er.message); showResult('Could not save', er.message, false); }
+});
 // ---------------- updates (1.0.1; 1.0.3: a check always ends, editable update source) ----------------
 const CHECK_LIMIT_MS = 15000;
 let updBusy = false, srcEditing = false;
@@ -1148,6 +1184,19 @@ async function loadMonitor() {
     '<h3>Top users today</h3>' + monRows(u.top_users_today.map(x =>
       `<div class="legendrow"><span>${esc(x.label)}</span><b>${x.messages} msg · ${x.model_calls} AI</b></div>`),
       'No messages recorded today yet.');
+  // 1.1.45: image & video making — jobs now, today counts, provider status
+  const g = m.generation || { today: {}, active: [], recent: [], providers: [] };
+  $('#monGen').innerHTML =
+    `<div class="grid3">${monStat(g.today.images || 0, 'pictures today')}${monStat(g.today.videos || 0, 'videos today')}${monStat(g.today.failed || 0, 'failed today')}</div>` +
+    `<div class="kv"><span>Picture generator</span><b>${g.image_enabled ? 'on' : 'off'}</b><span>Video generator (own canvas)</span><b>${g.video_enabled ? 'on' : 'off'}</b><span>Route order</span><b>${esc((g.order || []).join(' → '))}</b></div>` +
+    '<h3>Making now</h3>' + monRows((g.active || []).map(j =>
+      `<div class="legendrow"><span class="chip ok">${esc(j.kind)}</span><span><b>${esc(j.who || '—')}</b> · ${esc(j.stage || '')}${j.provider ? ' · ' + esc(j.provider) : ''}</span><b>${j.seconds}s</b></div>`),
+      'Nothing being made right now. ✓') +
+    '<h3>Recent</h3>' + monRows((g.recent || []).map(j =>
+      `<div class="legendrow"><span class="chip ${j.status === 'done' ? 'ok' : 'blocked'}">${esc(j.kind)} ${esc(j.status)}</span><span><b>${esc(j.who || '—')}</b>${j.provider ? ' · ' + esc(j.provider) : ''}${j.detail ? ' · ' + esc(j.detail) : ''}</span><b>${ago(j.at)}</b></div>`),
+      'No pictures or videos made yet.') +
+    '<h3>Picture routes</h3>' + monRows((g.providers || []).map(p =>
+      `<div class="legendrow"><span class="chip ${p.ready ? 'ok' : 'pending'}">${p.ready ? 'ready' : 'not set'}</span><span><b>${esc(p.label)}</b><br><span class="muted small">${esc(p.note)}</span></span></div>`), '');
   // 1.1.44: security — blocked IPs with Unblock, recent security.* events
   const sec = m.security || { blocked: [], events: [] };
   $('#monSecurity').innerHTML =
@@ -1194,7 +1243,7 @@ $('#termsPublish').onclick = async () => {
 // setting and nothing is lost. The drop-down in the sticky bar switches
 // subpage directly. Assistant = Assistant + Speed; Updates = Updates + source.
 const SET_PAGES = {
-  accountsCard: ['accountsCard'], brainCard: ['brainCard'], whatsappCard: ['whatsappCard'],
+  accountsCard: ['accountsCard'], brainCard: ['brainCard'], genCard: ['genCard'], whatsappCard: ['whatsappCard'],
   simplesenderCard: ['simplesenderCard'], emailCard: ['emailCard'], googleCard: ['googleCard'],
   setForm: ['setForm', 'speedCard'], updCard: ['updCard', 'usrcCard'],
   adminPwCard: ['adminPwCard'], termsCard: ['termsCard'], activityCard: ['activityCard'],
