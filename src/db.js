@@ -316,6 +316,16 @@ export const DEFAULTS = {
   gen_replicate_model: 'wan-video/wan-2.2-t2v-fast',
   gen_gemini_video_model: 'gemini-omni-1.2-flash',   // Veo preview ids retired 2026-10-22; veo-* still accepted here
   gen_custom_clip_cost: '',                    // approx $ per clip for the custom slot (blank = unknown, said so)
+  // 1.1.47: FREE real scenes (FLS: "I need it free"). Free-only DEFAULT ON: paid routes
+  // above are never offered/spent until admin turns free-only off.
+  gen_video_free_only: '1',
+  gen_free_video_order: 'agnes,bigmodel,hfspace,hfwan,flow,kling,pixverse,local',
+  gen_free_hfwan: '1',                         // public Wan ZeroGPU Space (shared quota)
+  gen_hf_space_url: '', gen_hf_space_api: 'generate_video', gen_hf_space_mode: 'prompt_duration_aspect_image',
+  gen_agnes_model: 'agnes-video-2.5-flash', gen_bigmodel_model: 'cogvideox-flash',
+  gen_free_browser_flow: '0', gen_free_browser_kling: '0', gen_free_browser_pixverse: '0', // optional, off (terms/fragile)
+  gen_free_canvas_fallback: '0',               // free routes failed: offer canvas (0) vs auto-make labelled canvas (1)
+  gen_local_video_enabled: '0', gen_local_video_cmd: '', // admin-installed local model; never auto-download
   gen_last_test: '0', gen_last_error: '',
 };
 export function setting(k) {

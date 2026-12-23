@@ -13,7 +13,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { setting, secret, audit, log } from './db.js';
 import { generateImage, voiceover, videoProviderReady } from './generate.js';
-import { generateRealClip, readyProviders, scenesMode, canvasFallbackAllowed, maxClips, clipSeconds, money, noKeyWords } from './realvideo.js';   // 1.1.46 real motion scenes
+import { generateRealClip, readyProviders, scenesMode, canvasFallbackAllowed, maxClips, clipSeconds, money, noKeyWords, freeOnly } from './realvideo.js';   // 1.1.46 real motion scenes
 
 const run = (cmd, args, ms = 240000) => new Promise((resolve, reject) => {
   execFile(cmd, args, { timeout: ms, maxBuffer: 8 * 1024 * 1024 }, (e, stdout, stderr) => {
@@ -132,7 +132,7 @@ export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = 
           if (setting('gen_real_scene_image') !== '0') {
             stage(`drawing scene ${i + 1} picture to animate`, 'canvas');
             try {
-              const img = await generateImage({ userId, prompt: list[i].image_prompt + `, cinematic composition, ${asp} frame, no text, no words, no letters`, aspect: asp === '1:1' ? '1:1' : asp });
+              const img = await generateImage({ userId, prompt: list[i].image_prompt + `, cinematic composition, ${asp} frame, no text, no words, no letters`, aspect: asp === '1:1' ? '1:1' : asp, freeOnlyVideo: freeOnly() });
               image = { data: img.buf.toString('base64'), mime: img.mime };
             } catch (e) { log('gen', 'scene picture for real clip failed, text-to-video:', e.message); }
           }
@@ -149,11 +149,15 @@ export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = 
         }
         sceneDurs = [];
         for (const f of mediaFiles) sceneDurs.push(Math.max(1, Math.min(20, Number((await probe(f)).format.duration) || perClip)));
-        notes.push(`Real motion scenes via ${realProvider} (${list.length} clip${list.length === 1 ? '' : 's'}, approx cost ${costKnown ? money(Math.round(approxCost * 100) / 100) : 'set by the provider'}).`);
+        notes.push(freeOnly() || approxCost === 0
+          ? `Free real motion scenes via ${realProvider} (${list.length} clip${list.length === 1 ? '' : 's'}, $0 — free route).`
+          : `Real motion scenes via ${realProvider} (${list.length} clip${list.length === 1 ? '' : 's'}, approx cost ${costKnown ? money(Math.round(approxCost * 100) / 100) : 'set by the provider'}).`);
       } catch (e) {
         if (e.noRealKey) throw e;
         mediaFiles = []; sceneDurs = null;
-        const spent = paidClips ? ` ${paidClips} clip(s) were already made (approx ${money(Math.round(approxCost * 100) / 100)} may have been charged).` : '';
+        const spent = paidClips && !freeOnly() ? ` ${paidClips} clip(s) were already made (approx ${money(Math.round(approxCost * 100) / 100)} may have been charged).` : '';
+        // 1.1.47 free-only: free exhausted = plain message + canvas OFFER (no auto canvas, no $ offer)
+        if (freeOnly() && setting('gen_free_canvas_fallback') !== '1') { e.freeUnavailable = true; throw e; }
         if (!canvasFallbackAllowed()) throw new Error('The real-scene provider could not finish it: ' + String(e.message).slice(0, 300) + spent + ' Say “canvas” if you want the animated-stills version meanwhile.');
         notes.push('The real-scene provider could not finish it (' + String(e.message).slice(0, 160) + ').' + spent +
           ' So this one is made on our own canvas instead — animated drawn scenes, NOT real motion.');
@@ -166,7 +170,7 @@ export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = 
         stage(`drawing scene ${i + 1} of ${list.length}`, 'canvas');
         const file = path.join(dir, 'scene' + i + '.png');
         try {
-          const img = await generateImage({ userId, prompt: list[i].image_prompt + `, cinematic composition, ${asp} frame, no text, no words, no letters`, aspect: asp === '1:1' ? '1:1' : asp });
+          const img = await generateImage({ userId, prompt: list[i].image_prompt + `, cinematic composition, ${asp} frame, no text, no words, no letters`, aspect: asp === '1:1' ? '1:1' : asp, freeOnlyVideo: freeOnly() });
           fs.writeFileSync(file, img.buf);
           if (i === 0 && !realProvider) notes.push('Animated canvas scenes (drawn stills with pan/zoom — not real motion), drawn with ' + img.provider + '.');
         } catch (e) {
@@ -182,7 +186,7 @@ export async function makeVideo({ userId = 0, title = '', prompt = '', scenes = 
     const narration = list.map(s => s.narration).filter(Boolean).join(' ');
     let voiceFile = '', voiceSeconds = 0, voiceProvider = '';
     if (voice && setting('gen_voiceover') !== '0' && narration) {
-      const vo = await voiceover(narration, userId, stage);
+      const vo = await voiceover(narration, userId, stage, freeOnly());
       if (vo && !vo.local) {
         voiceProvider = vo.provider;
         if (vo.parts) {   // several WAV parts: join with ffmpeg, never byte-concat

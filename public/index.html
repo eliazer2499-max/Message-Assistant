@@ -669,7 +669,7 @@
       </div>
       <div class="card hidden" id="genCard">
         <h2>Image &amp; video generator</h2>
-        <p class="muted small">People can say <b>“make a picture of…”</b> or <b>“create me a video about…”</b> and get the file itself in the chat (saved in their My Stuff). Pictures use the regular API tokens, tried in order. Videos use <b>real motion scenes</b> when a real-video key below is ready (each scene filmed as a generated motion clip, stitched with captions, a title, voiceover and generated background music). There is <b>no free real-motion route</b> on the regular tokens — every real clip costs a little, so the person sees the approx cost and replies YES before anything is spent. Our own <b>canvas</b> (animated drawn stills) is the free fallback and is always labelled as not real motion.</p>
+        <p class="muted small">People can say <b>“make a picture of…”</b> or <b>“create me a video about…”</b> and get the file itself in the chat (saved in their My Stuff). Pictures use the regular API tokens, tried in order. Videos use <b>FREE real motion scenes</b> by default (<b>free-only mode</b> below: Agnes $0 promotion, BigModel CogVideoX-Flash, Hugging Face Wan ZeroGPU — each scene a generated motion clip, stitched with captions, title, voiceover and music, $0 charged, no cost question). Paid routes exist below but are <b>never offered or spent while free-only is on</b>. Honest limit: no dependable unlimited free video API exists — free quotas/queues/promotions can run out, then the person is told plainly and offered our <b>canvas</b> (animated drawn stills, always labelled not real motion).</p>
         <label class="check"><input type="checkbox" data-s="gen_image_enabled"> Picture generator on</label>
         <label class="check"><input type="checkbox" data-s="gen_video_enabled"> Video generator (real scenes + canvas fallback) on</label>
         <h3>Picture routes — tried in this order</h3>
@@ -695,8 +695,30 @@
         <div class="row"><label>ElevenLabs voice ID<input id="genElevenVoice" placeholder="blank = default voice"></label><label>ElevenLabs model<input id="genElevenModel" placeholder="eleven_multilingual_v2"></label></div>
         <label>OpenAI TTS API key<input id="genOpenaiKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
         <div class="row"><label>OpenAI TTS model<input id="genOpenaiModel" placeholder="gpt-4o-mini-tts"></label><label>OpenAI voice<input id="genOpenaiVoice" placeholder="alloy"></label></div>
-        <h3>Real motion scenes (paid per clip — approx prices, checked Dec 2026)</h3>
-        <p class="muted small"><b>Real scenes</b> = true generated motion, not animated stills. Honest fact: <b>no free real-motion API exists</b> on the regular tokens — Google video has no free tier (your Gemini key works only with billing on that Google project, ≈ $0.07/second), Cloudflare has no video model, Pollinations video is paid-credit alpha. Cheapest good route: <b>fal.ai Wan 2.2 Turbo ≈ $0.10 per clip</b> at 720p ($0.05 at 480p), so a 4-scene video ≈ $0.40. Keys are tested on entry <b>without spending</b> and saved sealed. Cost guards below: most clips per video + the person confirms the approx cost with YES VIDEO before anything is spent.</p>
+        <h3>Free real scenes — $0 (default)</h3>
+        <p class="muted small"><b>Free-only is ON by default:</b> paid video routes below are never offered or spent. Free routes tried in order; when free quota/queue is exhausted the person gets a plain message + canvas offer, never a $ offer. Best setup: free <b>Agnes</b> key (agnes-ai.com → sign up → API key; currently $0 promotion, may end/queue) and/or free <b>Hugging Face</b> token (huggingface.co → Settings → Access Tokens; your own ZeroGPU daily quota for Wan clips). BigModel (open.bigmodel.cn) lists CogVideoX-Flash free but signup may need mainland phone/ID. Keys tested on entry without generating, saved sealed.</p>
+        <label class="check"><input type="checkbox" data-s="gen_video_free_only"> <b>Free-only video</b> — never offer or spend on paid video routes (recommended)</label>
+        <div id="genFreeProviders" class="kv"></div>
+        <label>Free-scene order (comma separated)<input data-s="gen_free_video_order" placeholder="agnes,bigmodel,hfspace,hfwan,flow,kling,pixverse,local"></label>
+        <label>Agnes API key (free signup)<input id="genAgnesKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
+        <label>Agnes model<input id="genAgnesModel" placeholder="agnes-video-2.5-flash"></label>
+        <label>BigModel API key (CogVideoX-Flash, listed free)<input id="genBigmodelKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
+        <label>BigModel model<input id="genBigmodelModel" placeholder="cogvideox-flash"></label>
+        <label>Hugging Face token (optional — your free ZeroGPU quota)<input id="genHfToken" type="password" autocomplete="off" placeholder="paste token — blank keeps the saved one"></label>
+        <label class="check"><input type="checkbox" data-s="gen_free_hfwan"> Public Wan 2.2 Space allowed (shared free quota, no key needed)</label>
+        <label>Your own HF Wan Space address (optional)<input id="genHfSpaceUrl" placeholder="https://yourname-wan.hf.space"></label>
+        <div class="row"><label>Own Space API name<input id="genHfSpaceApi" placeholder="generate_video"></label><label>Own Space inputs<select id="genHfSpaceMode"><option value="prompt_duration_aspect_image">prompt, seconds, aspect, image</option><option value="image_prompt">image, prompt</option><option value="prompt_only">prompt only</option></select></label></div>
+        <p class="muted small">Optional browser free-credit sites (OFF by default — consumer terms, login/CAPTCHA fragile; person must be signed in in the assistant browser): Google Flow ≈50 credits/day ≈5 Veo Lite clips, Kling small free credits + watermark, PixVerse 30/day ≈1 low-res clip + watermark.</p>
+        <label class="check"><input type="checkbox" data-s="gen_free_browser_flow"> Allow Google Flow free credits via browser</label>
+        <label class="check"><input type="checkbox" data-s="gen_free_browser_kling"> Allow Kling free credits via browser</label>
+        <label class="check"><input type="checkbox" data-s="gen_free_browser_pixverse"> Allow PixVerse free credits via browser</label>
+        <label class="check"><input type="checkbox" data-s="gen_free_canvas_fallback"> If free routes fail, auto-make canvas instead of only offering it (labelled not real motion)</label>
+        <label class="check"><input type="checkbox" data-s="gen_local_video_enabled"> Local video model enabled (admin-installed; CPU-only = hours/clip, GPU recommended; never auto-downloads)</label>
+        <label>Local model command ({prompt} {image} {out} {seconds} {aspect})<input id="genLocalCmd" placeholder="/path/to/runner --prompt {prompt} --image {image} --out {out}"></label>
+        <div class="row wrap"><button type="button" id="genFreeTestBtn">Test free routes (generates nothing, $0)</button></div>
+        <p id="genFreeTestMsg" class="msg"></p>
+        <h3>Paid real motion scenes (only if free-only is OFF — approx prices, checked Dec 2026)</h3>
+        <p class="muted small"><b>Paid routes are locked while free-only (above) is on.</b> Turn free-only off only if you want paid clips offered: cheapest <b>fal.ai Wan ≈ $0.10/clip</b>, Gemini video needs billing (≈ $0.07/second). Then the person confirms approx cost with YES VIDEO before anything is spent.</p>
         <div id="genRealProviders" class="kv"></div>
         <label>Scenes mode<select data-s="gen_video_scenes"><option value="real_first">Real scenes first (canvas only as labelled fallback / when asked)</option><option value="real_only">Real scenes only (no canvas fallback)</option><option value="canvas_only">Canvas only (animated stills, free)</option></select></label>
         <label>Real-scene provider order (comma separated)<input data-s="gen_real_video_order" placeholder="fal,gemini,replicate,custom"></label>
@@ -724,7 +746,7 @@
         <label>Provider address (https://…)<input id="genVideoUrl" placeholder="https://…"></label>
         <div class="row"><label>Model<input id="genVideoModel" placeholder="provider model name"></label><label>Approx $ per clip<input id="genCustomCost" inputmode="decimal" placeholder="e.g. 0.20 — blank = unknown, said so"></label></div>
         <label>API key<input id="genVideoKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
-        <div class="row wrap"><button type="button" class="primary" id="genKeysSave">Test &amp; save voice + real-scene keys</button></div>
+        <div class="row wrap"><button type="button" class="primary" id="genKeysSave">Test &amp; save voice + free/paid video keys</button></div>
         <p id="genKeysMsg" class="msg"></p>
         <p class="muted small">Switches and defaults above save with the Save button at the top. Keys save with their own button (each key is tested first — a dead key is never saved silently). Live making jobs and counts are in Usage monitor → Image &amp; video making.</p>
       </div>

@@ -114,7 +114,9 @@ const SCENES = 'Welcome | golden sunrise over hills, camera pushing in, clouds d
   'The market | colorful spice market, people walking past stalls | Every morning begins here.\n' +
   'Good night | calm evening sky, village lights turning on | And the day ends in peace.';
 db.setSetting('gen_provider_order', 'pollinations');
+db.setSetting('gen_video_free_only', '0');   // 1.1.47: this file tests the PAID routes; free-only default is v163
 db.setSetting('gen_real_video_order', 'fal,gemini,replicate,custom');
+db.setSetting('gen_free_video_order', 'agnes');   // no free key saved here, so paid chain is what answers
 
 test('no real key: plain cheapest-option message + canvas offer, nothing made/spent; canvas labelled not-real', async () => {
   assert.deepEqual(REAL.readyProviders(uid), []);
@@ -254,7 +256,7 @@ test('admin UI: real motion scenes slots + price notes + monitor cost (real Chro
     await page.waitForTimeout(800);
     const text = await page.locator('#genCard').innerText();
     assert.match(text, /real motion scenes/i);
-    assert.match(text, /no free real-motion/i);
+    assert.match(text, /free-only/i); assert.match(text, /Free real scenes/i);
     assert.match(text, /fal\.ai/); assert.match(text, /\$0\.10/);
     assert.match(text, /YES VIDEO|approx cost/i);
     assert.match(text, /Replicate/); assert.match(text, /Gemini video/);
@@ -264,7 +266,7 @@ test('admin UI: real motion scenes slots + price notes + monitor cost (real Chro
     const mon = await page.locator('#monGen').innerText();
     assert.match(mon, /real scene clips today/);
     assert.match(mon, /approx real-scene cost today/);
-    assert.match(mon, /Real motion scene providers/);
+    assert.match(mon, /Free real scene providers/); assert.match(mon, /Paid real motion scene providers/);
     await page.screenshot({ path: path.join(SHOTS, 'monitor-real-scenes-phone.png'), fullPage: true });
   } finally { await browser.close(); }
 });

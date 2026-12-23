@@ -45,7 +45,8 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
   'vault_enabled', 'vault_card_enabled', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
   'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order',
-  'gen_video_scenes', 'gen_canvas_fallback', 'gen_real_video_order', 'gen_real_max_clips', 'gen_real_confirm', 'gen_real_clip_seconds', 'gen_real_resolution', 'gen_real_scene_image'];   // 1.1.46 real motion scenes (provider keys/models save via the tested keys endpoint)   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
+  'gen_video_scenes', 'gen_canvas_fallback', 'gen_real_video_order', 'gen_real_max_clips', 'gen_real_confirm', 'gen_real_clip_seconds', 'gen_real_resolution', 'gen_real_scene_image',
+  'gen_video_free_only', 'gen_free_video_order', 'gen_free_hfwan', 'gen_free_browser_flow', 'gen_free_browser_kling', 'gen_free_browser_pixverse', 'gen_free_canvas_fallback', 'gen_local_video_enabled']; // 1.1.47 free real scenes   // 1.1.46 real motion scenes (provider keys/models save via the tested keys endpoint)   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
 function send(res, status, body, headers = {}) {
   const h = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -203,6 +204,9 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
   if (b.gen_real_video_order !== undefined && !String(b.gen_real_video_order).split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
       .every(x => ['fal', 'gemini', 'replicate', 'custom'].includes(x)))
     throw Object.assign(new Error('Real-scene provider order may only name: fal, gemini, replicate, custom.'), { status: 400 });
+  if (b.gen_free_video_order !== undefined && !String(b.gen_free_video_order).split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
+      .every(x => ['agnes', 'bigmodel', 'hfspace', 'hfwan', 'flow', 'kling', 'pixverse', 'local'].includes(x)))
+    throw Object.assign(new Error('Free-scene order may only name: agnes, bigmodel, hfspace, hfwan, flow, kling, pixverse, local.'), { status: 400 });
   if (b.otp_source !== undefined && !['google', 'simplesender'].includes(String(b.otp_source)))
     throw Object.assign(new Error('Pick where login PINs are sent: Google Messages or SimpleSender.'), { status: 400 });
   if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled', 'email_login_enabled'].some(k => b[k] !== undefined)) {
@@ -405,6 +409,7 @@ on('GET', /^\/api\/monitor$/, async () => MONITOR.monitor({ messages: messagesSt
 on('GET', /^\/api\/generate$/, async () => ({ generate: GEN.genAdminStatus() }));
 on('POST', /^\/api\/generate\/keys$/, async (req, { b }) => { const r = await GEN.saveGenKeys(b || {}, 'admin'); return { generate: r.status, results: r.results }; });
 on('POST', /^\/api\/generate\/test$/, async () => ({ test: await GEN.testPictureRoutes('admin'), generate: GEN.genAdminStatus() }));
+on('POST', /^\/api\/generate\/free-test$/, async () => ({ test: await GEN.testFreeRoutes(), generate: GEN.genAdminStatus() }));
 on('POST', /^\/api\/security\/unblock$/, async (req, { b }) => SECURITY.unblock(String(b.ip || ''), 'admin'));   // 1.1.44
 on('GET', /^\/api\/terms$/, async () => TERMS.current());
 on('POST', /^\/api\/terms$/, async (req, { b }) => TERMS.publish(b || {}, 'admin'));

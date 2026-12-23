@@ -88,6 +88,7 @@ test('tools offered only when admin switches on; prompt carries thinking brain',
 
 test('image_generate: fake provider picture delivered as file + My Stuff', async () => {
   db.setSetting('gen_provider_order', 'pollinations');
+  db.setSetting('gen_video_free_only', '0'); // 1.1.47: free-only default would block paid ElevenLabs voice; this test covers the external-voice route
   const ctx = { userId: uid, files: [] };
   const out = await runTool('image_generate', { prompt: 'A red apple, photograph', name: 'apple' }, ctx);
   assert.equal(out.ok, true); assert.equal(out.provider, 'pollinations');
@@ -128,10 +129,12 @@ test('external voice key: tested on entry, sealed, bad key refused plainly', asy
 
 test('video_make own canvas: scenes + captions + voiceover + music -> valid MP4 file', async () => {
   db.setSetting('gen_provider_order', 'pollinations');
+  db.setSetting('gen_video_free_only', '0'); // 1.1.47: free-only default would block paid ElevenLabs voice; this test covers the external-voice route
   const ctx = { userId: uid, files: [] };
   const out = await runTool('video_make', { title: 'Sunrise Story', seconds: 9, aspect: '9:16', mood: 'warm', style: 'canvas',   // 1.1.46: canvas is now the labelled fallback, real scenes are default
     scenes: 'Welcome | golden sunrise over hills | Welcome to our story.\nThe market | colorful spice market | Every morning begins here.\nGood night | calm evening sky | And the day ends in peace.' }, ctx);
   assert.equal(out.ok, true, JSON.stringify(out));
+  db.setSetting('gen_video_free_only', '1');
   assert.equal(out.provider, 'canvas');
   assert.ok(out.notes.join(' ').includes('elevenlabs'), 'external voice used: ' + out.notes.join(' '));
   assert.ok(out.notes.join(' ').includes('music'), 'music noted');

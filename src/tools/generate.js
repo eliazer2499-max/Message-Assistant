@@ -8,7 +8,7 @@ import { enqueueText } from '../outbox.js';
 import { sendPicture } from '../siteflow.js';
 import { generateImage, imageEnabled, videoEnabled, startJob, jobStage, finishJob } from '../generate.js';
 import { makeVideo } from '../canvas.js';
-import { scenesMode, readyProviders, estimatePlan, maxClips, confirmBeforeSpend, money, noKeyWords,
+import { scenesMode, readyProviders, estimatePlan, maxClips, confirmBeforeSpend, money, noKeyWords, freeOnly,
   requestSpendConfirmation, spendQuestion } from '../realvideo.js';   // 1.1.46 real motion scenes
 
 /** Run one planned video end-to-end (real scenes or canvas). Returns {out, media}. */
@@ -34,7 +34,7 @@ export async function executePendingVideo(user, pending, channel = 'text', chatI
   try {
     const { out, media } = await runVideoPlan({ ...plan, style: 'real' }, { userId: user.id, channel: ch, chatId });
     const words = `Here it is 🎬 “${plan.title}” — ${Math.round(out.seconds || 0)} seconds, ` +
-      (out.real ? `real motion scenes via ${out.provider}` : 'made on our canvas (animated drawn scenes, not real motion)') +
+      (out.real ? `${freeOnly() ? 'free ' : ''}real motion scenes via ${out.provider}` : 'made on our canvas (animated drawn scenes, not real motion)') +
       (out.voice ? ', with voiceover' : '') + (out.music ? ' and music' : '') + '. ' +
       (out.notes || []).join(' ') + ' Saved in your My Stuff. Want any change — shorter, taller for status, different words?';
     sendPicture({ userId: user.id, media, channel: ch, chatId, ss: route });
@@ -43,7 +43,7 @@ export async function executePendingVideo(user, pending, channel = 'text', chatI
     return { ok: true, out, media };
   } catch (e) {
     const words = 'Sorry — the real-scene video could not be finished: ' + String(e.stderr || e.message).replace(/\s+/g, ' ').slice(-300) +
-      ' Nothing more was spent beyond any clip already made. Say “canvas” and I will make the animated-stills version now, or ask me to try the real scenes again.';
+      (freeOnly() ? ' Nothing was charged (free-only is on).' : ' Nothing more was spent beyond any clip already made.') + ' Say “canvas” and I will make the animated-stills version now, or ask me to try the real scenes again.';
     enqueueText({ userId: user.id, text: words, kind: 'reply', channel: ch, chatId, ss: route });
     addMessage(user.id, 'assistant', words, null, chatId);
     return { ok: false, error: e.message };
@@ -81,13 +81,13 @@ export const GEN_TOOLS = [
       }
     } },
   { name: 'video_make', gen: 'video',
-    description: 'MAKE a video for the person ("make/create me a video of/about…", "real scenes"). REAL motion scenes are the default when a real-video key is ready: you plan the scenes, each scene is filmed as a real generated motion clip (image-to-video from a drawn scene picture where supported), then stitched with crossfades, captions, a title, voiceover and generated background music, and the MP4 is sent as the file itself (saved in My Stuff). Real clips cost money, so the tool may first send the person an approx-cost question and wait for their YES VIDEO — that is correct, never work around it. If no real-video key is ready the tool says so plainly with the cheapest option and offers our canvas (animated drawn stills, NOT real motion); only use style "canvas" when the person said canvas/free/animated, or after they accept that offer. Never pass canvas off as real scenes. Never say you cannot make videos. THINK first: what is it for, who watches, what feeling, what must be said. Plan 3-4 scenes (real clips are capped). Each scene line: caption | scene prompt | narration sentence. Scene prompts vivid, describing the MOTION and camera (who moves, how), no text in them; narration natural spoken words in the person\'s language. Ask a question first ONLY if truly ambiguous (e.g. no topic at all).',
+    description: 'MAKE a video for the person ("make/create me a video of/about…", "real scenes"). FREE real motion scenes are the default (free-only mode: Agnes $0 promotion / BigModel CogVideoX-Flash / Hugging Face Wan ZeroGPU / optional free-credit browser sites; paid routes are never offered unless admin turned free-only off): you plan the scenes, each scene is filmed as a real generated motion clip (image-to-video from a drawn scene picture where supported), then stitched with crossfades, captions, a title, voiceover and generated background music, and the MP4 is sent as the file itself (saved in My Stuff). In free-only mode there is NO cost question and NO paid offer — just make it free; if free quota/routes are exhausted the tool says so plainly and offers canvas. Only when free-only is OFF may it send an approx-cost YES VIDEO question. Only use style "canvas" when the person said canvas/animated, or after they accept that offer ("free" means free REAL scenes, not canvas). Never pass canvas off as real scenes. Never say you cannot make videos. THINK first: what is it for, who watches, what feeling, what must be said. Plan 3-4 scenes (real clips are capped). Each scene line: caption | scene prompt | narration sentence. Scene prompts vivid, describing the MOTION and camera (who moves, how), no text in them; narration natural spoken words in the person\'s language. Ask a question first ONLY if truly ambiguous (e.g. no topic at all).',
     params: {
       title: S('Short title shown on the opening card, in the person\'s language.'),
       scenes: S('One scene per line, format: caption | scene prompt (with the motion + camera movement) | narration. 3-4 lines. Example:\nWelcome | golden sunrise over Jerusalem hills, camera slowly pushing in, clouds drifting | Welcome to our story.\nThe market | colorful spice market, people walking past stalls, warm light | Every morning begins here.'),
       seconds: { type: 'number', description: 'Length in seconds (default from settings, about 20; real clips are about 5s a scene).' },
       aspect: S('16:9 wide (default) or 9:16 tall for phone/status, 1:1 square.', { enum: ['16:9', '9:16', '1:1'] }),
-      style: S('real = real motion scenes (default when they ask for a video / real scenes). canvas = animated drawn stills, ONLY when the person said canvas/free/animated or accepted the canvas offer.', { enum: ['real', 'canvas'] }),
+      style: S('real = real motion scenes (default when they ask for a video / real scenes). canvas = animated drawn stills, ONLY when the person said canvas/animated or accepted the canvas offer. "free" = real style in free-only mode.', { enum: ['real', 'canvas'] }),
       voiceover: { type: 'boolean', description: 'Spoken narration (default true). false only if they asked for no voice.' },
       music: { type: 'boolean', description: 'Generated background music (default true). false only if they asked for no music.' },
       mood: S('Music mood: warm, bright, or calm.', { enum: ['warm', 'bright', 'calm'] }),
@@ -106,18 +106,19 @@ export const GEN_TOOLS = [
       if (style === 'real') {
         scenes = scenes.slice(0, maxClips()); plan.scenes = scenes;   // cost guard: cap real clips per video
         if (!readyProviders(ctx.userId).length)
-          return { needs_real_key: true, note: 'No real-scene video key is ready, so NOTHING was made and nothing was spent. Tell them plainly, in your own warm words, exactly this: ' + noKeyWords() + ' If they say canvas, call video_make again with style "canvas" and the same scenes.' };
+          return { needs_real_key: true, free_only: freeOnly(), note: 'No ' + (freeOnly() ? 'free real-scene route is connected' : 'real-scene video key is ready') + ', so NOTHING was made and nothing was spent/charged. Tell them plainly, in your own warm words, exactly this: ' + noKeyWords() + ' If they say canvas, call video_make again with style "canvas" and the same scenes.' };
         const totalWanted = Math.max(6, Math.min(90, Number(a.seconds) || Number(setting('gen_video_seconds')) || 20));
         const perClip = Math.max(3, Math.min(15, Math.round(totalWanted / scenes.length) || 5));
         const estimate = estimatePlan(ctx.userId, scenes.length, perClip);
-        if (confirmBeforeSpend() && !ctx.spendConfirmed) {
+        if (!freeOnly() && confirmBeforeSpend() && !ctx.spendConfirmed) {   // 1.1.47: free = no YES, no $ question
           const user = userById(ctx.userId);
           const pending = requestSpendConfirmation(user, plan, estimate, ctx.channel || 'text', ctx.chatId || null, ctx.ss || null);
           const q = spendQuestion(plan, estimate);
           enqueueText({ userId: ctx.userId, text: q, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(ctx.channel) ? ctx.channel : 'text', chatId: ctx.chatId || null, ss: ctx.ss || null });
           addMessage(ctx.userId, 'assistant', q, null, ctx.chatId || null);
+          ctx.confirmationSent = true;   // 1.1.47 duplicate fix: agent suppresses its own final line
           return { confirmation_asked: true, pending_id: pending.id, approx_cost: estimate.total, provider: estimate.provider,
-            note: 'I already sent them the exact approx-cost question (reply YES VIDEO). End your turn with ONE short line only — do not repeat the question or the price, do not claim the video is being made yet. When they reply YES VIDEO the server makes and sends it by itself.' };
+            note: 'I already sent them the exact approx-cost question (reply YES VIDEO) as the ONLY message. Say NOTHING more this turn — no short line, no repeat. When they reply YES VIDEO the server makes and sends it by itself.' };
         }
       }
       try {
@@ -126,10 +127,11 @@ export const GEN_TOOLS = [
         return { ok: true, sent_as_file: true, provider: out.provider, real_scenes: !!out.real, clips: out.clips || 0,
           approx_cost: out.approx_cost, seconds: Math.round(out.seconds || 0), notes: out.notes,
           note: 'The video is attached to your reply as the file itself and saved in My Stuff. Tell them like a person what you made (title, length, ' +
-            (out.real ? 'REAL motion scenes via ' + out.provider + ', approx cost ' + money(out.approx_cost) : 'canvas animated drawn scenes — say plainly these are animated stills, not real motion') +
+            (out.real ? (freeOnly() || !out.approx_cost ? 'FREE real motion scenes via ' + out.provider + ', $0 charged' : 'REAL motion scenes via ' + out.provider + ', approx cost ' + money(out.approx_cost)) : 'canvas animated drawn scenes — say plainly these are animated stills, not real motion') +
             ', voice/music), pass on any notes plainly, never send a link, and offer a change (shorter, taller for status, different words/music).' };
       } catch (e) {
-        if (e.noRealKey) return { needs_real_key: true, note: 'Tell them plainly: ' + e.message + ' If they say canvas, call video_make again with style "canvas".' };
+        if (e.noRealKey || e.freeUnavailable) return { needs_real_key: !!e.noRealKey, free_unavailable: !!e.freeUnavailable, free_only: freeOnly(),
+          note: 'Tell them plainly, exactly this, and do NOT offer any paid option' + (freeOnly() ? ' (free-only is on)' : '') + ': ' + e.message + ' If they say canvas, call video_make again with style "canvas" and the same scenes.' };
         return { error: 'The video could not be finished (' + String(e.stderr || e.message).replace(/\s+/g, ' ').slice(-300) + '). Tell them plainly, and offer the canvas version (style "canvas"), a shorter video, or a picture instead — do not just refuse, and never call canvas real scenes.' };
       }
     } },

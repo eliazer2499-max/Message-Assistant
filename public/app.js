@@ -810,6 +810,12 @@ async function loadGenerate() {
     const rows = (list) => list.map(p => `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} — ${esc(p.note)}</b>`).join('');
     $('#genProviders').innerHTML = rows(g.providers || []);
     $('#genTts').innerHTML = rows(g.tts || []);
+    $('#genFreeProviders').innerHTML = (g.free_providers || []).map(p =>
+      `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} · $0.00/clip — ${esc(p.note)}</b>`).join('') +
+      `<span>Free-only mode</span><b>${g.free_only ? 'ON — paid video never offered/spent' : 'OFF — paid routes may be offered with YES VIDEO cost confirm'}</b>`;
+    $('#genAgnesModel').value = g.agnes_model || ''; $('#genBigmodelModel').value = g.bigmodel_model || '';
+    $('#genHfSpaceUrl').value = g.hf_space_url || ''; $('#genHfSpaceApi').value = g.hf_space_api || 'generate_video';
+    $('#genHfSpaceMode').value = g.hf_space_mode || 'prompt_duration_aspect_image'; $('#genLocalCmd').value = g.local_video_cmd || '';
     $('#genRealProviders').innerHTML = (g.real_providers || []).map(p =>
       `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} · ${esc(p.model || '')} · approx ${esc(p.approx_clip)}/clip — ${esc(p.note)}</b>`).join('');
     $('#genFalModel').value = g.fal_model || ''; $('#genReplicateModel').value = g.replicate_model || '';
@@ -828,22 +834,36 @@ $('#genTestBtn').onclick = (ev) => busy(ev.currentTarget, 'Making a test picture
     loadGenerate();
   } catch (er) { msg($('#genTestMsg'), er.message); showResult('Test failed', er.message, false); }
 });
+$('#genFreeTestBtn').onclick = (ev) => busy(ev.currentTarget, 'Checking free routes…', async () => {
+  try {
+    const r = await api('POST', '/api/generate/free-test', {}, 60000);
+    msg($('#genFreeTestMsg'), r.test.words, r.test.ok);
+    showResult(r.test.ok ? 'Free routes checked ✓' : 'No free route connected yet', r.test.words, r.test.ok);
+    loadGenerate();
+  } catch (er) { msg($('#genFreeTestMsg'), er.message); showResult('Test failed', er.message, false); }
+});
 $('#genKeysSave').onclick = (ev) => busy(ev.currentTarget, 'Testing keys…', async () => {
   const b = { gen_video_provider_url: $('#genVideoUrl').value, gen_video_provider_model: $('#genVideoModel').value,
     gen_elevenlabs_voice: $('#genElevenVoice').value, gen_elevenlabs_model: $('#genElevenModel').value,
     gen_openai_tts_model: $('#genOpenaiModel').value, gen_openai_tts_voice: $('#genOpenaiVoice').value,
     gen_fal_model: $('#genFalModel').value, gen_replicate_model: $('#genReplicateModel').value,
-    gen_gemini_video_model: $('#genGeminiVideoModel').value, gen_custom_clip_cost: $('#genCustomCost').value };
+    gen_gemini_video_model: $('#genGeminiVideoModel').value, gen_custom_clip_cost: $('#genCustomCost').value,
+    gen_agnes_model: $('#genAgnesModel').value, gen_bigmodel_model: $('#genBigmodelModel').value,
+    gen_hf_space_url: $('#genHfSpaceUrl').value, gen_hf_space_api: $('#genHfSpaceApi').value,
+    gen_hf_space_mode: $('#genHfSpaceMode').value, gen_local_video_cmd: $('#genLocalCmd').value };
   if ($('#genElevenKey').value.trim()) b.elevenlabs_key = $('#genElevenKey').value.trim();
   if ($('#genOpenaiKey').value.trim()) b.openai_tts_key = $('#genOpenaiKey').value.trim();
   if ($('#genVideoKey').value.trim()) b.video_provider_key = $('#genVideoKey').value.trim();
   if ($('#genFalKey').value.trim()) b.fal_key = $('#genFalKey').value.trim();
   if ($('#genReplicateKey').value.trim()) b.replicate_key = $('#genReplicateKey').value.trim();
+  if ($('#genAgnesKey').value.trim()) b.agnes_key = $('#genAgnesKey').value.trim();
+  if ($('#genBigmodelKey').value.trim()) b.bigmodel_key = $('#genBigmodelKey').value.trim();
+  if ($('#genHfToken').value.trim()) b.hf_token = $('#genHfToken').value.trim();
   try {
     const r = await api('POST', '/api/generate/keys', b, 60000);
     const words = Object.values(r.results || {}).join(' ') || 'Saved ✓';
     msg($('#genKeysMsg'), words, true); showResult('Voice/video keys saved ✓', words, true);
-    $('#genElevenKey').value = ''; $('#genOpenaiKey').value = ''; $('#genVideoKey').value = ''; $('#genFalKey').value = ''; $('#genReplicateKey').value = '';
+    $('#genElevenKey').value = ''; $('#genOpenaiKey').value = ''; $('#genVideoKey').value = ''; $('#genFalKey').value = ''; $('#genReplicateKey').value = ''; $('#genAgnesKey').value = ''; $('#genBigmodelKey').value = ''; $('#genHfToken').value = '';
     loadGenerate();
   } catch (er) { msg($('#genKeysMsg'), er.message); showResult('Could not save', er.message, false); }
 });
@@ -1206,7 +1226,10 @@ async function loadMonitor() {
       'No pictures or videos made yet.') +
     '<h3>Picture routes</h3>' + monRows((g.providers || []).map(p =>
       `<div class="legendrow"><span class="chip ${p.ready ? 'ok' : 'pending'}">${p.ready ? 'ready' : 'not set'}</span><span><b>${esc(p.label)}</b><br><span class="muted small">${esc(p.note)}</span></span></div>`), '') +
-    '<h3>Real motion scene providers (approx $/clip)</h3>' + monRows((g.real_providers || []).map(p =>
+    `<div class="kv"><span>Free-only video</span><b>${g.free_only ? 'ON — $0, paid never offered' : 'OFF — paid may be offered'}</b><span>Free-scene order</span><b>${esc((g.free_order || []).join(' → '))}</b></div>` +
+    '<h3>Free real scene providers ($0/clip)</h3>' + monRows((g.free_providers || []).map(p =>
+      `<div class="legendrow"><span class="chip ${p.ready ? 'ok' : 'pending'}">${p.ready ? 'ready' : 'not set'}</span><span><b>${esc(p.label)}</b> · $0.00/clip<br><span class="muted small">${esc(p.note)}</span></span></div>`), '') +
+    '<h3>Paid real motion scene providers (approx $/clip)</h3>' + monRows((g.real_providers || []).map(p =>
       `<div class="legendrow"><span class="chip ${p.ready ? 'ok' : 'pending'}">${p.ready ? 'ready' : 'not set'}</span><span><b>${esc(p.label)}</b> · ${esc(p.model || '')} · approx ${esc(p.approx_clip)}/clip<br><span class="muted small">${esc(p.note)}</span></span></div>`), '');
   // 1.1.44: security — blocked IPs with Unblock, recent security.* events
   const sec = m.security || { blocked: [], events: [] };

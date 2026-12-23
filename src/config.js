@@ -29,6 +29,15 @@ export const cfg = {
   replicateBase: (env.MSA_REPLICATE_BASE || 'https://api.replicate.com/v1').replace(/\/+$/, ''),  // 1.1.46 (test override)
   realVideoPollMs: int(env.MSA_REAL_VIDEO_POLL_MS, 8000),  // 1.1.46: how often a real-scene job is checked
   realVideoTimeoutMs: int(env.MSA_REAL_VIDEO_TIMEOUT_MS, 600000),
+  freeVideoTimeoutMs: int(env.MSA_FREE_VIDEO_TIMEOUT_MS, 900000), // 1.1.47 free queues are slow
+  localVideoTimeoutMs: int(env.MSA_LOCAL_VIDEO_TIMEOUT_MS, 3600000),
+  agnesBase: (env.MSA_AGNES_BASE || 'https://apihub.agnes-ai.com').replace(/\/+$/, ''),
+  bigmodelBase: (env.MSA_BIGMODEL_BASE || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, ''),
+  hfBase: (env.MSA_HF_BASE || 'https://huggingface.co').replace(/\/+$/, ''),
+  hfWanBase: (env.MSA_HF_WAN_BASE || 'https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space').replace(/\/+$/, ''),
+  flowUrl: env.MSA_FLOW_URL || 'https://labs.google/fx/tools/flow',
+  klingUrl: env.MSA_KLING_URL || 'https://klingai.com/',
+  pixverseUrl: env.MSA_PIXVERSE_URL || 'https://app.pixverse.ai/',
   searchBase: env.MSA_SEARCH_BASE || '',          // test override for web_search
   newsBase: env.MSA_NEWS_BASE || '',              // test override for latest_news (Google News RSS)
   ytdlp: env.MSA_YTDLP || '',                     // yt-dlp binary for youtube_audio (blank = find it)

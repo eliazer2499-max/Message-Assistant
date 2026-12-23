@@ -14,6 +14,8 @@
 import { all, get, run, now, setting, secret, audit, log } from './db.js';
 import { cfg } from './config.js';
 import * as aikeys from './aikeys.js';
+import { freeOnly, readyFreeProviders, generateFreeClip, freeUnavailableWords, freeProviderStatus, FREE_LABEL } from './freevideo.js';
+export { freeOnly, readyFreeProviders, freeUnavailableWords, freeProviderStatus };
 
 export const REAL_PROVIDERS = ['fal', 'gemini', 'replicate', 'custom'];
 export const scenesMode = () => ['real_first', 'real_only', 'canvas_only'].includes(setting('gen_video_scenes'))
@@ -29,7 +31,7 @@ export const clipSeconds = () => Math.max(3, Math.min(15, Number(setting('gen_re
 export const realResolution = () => ['480p', '720p', '1080p'].includes(setting('gen_real_resolution')) ? setting('gen_real_resolution') : '720p';
 export const confirmBeforeSpend = () => setting('gen_real_confirm') !== '0';
 
-export const modelFor = (id) => id === 'fal' ? (setting('gen_fal_model') || 'fal-ai/wan/v2.2-a14b/text-to-video/turbo')
+export const modelFor = (id) => FREE_LABEL[id] ? FREE_LABEL[id] : id === 'fal' ? (setting('gen_fal_model') || 'fal-ai/wan/v2.2-a14b/text-to-video/turbo')
   : id === 'replicate' ? (setting('gen_replicate_model') || 'wan-video/wan-2.2-t2v-fast')
   : id === 'gemini' ? (setting('gen_gemini_video_model') || 'gemini-omni-1.2-flash')
   : (setting('gen_video_provider_model') || '');
@@ -40,6 +42,7 @@ export function clipCost(id, seconds = clipSeconds(), resolution = realResolutio
   return v == null ? null : Math.round(v * 1000) / 1000;
 }
 function clipCostRaw(id, seconds, resolution) {
+  if (FREE_LABEL[id]) return 0;
   const m = modelFor(id).toLowerCase();
   if (id === 'fal') {
     if (m.includes('turbo')) return resolution === '480p' ? 0.05 : resolution === '720p' ? 0.10 : 0.10; // Wan turbo: flat per video
@@ -72,7 +75,9 @@ export function providerReady(id, userId = 0) {
   if (id === 'custom') return !!(setting('gen_video_provider_url') && secret('gen_video_provider_key'));
   return false;
 }
-export const readyProviders = (userId = 0) => realOrder().filter(id => providerReady(id, userId));
+export const readyPaidProviders = (userId = 0) => realOrder().filter(id => providerReady(id, userId));
+/** Providers that may be used right now: free-only (default) = free routes ONLY, paid never offered. */
+export const readyProviders = (userId = 0) => freeOnly() ? readyFreeProviders() : [...readyFreeProviders(), ...readyPaidProviders(userId)];
 
 export function realProviderStatus(userId = 0) {
   const note = {
@@ -88,7 +93,7 @@ export function realProviderStatus(userId = 0) {
   }));
 }
 /** Plain words when no real-scene key can work — cheapest option named, canvas offered, never a flat refusal. */
-export const noKeyWords = () =>
+export const noKeyWords = () => freeOnly() ? freeUnavailableWords() :
   'Real motion scenes need a paid video key — there is no free real-video route on the regular tokens (Google video has no free tier, and Cloudflare has no video model). ' +
   'The cheapest is fal.ai: about $0.10 per real clip at 720p (Wan 2.2 Turbo), so a 4-scene video is about $0.40. ' +
   'The admin adds the key in Settings → Image & video → Real motion scenes (tested on entry, nothing spent on the test), or turns on billing for the existing Gemini key (about $0.07 per second). ' +
@@ -365,7 +370,14 @@ async function customClip({ prompt, image, aspect, seconds }) {
 const CLIP = { fal: falClip, replicate: replicateClip, gemini: geminiClip, custom: customClip };
 /** One real-motion clip, trying the admin's provider order. Throws with every route named. */
 export async function generateRealClip({ userId = 0, prompt, image = null, aspect = '16:9', seconds = clipSeconds(), onStage = null, only = null }) {
-  const order = only ? [only] : readyProviders(userId);
+  // 1.1.47 free-only: paid CLIP routes below are unreachable; only free routes run.
+  if (freeOnly() || (only && FREE_LABEL[only]))
+    return generateFreeClip({ userId, prompt, image, aspect, seconds, onStage, only: only && FREE_LABEL[only] ? only : null });
+  const order = only ? [only] : readyPaidProviders(userId);
+  if (!only && readyFreeProviders().length) {
+    try { return await generateFreeClip({ userId, prompt, image, aspect, seconds, onStage }); }
+    catch (e) { if (!order.length) throw e; log('gen', 'free routes failed, paid allowed (free-only off):', plainErr(e)); }
+  }
   if (!order.length) { const e = new Error(noKeyWords()); e.noRealKey = true; throw e; }
   const tries = [];
   for (const id of order) {
@@ -385,7 +397,11 @@ export async function generateRealClip({ userId = 0, prompt, image = null, aspec
 }
 /** Approx total for a plan, from the first ready provider (the one tried first). */
 export function estimatePlan(userId, clips, seconds = clipSeconds()) {
-  const ready = readyProviders(userId);
+  if (freeOnly()) {
+    const free = readyFreeProviders();
+    return free.length ? { provider: free[0], model: FREE_LABEL[free[0]], clips, per_clip: 0, total: 0, free: true } : null;
+  }
+  const ready = readyPaidProviders(userId);
   if (!ready.length) return null;
   const per = clipCost(ready[0], seconds);
   return { provider: ready[0], model: modelFor(ready[0]), clips, per_clip: per, total: per == null ? null : Math.round(per * clips * 100) / 100 };

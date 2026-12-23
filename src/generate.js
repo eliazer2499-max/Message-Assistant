@@ -21,7 +21,9 @@ import { all, get, run, now, setting, setSetting, secret, setSecret, audit, log 
 import { cfg } from './config.js';
 import * as aikeys from './aikeys.js';
 import { cfGenerate, cfPlan, cfModelsFor, cfAddUsage, cfCost, cfBase, CF_AUTO } from './cloudflare.js';
-import { realProviderStatus, testRealKey, scenesMode, realOrder, maxClips, clipSeconds, confirmBeforeSpend, money } from './realvideo.js';   // 1.1.46 real motion scenes
+import { realProviderStatus, testRealKey, scenesMode, realOrder, maxClips, clipSeconds, confirmBeforeSpend, money, freeOnly, freeProviderStatus } from './realvideo.js';
+import { testFreeKey, testFreeRoutes, freeOrder } from './freevideo.js';
+export { testFreeRoutes };   // 1.1.46 real motion scenes
 
 export const imageEnabled = () => setting('gen_image_enabled') !== '0';
 export const videoEnabled = () => setting('gen_video_enabled') !== '0';
@@ -72,6 +74,7 @@ export function genSummary() {
   return {
     image_enabled: imageEnabled(), video_enabled: videoEnabled(), order: providerOrder(),
     scenes_mode: scenesMode(), real_order: realOrder(), real_providers: realProviderStatus(),
+    free_only: freeOnly(), free_order: freeOrder(), free_providers: freeProviderStatus(),
     today: { images: count('image', 'done'), videos: count('video', 'done'), failed: count('image', 'failed') + count('video', 'failed'),
       real_clips: Number(realToday.clips) || 0, approx_cost: Math.round((Number(realToday.cost) || 0) * 100) / 100,
       approx_cost_words: money(Math.round((Number(realToday.cost) || 0) * 100) / 100) },
@@ -233,10 +236,11 @@ async function viaPollinations({ prompt, aspect }) {
 const ROUTES = { cloudflare: viaCloudflare, gemini: viaGemini, openai: viaOpenAi, pollinations: viaPollinations };
 
 /** Make one picture, trying the admin's provider order. Edit needs Gemini (or a chat-picture key). */
-export async function generateImage({ userId = 0, prompt, aspect = '1:1', editImage = null, onStage = null }) {
+export async function generateImage({ userId = 0, prompt, aspect = '1:1', editImage = null, onStage = null, freeOnlyVideo = false }) {
   const clean = String(prompt || '').trim().slice(0, 4000);
   if (!clean) throw new Error('Tell me what picture to make.');
   let order = providerOrder();
+  if (freeOnlyVideo) order = order.filter(x => ['cloudflare', 'pollinations'].includes(x)); // 1.1.47: no billed Gemini/OpenAI pictures inside a free video
   if (editImage) order = [...order.filter(x => x === 'gemini' || x === 'openai'), ...order.filter(x => x !== 'gemini' && x !== 'openai')];
   const tries = [];
   for (const id of order) {
@@ -348,11 +352,11 @@ async function ttsGroq(text, userId) {
   return { parts: bufs, ext: 'wav', provider: 'groq-orpheus' };
 }
 /** One narration track for the whole video (one request keeps the voice steady). */
-export async function voiceover(text, userId = 0, onStage = null) {
+export async function voiceover(text, userId = 0, onStage = null, freeOnlyVideo = false) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return null;
   const tries = [];
-  for (const id of ttsOrder()) {
+  for (const id of ttsOrder().filter(x => !freeOnlyVideo || ['gemini', 'cloudflare', 'groq', 'local'].includes(x))) { // 1.1.47: no paid ElevenLabs/OpenAI voice inside a free video
     if (id === 'local') continue;   // local flite is rendered by canvas.js (needs ffmpeg anyway)
     if (onStage) onStage('recording voiceover (' + id + ')', id);
     try {
@@ -376,6 +380,7 @@ export async function saveGenKeys(b = {}, actor = 'admin') {
       return 'ElevenLabs key works' + (j.subscription?.tier ? ' (' + j.subscription.tier + ' plan)' : '') + '.';
     }
     if (kind === 'fal' || kind === 'replicate') return testRealKey(kind, key);   // 1.1.46: auth check only, never spends
+    if (['agnes', 'bigmodel', 'hf'].includes(kind)) return testFreeKey(kind, key); // 1.1.47 free keys, no generation
     if (kind === 'openai_tts') {
       const r = await fetch(cfg.openaiTtsBase + '/models', { signal: AbortSignal.timeout(20000), headers: { Authorization: 'Bearer ' + key } });
       if (!r.ok) throw new Error('OpenAI did not accept that key (' + r.status + '). Check it and paste again — nothing was saved.');
@@ -388,7 +393,9 @@ export async function saveGenKeys(b = {}, actor = 'admin') {
   };
   for (const [field, secretName, kind] of [['elevenlabs_key', 'gen_elevenlabs_key', 'elevenlabs'],
     ['openai_tts_key', 'gen_openai_tts_key', 'openai_tts'], ['video_provider_key', 'gen_video_provider_key', 'video'],
-    ['fal_key', 'gen_fal_key', 'fal'], ['replicate_key', 'gen_replicate_key', 'replicate']]) {
+    ['fal_key', 'gen_fal_key', 'fal'], ['replicate_key', 'gen_replicate_key', 'replicate'],
+    ['agnes_key', 'gen_agnes_key', 'agnes'], ['bigmodel_key', 'gen_bigmodel_key', 'bigmodel'],
+    ['hf_token', 'gen_hf_token', 'hf']]) {
     if (b[field] === undefined) continue;
     const v = String(b[field] || '').trim();
     if (!v) { setSecret(secretName, ''); out[field] = 'Removed.'; continue; }
@@ -397,7 +404,8 @@ export async function saveGenKeys(b = {}, actor = 'admin') {
   }
   for (const k of ['gen_video_provider_url', 'gen_video_provider_model', 'gen_elevenlabs_voice', 'gen_elevenlabs_model',
     'gen_openai_tts_model', 'gen_openai_tts_voice', 'gen_fal_model', 'gen_replicate_model', 'gen_gemini_video_model',
-    'gen_custom_clip_cost']) if (b[k] !== undefined) setSetting(k, String(b[k]).slice(0, 300));
+    'gen_custom_clip_cost', 'gen_hf_space_url', 'gen_hf_space_api', 'gen_hf_space_mode',
+    'gen_agnes_model', 'gen_bigmodel_model', 'gen_local_video_cmd']) if (b[k] !== undefined) setSetting(k, String(b[k]).slice(0, 300));
   audit(actor, 'gen.keys_saved', Object.keys(out).join(',') || 'settings');
   return { results: out, status: genAdminStatus() };
 }
@@ -406,7 +414,12 @@ export function genAdminStatus() {
     image_enabled: imageEnabled(), video_enabled: videoEnabled(), order: providerOrder(), tts_order: ttsOrder(),
     providers: providerStatus(), tts: ttsStatus(),
     keys: { elevenlabs: !!secret('gen_elevenlabs_key'), openai_tts: !!secret('gen_openai_tts_key'), video_provider: videoProviderReady(),
-      fal: !!secret('gen_fal_key'), replicate: !!secret('gen_replicate_key') },
+      fal: !!secret('gen_fal_key'), replicate: !!secret('gen_replicate_key'),
+      agnes: !!secret('gen_agnes_key'), bigmodel: !!secret('gen_bigmodel_key'), hf: !!secret('gen_hf_token') },
+    free_only: freeOnly(), free_order: freeOrder(), free_providers: freeProviderStatus(),
+    hf_space_url: setting('gen_hf_space_url'), hf_space_api: setting('gen_hf_space_api'), hf_space_mode: setting('gen_hf_space_mode'),
+    agnes_model: setting('gen_agnes_model'), bigmodel_model: setting('gen_bigmodel_model'),
+    local_video_cmd: setting('gen_local_video_cmd'),
     real_providers: realProviderStatus(), scenes_mode: scenesMode(), real_order: realOrder(),
     real_max_clips: maxClips(), real_clip_seconds: clipSeconds(), real_confirm: confirmBeforeSpend(),
     fal_model: setting('gen_fal_model'), replicate_model: setting('gen_replicate_model'),
