@@ -16,7 +16,7 @@ import { genSummary } from './generate.js';   // 1.1.45 generation jobs
 const DAY = 86400000;
 const dayStr = (t) => { try { return new Date(t).toLocaleDateString('en-CA', { timeZone: setting('timezone') || 'America/New_York' }); } catch { return new Date(t).toISOString().slice(0, 10); } };
 const label = (r) => (r && (r.name || (r.phone && !String(r.phone).startsWith('conv:') ? r.phone : ''))) || ('#' + (r && r.id));
-const chanWord = (c) => c === 'whatsapp' ? 'WhatsApp' : c === 'web' ? 'App chat' : c === 'simplesender' ? 'SimpleSender' : 'Text';
+const chanWord = (c) => c === 'whatsapp' ? 'WhatsApp' : c === 'web' ? 'App chat' : c === 'simplesender' ? 'SimpleSender' : c === 'juliet' ? 'Juliet' : 'Text';
 
 // ---- CPU sampling: % since the previous sample (process + whole machine).
 // First call has no previous sample, so it reports the process average since
@@ -93,6 +93,10 @@ function accounts(t) {
       whatsapp_waiting: (waBy.waiting || 0) + (waBy.pairing || 0),
       whatsapp_problem: Object.entries(waBy).filter(([s]) => !['connected', 'waiting', 'pairing'].includes(s)).reduce((a, [, n]) => a + n, 0),
       simplesender_users: get("SELECT COUNT(*) AS n FROM users WHERE last_channel='simplesender'").n,
+      juliet_connected: (() => { try { return get("SELECT COUNT(*) AS n FROM users WHERE juliet_status='connected' AND COALESCE(juliet_disabled,0)=0").n; } catch { return 0; } })(),   // 1.1.48
+      juliet_waiting: (() => { try { return get("SELECT COUNT(*) AS n FROM users WHERE juliet_status='waiting'").n; } catch { return 0; } })(),
+      juliet_problem: (() => { try { return get("SELECT COUNT(*) AS n FROM users WHERE juliet_status='error' OR COALESCE(juliet_disabled,0)=1 AND juliet_status IS NOT NULL").n; } catch { return 0; } })(),
+      juliet_last_error: (() => { try { const r = get("SELECT juliet_error FROM users WHERE juliet_error IS NOT NULL AND juliet_error<>'' ORDER BY juliet_last_poll_at DESC LIMIT 1"); return r ? r.juliet_error : ''; } catch { return ''; } })(),
       google_connected: googleConnected, google_signin_linked: googleLinked,
       own_ai_keys_people: (() => { try { return get('SELECT COUNT(DISTINCT user_id) AS n FROM ai_keys WHERE user_id>0').n; } catch { return 0; } })(),
     },
@@ -209,7 +213,7 @@ function usageToday(t) {
     COALESCE(SUM(model_calls),0) AS model_calls, COALESCE(SUM(tokens),0) AS tokens FROM usage WHERE day=?`, today);
   const inBy = Object.fromEntries(all("SELECT COALESCE(channel,'text') AS c, COUNT(*) AS n FROM jobs WHERE created>=? GROUP BY c", dayStart).map(r => [r.c, r.n]));
   const outBy = Object.fromEntries(all("SELECT COALESCE(channel,'text') AS c, COUNT(*) AS n FROM outbox WHERE sent_at>=? AND status='sent' GROUP BY c", dayStart).map(r => [r.c, r.n]));
-  const channels = ['text', 'whatsapp', 'web', 'simplesender'].map(c => ({ channel: c, label: chanWord(c), in: inBy[c] || 0, out: outBy[c] || 0 }));
+  const channels = ['text', 'whatsapp', 'web', 'simplesender', 'juliet'].map(c => ({ channel: c, label: chanWord(c), in: inBy[c] || 0, out: outBy[c] || 0 }));   // 1.1.48 juliet in/out
   let creditsSpent = 0;
   try { creditsSpent = Math.round(all("SELECT delta FROM credit_ledger WHERE ts>=? AND delta<0", dayStart).reduce((a, r) => a - r.delta, 0) * 100) / 100; } catch {}
   const top = all(`SELECT u.id, u.name, u.phone, x.messages, x.model_calls FROM usage x JOIN users u ON u.id=x.user_id
@@ -225,6 +229,7 @@ function usageToday(t) {
       sends_failed: get("SELECT COUNT(*) AS n FROM outbox WHERE created>=? AND status='failed'", dayStart).n,
       brain_switches: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='brain.switch'", dayStart).n,
       whatsapp_problems: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action LIKE 'whatsapp.%' AND action<>'whatsapp.connected'", dayStart).n,
+      juliet_problems: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action LIKE 'juliet.%' AND action NOT IN ('juliet.connected','juliet.message_received','juliet.webhook_received','juliet.poll_result')", dayStart).n,
       reactions_missed: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='reaction.not_landed'", dayStart).n,
     },
   };

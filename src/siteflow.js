@@ -26,8 +26,8 @@ export async function picture(userId, dir, opts = {}) {
   }
 }
 /** Queue a picture for someone (then the text, if any). */
-export function sendPicture({ userId = null, toPhone = null, media, text = '', kind = 'reply', channel = 'text', chatId = null, ss = null }) {
-  return enqueueText({ userId, toPhone, text: text || ' ', kind, media: media.file, mediaUrl: media.url, channel, chatId, ss });
+export function sendPicture({ userId = null, toPhone = null, media, text = '', kind = 'reply', channel = 'text', chatId = null, ss = null, julietReplyTo = null }) {
+  return enqueueText({ userId, toPhone, text: text || ' ', kind, media: media.file, mediaUrl: media.url, channel, chatId, ss, julietReplyTo });
 }
 /** 1.1.46: the SimpleSender route stored on a site request, if any. */
 export const ssRouteOf = (r) => r && r.ss_account_id !== null && r.ss_account_id !== undefined
@@ -122,7 +122,7 @@ export async function userDecide(r, yes, user, channel = 'text', ss = null) {
     if (S.approvalOn() && !S.isAdminUser(user)) {
       run("UPDATE site_requests SET status='ask_admin', updated=? WHERE id=?", now(), r.id);
       audit('user#' + user.id, 'site.to_admin', `S${r.id} ${r.public_name}`);
-      say(user.id, channel === 'whatsapp' ? 'Waiting for admin approval. I will tell you here when it is decided.' : "Waiting for admin approval. I'll text you when it's decided.", channel, ss || ssRouteOf(r));
+      say(user.id, channel === 'whatsapp' || channel === 'juliet' ? 'Waiting for admin approval. I will tell you here when it is decided.' : "Waiting for admin approval. I'll text you when it's decided.", channel, ss || ssRouteOf(r));
       notifyAdmins(S.requestById(r.id)).catch(e => log('sites', 'admin notice failed:', e.message));
       return 'ask_admin';
     }

@@ -24,6 +24,7 @@ import * as portal from './portal.js';
 import * as INTEG from './integrations.js';
 import * as VAULT from './vault.js';
 import * as WA from './whatsapp.js';   // 1.1.24
+import * as JULIET from './juliet.js';   // 1.1.48: Juliet agent channel
 import * as BULK from './bulk.js';       // 1.1.26: message all users
 import * as ANALYTICS from './analytics.js';   // 1.1.26: dashboard charts
 import * as MONITOR from './monitor.js';
@@ -41,7 +42,7 @@ const PUBLIC = path.join(APP_DIR, 'public');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
 const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 'busy_text', 'daily_limit', 'max_steps', 'job_minutes', 'history_messages', 'max_parallel',
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
-  'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled', 'whatsapp_contact_icon',
+  'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled', 'whatsapp_contact_icon', 'juliet_enabled',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
   'vault_enabled', 'vault_card_enabled', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
   'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order',
@@ -70,6 +71,7 @@ async function body(req, limit = 64 * 1024) {
   for await (const c of req) { n += c.length; if (n > limit) throw Object.assign(new Error('Too much data'), { status: 413 }); chunks.push(c); }
   if (!n) return {};
   const raw = Buffer.concat(chunks).toString('utf8');
+  req.__rawBody = raw;   // 1.1.48: exact bytes for the Juliet webhook HMAC
   const ct = String(req.headers['content-type'] || '');
   if (ct.includes('application/x-www-form-urlencoded')) return Object.fromEntries(new URLSearchParams(raw));
   try { return JSON.parse(raw); } catch {
@@ -114,6 +116,7 @@ on('GET', /^\/api\/overview$/, async () => ({
   // 1.1.28: dashboard tile numbers — recorded data only
   active_today: get('SELECT COUNT(DISTINCT user_id) AS n FROM usage WHERE day=? AND messages>0', users.today()).n,
   whatsapp: { connected: WA.adminList().filter(u => u.state === 'connected').length, enabled: WA.enabled() },
+  juliet: { connected: JULIET.adminList().filter(u => u.state === 'connected').length, waiting: JULIET.adminList().filter(u => u.state === 'waiting').length, problem: JULIET.adminList().filter(u => u.state === 'error' || u.state === 'disabled').length, enabled: JULIET.enabled() },   // 1.1.48
   simplesender: (() => { const x = SS.status(); return { enabled: x.enabled, mode: x.mode, ready: x.ready, number: x.number,
     credits_left: x.credits ? (x.credits.creditsRemaining ?? null) : null, last_error: x.last_error,
     private_count: x.private_count, private_ready: (x.private_users || []).filter(u => u.ready).length,
@@ -224,6 +227,7 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
     if (k === 'timezone') { try { new Date().toLocaleString('en-US', { timeZone: v }); } catch { throw Object.assign(new Error('Unknown timezone'), { status: 400 }); } }
     if (k === 'portal_enabled') { portal.setEnabled(v === '1', 'admin'); continue; }
     if (k === 'whatsapp_connect_enabled') { WA.setEnabled(v === '1', 'admin'); continue; }   // 1.1.24: stops/starts the poll loops too
+    if (k === 'juliet_enabled') { JULIET.setEnabled(v === '1', 'admin'); continue; }   // 1.1.48: stops/starts Juliet poll loops too
     if (k === 'connection_texts' && !['once', 'off', 'every'].includes(v)) throw Object.assign(new Error('Unknown choice for the connection texts'), { status: 400 });
     setSetting(k, v);
   }
@@ -246,6 +250,14 @@ on('POST', /^\/api\/temp-login$/, async (req, { b }) => ({ temp: portal.setTempP
 on('POST', /^\/api\/temp-login\/cancel$/, async () => ({ temp: portal.cancelTempPassword('admin') }));
 // 1.1.24: who has WhatsApp connected (status only, never a token)
 on('GET', /^\/api\/whatsapp$/, async () => ({ enabled: WA.enabled(), people: WA.adminList() }));
+// 1.1.48: who connected Juliet (status/names/masked only, never a key/secret/URL) + per-user disable/test
+on('GET', /^\/api\/juliet$/, async () => ({ enabled: JULIET.enabled(), people: JULIET.adminList() }));
+on('POST', /^\/api\/juliet\/(\d+)\/disable$/, async (req, { m, b }) => ({ enabled: JULIET.enabled(), people: JULIET.adminSetDisabled(Number(m[1]), !!b.disabled, 'admin') }));
+on('POST', /^\/api\/juliet\/(\d+)\/test$/, async (req, { m }) => { const r = await JULIET.adminTest(Number(m[1]), 'admin'); return { enabled: JULIET.enabled(), people: r.people, test: r.test }; });
+// 1.1.48: Juliet incoming webhook (open: unguessable per-user URL token routes +
+// authenticates; whsec_ HMAC verified inside when the person saved one)
+on('POST', /^\/webhooks\/juliet\/([A-Za-z0-9_-]{16,80})$/, async (req, { m, b }) =>
+  JULIET.handleWebhook(m[1], b || {}, { rawBody: req.__rawBody || '', headers: req.headers }), { open: true });
 // 1.1.31: SimpleSender setup (key tested on entry) + outgoing email setup (tested on entry)
 on('GET', /^\/api\/simplesender$/, async () => ({ simplesender: SS.status() }));
 on('POST', /^\/api\/simplesender$/, async (req, { b }) => ({ simplesender: await SS.saveConfig(b || {}, 'admin') }));
@@ -336,6 +348,12 @@ U('POST', /^\/api\/u\/whatsapp\/pair$/, async (req, { usession }) => ({ whatsapp
 U('POST', /^\/api\/u\/whatsapp\/reread$/, async (req, { usession }) => ({ whatsapp: await WA.reread(usession.user_id) }));
 U('POST', /^\/api\/u\/whatsapp\/test$/, async (req, { usession }) => ({ whatsapp: { ...WA.status(usession.user_id), test: await WA.testConnection(usession.user_id) } }));
 U('POST', /^\/api\/u\/whatsapp\/disconnect$/, async (req, { usession }) => ({ whatsapp: WA.disconnect(usession.user_id) }));
+// 1.1.48: connect Juliet with the person's own jul_ agent key (sealed, tested on entry)
+U('GET', /^\/api\/u\/juliet$/, async (req, { usession }) => ({ juliet: JULIET.status(usession.user_id) }));
+U('POST', /^\/api\/u\/juliet$/, async (req, { usession, b }) => ({ juliet: await JULIET.connect(usession.user_id, { key: b.key || '', webhookSecret: b.webhook_secret }) }));
+U('POST', /^\/api\/u\/juliet\/check$/, async (req, { usession }) => ({ juliet: await JULIET.checkNow(usession.user_id) }));
+U('POST', /^\/api\/u\/juliet\/test$/, async (req, { usession }) => ({ juliet: { ...JULIET.status(usession.user_id), test: await JULIET.testConnection(usession.user_id) } }));
+U('POST', /^\/api\/u\/juliet\/disconnect$/, async (req, { usession }) => ({ juliet: JULIET.disconnect(usession.user_id) }));
 // 1.1.46: own private SimpleSender account (only when the admin mode allows it)
 U('GET', /^\/api\/u\/simplesender$/, async (req, { usession }) => ({ simplesender: SS.userStatus(usession.user_id) }));
 U('POST', /^\/api\/u\/simplesender$/, async (req, { usession, b }) => ({ simplesender: await SS.savePrivate(usession.user_id, b || {}, 'user#' + usession.user_id) }));
@@ -683,7 +701,7 @@ export function handler() {
       const usession = r.user ? portal.sessionFrom(usid) : null;
       const who = r.user ? usession : session;
       if (!r.open && !who) return send(res, 401, { error: r.user && !portal.enabled() ? 'The web chat is turned off by the admin.' : 'Please sign in' });
-      if (req.method !== 'GET' && url.pathname !== '/webhooks/simplesender') {
+      if (req.method !== 'GET' && !url.pathname.startsWith('/webhooks/')) {   // 1.1.48: provider webhooks carry no Origin/CSRF
         const origin = req.headers.origin;
         if (origin && origin !== 'null' && new URL(origin).host !== req.headers.host && new URL(origin).host !== new URL(cfg.publicUrl).host) return send(res, 403, { error: 'Wrong origin' });
         if (origin === 'null') return send(res, 403, { error: 'Wrong origin' });
@@ -691,7 +709,7 @@ export function handler() {
       }
       const b = req.method === 'POST' ? await body(req, url.pathname === '/api/u/send' ? 22 * 1024 * 1024 : 64 * 1024) : {};   // 1.1.41: attachments ride base64 in the send body
       reqBody = b;
-      const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid, ck });
+      const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid, ck, rawBody: req.__rawBody || '' });
       // 1.1.44: a good sign-in clears the wrong-try count; admin sign-in from a new IP is noted
       if (/^\/api\/(login\/(verify|password)|u\/login\/(verify|password|temp|email-password|email-code\/verify))$/.test(url.pathname)) {
         SECURITY.clearFails(clientIp(req));

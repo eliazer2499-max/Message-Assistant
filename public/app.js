@@ -789,7 +789,7 @@ async function loadSpeed() {
   } catch {}
 }
 async function loadSettings() {
-  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadTerms(); loadSimplesender(); loadMail(); loadGenerate();
+  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadJuliet(); loadTerms(); loadSimplesender(); loadMail(); loadGenerate();
   checkUpdates(false);   // 1.0.3: first and on its own (before, a slow or failed part above it left "Checking…" forever)
   try {
     const d = await GET('/api/settings');
@@ -935,7 +935,7 @@ async function saveSettings(ev) {
   const b = { admin_phones: $('#adminPhones').value };
   $$('#v-settings [data-s]').forEach(i => { b[i.dataset.s] = i.type === 'checkbox' ? (i.checked ? '1' : '0') : i.value; });
   const say = (t, ok) => { msg($('#setMsg'), t, ok); $$('.setMsg2').forEach(n => msg(n, t, ok)); };
-  try { await POST('/api/settings', b); say('Saved \u2713', true); setSettingsDirty(false); loadWhatsapp(); loadGoogle(); }
+  try { await POST('/api/settings', b); say('Saved \u2713', true); setSettingsDirty(false); loadWhatsapp(); loadJuliet(); loadGoogle(); }
   catch (er) { say(er.message, false); showResult('Could not save', er.message, false); }
   });
 }
@@ -1005,6 +1005,46 @@ $('#waSeeUsers').onclick = () => {
   const count = box.children.length;
   $('#waSeeUsers').textContent = (open ? 'Hide users' : 'See users') + ' (' + count + ')';
 };
+
+// 1.1.48: Juliet admin — summary + closed See users (status/masked only, test + disable per person)
+function showJulietAdmin(r) {
+  const people = r.people || [];
+  const n = (s) => people.filter(u => u.state === s).length;
+  const parts = [];
+  if (r.enabled === false) parts.push('Juliet connect is OFF (card hidden, polling stopped, keys kept sealed)');
+  if (n('connected')) parts.push(n('connected') + ' connected');
+  if (n('waiting')) parts.push(n('waiting') + ' waiting');
+  if (n('error')) parts.push(n('error') + ' problem');
+  if (n('disabled')) parts.push(n('disabled') + ' disabled by admin');
+  $('#julietSummary').textContent = parts.length ? parts.join(' · ') + '.' : 'Nobody has connected Juliet yet.';
+  const btn = $('#julietSeeUsers');
+  btn.classList.toggle('hidden', !people.length);
+  btn.textContent = ($('#julietPeople').classList.contains('hidden') ? 'See users' : 'Hide users') + ' (' + people.length + ')';
+  $('#julietPeople').innerHTML = people.map(u =>
+    `<div class="accrow"><span class="dot ${u.state === 'connected' ? 'ok' : u.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${esc(u.label)}</b><div class="muted small">Juliet ${esc(u.state)}${u.agent_name ? ' · agent "' + esc(u.agent_name) + '"' : ''}${u.person_name ? ' for ' + esc(u.person_name) : ''}${u.masked_key ? ' · key ' + esc(u.masked_key) : ''}${u.last_message_at ? ' · last message ' + when(u.last_message_at) : ''}${u.last_poll_at ? ' · last checked ' + when(u.last_poll_at) : ''}${u.error ? '<br>' + esc(u.error) : ''}</div></div>` +
+    `<button type="button" class="small" data-juliet-test="${u.id}">Test</button>` +
+    `<button type="button" class="small" data-juliet-disable="${u.id}" data-disabled="${u.admin_disabled ? '1' : ''}">${u.admin_disabled ? 'Enable' : 'Disable'}</button></div>`).join('');
+  for (const b of document.querySelectorAll('[data-juliet-test]')) b.onclick = (e) => busy(e.currentTarget, 'Testing…', async () => {
+    try { const rr = await POST('/api/juliet/' + b.dataset.julietTest + '/test'); showJulietAdmin(rr);
+      const t = rr.test || {}; const words = t.message || t.error || 'Done.';
+      msg($('#julietMsg'), words, !!t.ok); showResult(t.ok ? 'Juliet works ✓' : 'Juliet test failed', words, !!t.ok); }
+    catch (er) { msg($('#julietMsg'), er.message); showResult('Juliet test failed', er.message, false); }
+  });
+  for (const b of document.querySelectorAll('[data-juliet-disable]')) b.onclick = (e) => busy(e.currentTarget, 'Saving…', async () => {
+    const disable = !b.dataset.disabled;
+    try { const rr = await POST('/api/juliet/' + b.dataset.julietDisable + '/disable', { disabled: disable }); showJulietAdmin(rr);
+      const words = disable ? 'Juliet disabled for that person — nothing polls or sends; their key stays sealed.' : 'Juliet enabled again for that person — checking resumes.';
+      msg($('#julietMsg'), words, true); showResult(disable ? 'Disabled' : 'Enabled ✓', words, true); }
+    catch (er) { msg($('#julietMsg'), er.message); showResult('Could not save', er.message, false); }
+  });
+}
+async function loadJuliet() { try { showJulietAdmin(await GET('/api/juliet')); } catch {} }
+$('#julietSeeUsers').onclick = () => {
+  const box = $('#julietPeople'), open = box.classList.toggle('hidden') === false;
+  $('#julietSeeUsers').setAttribute('aria-expanded', String(open));
+  $('#julietSeeUsers').textContent = (open ? 'Hide users' : 'See users') + ' (' + box.children.length + ')';
+};
+
 // (the WhatsApp switch is a data-s setting now: it saves with the Save button, like every switch)
 
 
@@ -1026,7 +1066,7 @@ $('#bulkPreview').onclick = async () => {
   try {
     const p = await POST('/api/bulk/preview', { text, channel: $('#bulkChannel').value });
     $('#bulkPreviewWords').innerHTML = p.count
-      ? `This goes to <b>${p.count} approved user(s)</b> — ${p.by_channel.text} by text, ${p.by_channel.whatsapp} by WhatsApp, ${p.by_channel.simplesender || 0} by SimpleSender:<br>` +
+      ? `This goes to <b>${p.count} approved user(s)</b> — ${p.by_channel.text} by text, ${p.by_channel.whatsapp} by WhatsApp, ${p.by_channel.simplesender || 0} by SimpleSender, ${p.by_channel.juliet || 0} by Juliet:<br>` +
         p.recipients.map(r => esc(r.label) + ' (' + r.channel + ')').join(', ') +
         `<br><br>Message: “${esc(p.text)}”`
       : 'Nobody would receive it with that channel choice.';
@@ -1105,7 +1145,7 @@ async function loadAnalytics() {
   const pp = a.people || {};
   $('#anPeople').innerHTML = barChart([
     { label: 'Approved', value: pp.approved || 0 }, { label: 'Waiting approval', value: pp.pending || 0 },
-    { label: 'Blocked', value: pp.blocked || 0 }, { label: 'WhatsApp connected', value: pp.whatsapp_connected || 0 }]);
+    { label: 'Blocked', value: pp.blocked || 0 }, { label: 'WhatsApp connected', value: pp.whatsapp_connected || 0 }, { label: 'Juliet connected', value: pp.juliet_connected || 0 }]);
   $('#anAgreement').innerHTML = pieChart(a.agreement);
   $('#anMedia').innerHTML = pieChart(a.media);
   $('#anErrors').innerHTML = a.errors.length ? barChart(a.errors) : '<p class="muted small">No problems recorded in this period. ✓</p>';
@@ -1191,6 +1231,7 @@ async function loadMonitor() {
     `<div class="grid3">${monStat(a.total, 'accounts')}${monStat(a.approved, 'approved')}${monStat(a.waiting, 'waiting')}${monStat(a.blocked, 'blocked')}${monStat(a.active_today, 'active today')}${monStat(a.active_7d, 'active 7 days')}</div>` +
     `<div class="kv">
       <span>WhatsApp connected</span><b>${ch.whatsapp_connected}${ch.whatsapp_waiting ? ' · ' + ch.whatsapp_waiting + ' waiting' : ''}${ch.whatsapp_problem ? ' · ' + ch.whatsapp_problem + ' problem' : ''}</b>
+      <span>Juliet connected</span><b>${ch.juliet_connected || 0}${ch.juliet_waiting ? ' · ' + ch.juliet_waiting + ' waiting' : ''}${ch.juliet_problem ? ' · ' + ch.juliet_problem + ' problem' : ''}${ch.juliet_last_error ? ' · last error: ' + esc(ch.juliet_last_error) : ''}</b>
       <span>SimpleSender people</span><b>${ch.simplesender_users}</b>
       <span>Google connected</span><b>${ch.google_connected} · ${ch.google_signin_linked} sign-in linked</b>
       <span>People with own AI keys</span><b>${ch.own_ai_keys_people}</b>
@@ -1207,7 +1248,7 @@ async function loadMonitor() {
     `<div class="kv">
       <span>Media sent / received (24h)</span><b>${u.media_sent_24h} / ${u.media_received_24h}</b>
       <span>Credits spent (24h)</span><b>${u.credits_spent_24h}</b>
-      <span>Failures (24h)</span><b>${f.sends_failed} sends · ${f.brain_switches} key switches · ${f.whatsapp_problems} WhatsApp · ${f.reactions_missed} reactions</b>
+      <span>Failures (24h)</span><b>${f.sends_failed} sends · ${f.brain_switches} key switches · ${f.whatsapp_problems} WhatsApp · ${f.juliet_problems || 0} Juliet · ${f.reactions_missed} reactions</b>
     </div>` +
     '<h3>Top users today</h3>' + monRows(u.top_users_today.map(x =>
       `<div class="legendrow"><span>${esc(x.label)}</span><b>${x.messages} msg · ${x.model_calls} AI</b></div>`),
@@ -1278,7 +1319,7 @@ $('#termsPublish').onclick = async () => {
 // subpage directly. Assistant = Assistant + Speed; Updates = Updates + source.
 const SET_PAGES = {
   accountsCard: ['accountsCard'], brainCard: ['brainCard'], genCard: ['genCard'], whatsappCard: ['whatsappCard'],
-  simplesenderCard: ['simplesenderCard'], emailCard: ['emailCard'], googleCard: ['googleCard'],
+  julietCard: ['julietCard'], simplesenderCard: ['simplesenderCard'], emailCard: ['emailCard'], googleCard: ['googleCard'],
   setForm: ['setForm', 'speedCard'], updCard: ['updCard', 'usrcCard'],
   adminPwCard: ['adminPwCard'], termsCard: ['termsCard'], activityCard: ['activityCard'],
 };

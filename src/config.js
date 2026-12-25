@@ -64,5 +64,14 @@ export const cfg = {
   // 1.1.31: SimpleSender (admin's own API key; see simplesender.js)
   simplesenderBase: (env.MSA_SIMPLESENDER_BASE || 'https://simplesenderapi.com').replace(/\/+$/, ''),
   simplesenderPollMs: int(env.MSA_SIMPLESENDER_POLL_MS, 30000),  // polling fallback for inbound
+  // 1.1.48: Juliet Agent API (each person pastes their own jul_ key; see juliet.js).
+  // Docs print an http base, but https answers on the same host (checked 2026-12-25:
+  // GET /me over https = 401 without a key), so the key only ever travels over https.
+  julietBase: (env.MSA_JULIET_BASE || 'https://juliet.selahpass.com/agent-api/v1').replace(/\/+$/, ''),
+  julietPollWait: int(env.MSA_JULIET_POLL_WAIT, 25),            // long-poll hold asked of Juliet (docs: 0-25)
+  julietPollGapMs: int(env.MSA_JULIET_POLL_GAP_MS, 1000),       // min gap between polls
+  julietBackoffMs: int(env.MSA_JULIET_BACKOFF_MS, 15000),       // first wait after a failed poll (doubles, capped)
+  julietTypingRefreshMs: int(env.MSA_JULIET_TYPING_REFRESH_MS, 6000),  // typing shows ~8s; refresh before it dies
+  julietTypingMaxMs: int(env.MSA_JULIET_TYPING_MAX_MS, 600000),
 };
 export function isHttps() { return cfg.publicUrl.startsWith('https://'); }

@@ -16,7 +16,7 @@ export async function tick(t = now()) {
   for (const r of all('SELECT * FROM reminders WHERE active=1 AND due<=? ORDER BY due LIMIT 50', t)) {
     const u = userById(r.user_id);
     if (!u || u.status !== 'approved') { run('UPDATE reminders SET active=0 WHERE id=?', r.id); continue; }
-    if (!u.paused && !accessEnded(u)) enqueueText({ userId: u.id, text: '⏰ Reminder: ' + r.text, kind: 'reminder', channel: u.last_channel === 'simplesender' && setting('simplesender_enabled') === '1' ? 'simplesender' : 'text' });     // 1.0.8: none after the end date; 1.1.31: reminders follow the SimpleSender number when that is where they talk
+    if (!u.paused && !accessEnded(u)) enqueueText({ userId: u.id, text: '⏰ Reminder: ' + r.text, kind: 'reminder', channel: u.last_channel === 'simplesender' && setting('simplesender_enabled') === '1' ? 'simplesender' : u.last_channel === 'juliet' && u.juliet_status === 'connected' && !u.juliet_disabled && setting('juliet_enabled') !== '0' ? 'juliet' : 'text' });     // 1.0.8: none after the end date; 1.1.31: reminders follow the SimpleSender number when that is where they talk
     if (r.every_minutes > 0) {
       let next = r.due + r.every_minutes * 60000; while (next <= t) next += r.every_minutes * 60000;
       run('UPDATE reminders SET due=?, last_fired=? WHERE id=?', next, t, r.id);

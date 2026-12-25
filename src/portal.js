@@ -13,6 +13,7 @@ import { normalizePhone, userByPhone, userById, whenRemoved, publicUser, isAdmin
 import * as INTEG from './integrations.js';
 import { enqueueText } from './outbox.js';
 import * as WA from './whatsapp.js';
+import * as JULIET from './juliet.js';   // 1.1.48
 import { alert } from './alerts.js';
 import { AuthError } from './adminauth.js';
 import * as terms from './terms.js';   // 1.1.26: agreement status on the account page
@@ -256,6 +257,7 @@ export function me(s) {
     vault_enabled: vaultAllowed(), vault_card_enabled: vaultAllowed() && setting('vault_card_enabled') !== '0', create_account: createAccountAllowed(),   // 1.1.26: only allowed options are shown
     terms: terms.status(s.user),   // 1.1.26: popup until agreed
     whatsapp: WA.status(s.user.id),   // 1.1.24: status only, never the token
+    juliet: JULIET.status(s.user.id),   // 1.1.48: status only, never the key/secret
     // 1.1.31: credits + email on the account page — only when the admin allows them
     credits: SS.enabled() && SS.modeAllowsSystem() ? CREDITS.statusFor(s.user) : null,
     simplesender: SS.userStatus(s.user.id),   // 1.1.46: only the allowed option(s): general and/or private

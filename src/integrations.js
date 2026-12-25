@@ -417,7 +417,7 @@ export function requestGoogleConfirmation(user, { summary, action, channel = 'te
   run("UPDATE google_actions SET status='cancelled' WHERE user_id=? AND status='pending_confirmation'", user.id);
   const r = run(`INSERT INTO google_actions(user_id, summary, action, status, channel, chat_id, created, expires, ss_account_id, ss_to_phone, ss_from_number)
     VALUES(?,?,?,'pending_confirmation',?,?,?,?,?,?,?)`,
-    user.id, s, JSON.stringify(action || {}), ['whatsapp', 'simplesender', 'web'].includes(channel) ? channel : 'text', chatId, now(), now() + GOOGLE_ACTION_TTL_MS,
+    user.id, s, JSON.stringify(action || {}), ['whatsapp', 'simplesender', 'web', 'juliet'].includes(channel) ? channel : 'text', chatId, now(), now() + GOOGLE_ACTION_TTL_MS,
     ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null);
   const a = get('SELECT * FROM google_actions WHERE id=?', Number(r.lastInsertRowid));
   const text = `Please confirm:\n• ${s}\n\nReply YES and I will do it in your Google account, or NO to cancel. Nothing changes until you reply YES.`;

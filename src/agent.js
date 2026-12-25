@@ -75,8 +75,8 @@ let running = 0;
 const runningUsers = new Set();
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-export function enqueueJob(userId, text, media = null, channel = 'text', chatId = null, ss = null) {
-  const ch = ['whatsapp', 'web', 'simplesender'].includes(channel) ? channel : 'text';
+export function enqueueJob(userId, text, media = null, channel = 'text', chatId = null, ss = null, julietReplyTo = null) {
+  const ch = ['whatsapp', 'web', 'simplesender', 'juliet'].includes(channel) ? channel : 'text';   // 1.1.48: juliet
   // 1.1.40 (FLS): "if I send 2 messages one after the other it could be a part of
   // the question, so I don't need always 2 answers." Messages in quick succession
   // (same person/chat/channel) merge into ONE queued turn, answered once. Commands
@@ -90,19 +90,20 @@ export function enqueueJob(userId, text, media = null, channel = 'text', chatId 
       let mergedMedia = null;
       try { mergedMedia = open.media ? JSON.parse(open.media) : null; } catch {}
       if (media && media.length) mergedMedia = [...(mergedMedia || []), ...media].slice(0, 8);
-      run('UPDATE jobs SET text=?, media=?, retry_at=?, updated=? WHERE id=?',
+      run('UPDATE jobs SET text=?, media=?, retry_at=?, updated=?, juliet_reply_to=COALESCE(?, juliet_reply_to) WHERE id=?',
         (open.text + '\n' + String(text)).slice(0, 4000),
         mergedMedia && mergedMedia.length ? JSON.stringify(mergedMedia) : null,
-        now() + cfg.batchMs, now(), open.id);
+        now() + cfg.batchMs, now(), ch === 'juliet' && julietReplyTo != null ? String(julietReplyTo) : null, open.id);
       audit('assistant', 'brain.messages_batched', `user ${userId}: consecutive messages combined into one turn (job ${open.id})`);
       setTimeout(pump, cfg.batchMs + 20).unref?.();
       return Number(open.id);
     }
   }
-  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel, chat_id, retry_at, ss_account_id, ss_to_phone, ss_from_number) VALUES(?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  const r = run("INSERT INTO jobs(user_id, status, text, media, created, updated, channel, chat_id, retry_at, ss_account_id, ss_to_phone, ss_from_number, juliet_reply_to) VALUES(?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     Number(userId), String(text).slice(0, 4000), media && media.length ? JSON.stringify(media) : null,
     now(), now(), ch, chatId ? Number(chatId) : null, cfg.batchMs > 0 ? now() + cfg.batchMs : 0,
-    ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null);
+    ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null,
+    ch === 'juliet' && julietReplyTo != null ? String(julietReplyTo) : null);
   if (cfg.batchMs > 0) setTimeout(pump, cfg.batchMs + 20).unref?.(); else setImmediate(pump);
   return Number(r.lastInsertRowid);
 }
@@ -189,12 +190,13 @@ export async function runJob(j) {
   const u = userById(j.user_id);
   if (!u || u.status !== 'approved' || (accessEnded(u) && !isAdminPhone(u.phone))) { run("UPDATE jobs SET status='cancelled', updated=? WHERE id=?", now(), j.id); return; }
   // 1.1.24: the answer goes back where the message came from (text, or their WhatsApp agent)
-  const channel = ['whatsapp', 'simplesender'].includes(j.channel) ? j.channel : 'text';   // web replies still go by text, as before
+  const channel = ['whatsapp', 'simplesender', 'juliet'].includes(j.channel) ? j.channel : 'text';   // web replies still go by text, as before; 1.1.48 juliet answers in Juliet
   const chatId = resolveChatId(u.id, j.chat_id);   // 1.1.27: this conversation's history + replies
   // 1.1.46: exact SimpleSender route for this job (system general vs private owner)
   const ss = channel === 'simplesender' && j.ss_account_id !== null && j.ss_account_id !== undefined
     ? { accountId: Number(j.ss_account_id) || 0, toPhone: j.ss_to_phone || null, fromNumber: j.ss_from_number || null } : null;
-  const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel, chatId, ss });
+  const julietReplyTo = channel === 'juliet' ? (j.juliet_reply_to || null) : null;
+  const reply = (text, kind = 'reply') => enqueueText({ userId: u.id, text, kind, channel, chatId, ss, julietReplyTo });
   // 1.1.4: react to their message like a human would (🔍 for a search, 🎵 for a song…) — right away, before thinking.
   // 1.1.24: reactions are a Google Messages thing; on WhatsApp there is no reaction route, and an
   // emoji must never go as a separate message (standing rule), so WhatsApp jobs simply don't react.
@@ -203,7 +205,7 @@ export async function runJob(j) {
   const T = { queued_ms: now() - j.created, calls: [], tools: [], start: now() };
   const maxSteps = Math.max(2, Math.min(30, parseInt(setting('max_steps'), 10) || 12));
   const deadline = now() + Math.max(1, Math.min(30, parseInt(setting('job_minutes'), 10) || 6)) * 60000;
-  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel, chatId, ss, toolsUsed: [] };   // 1.1.26: tools that message the person (secure vault link) use the same channel
+  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel, chatId, ss, julietReplyTo, toolsUsed: [] };   // 1.1.26: tools that message the person (secure vault link) use the same channel
   const items = toItems(history(u.id, Math.min(40, Math.max(24, parseInt(setting('history_messages'), 10) || 24)), null, chatId));   // 1.1.37: enough recent conversation to resolve follow-ups in context
   if (!items.length || items[items.length - 1].role !== 'user') items.push({ role: 'user', text: j.text });
   // the job's text is this turn's full wording (history holds the short shown form, e.g. "[Photo]" — the
@@ -353,9 +355,9 @@ export async function runJob(j) {
   log('agent', `job ${j.id}: ${T.calls.length} AI call(s) ${ai} ms [${T.calls.map(c => c.ms).join(', ')}], ${T.tools.length} tool(s) ${tl} ms, waited ${T.queued_ms} ms in the queue, ${total} ms thinking${fast ? ' (plain chat: no tools)' : ''}`);
   run("UPDATE jobs SET status='done', result=?, updated=? WHERE id=?", (final || '(picture / question)').slice(0, 2000), now(), j.id);
   // order on the phone: the picture(s), the answer, the file(s), then the one publish question
-  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media, channel, chatId, ss }); notePicSent(u.id, p.project); }
+  for (const p of ctx.pics) { sendPicture({ userId: u.id, media: p.media, channel, chatId, ss, julietReplyTo }); notePicSent(u.id, p.project); }
   for (const part of answerParts) reply(part);   // bare Done already replaced above — never sent as-is
-  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media, channel, chatId, ss });
+  for (const f of ctx.files) sendPicture({ userId: u.id, media: f.media, channel, chatId, ss, julietReplyTo });
   for (const a of ctx.asks) {
     const r = SITES.requestById(a.id);
     if (r && r.status === 'ask_user') await askUser(r, { picSent: ctx.pics.some(p => p.project === r.project), channel, ss }).catch(e => log('agent', 'publish question failed:', e.message));

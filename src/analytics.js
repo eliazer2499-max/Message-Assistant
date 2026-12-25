@@ -72,7 +72,7 @@ export function analytics(range = '7') {
     { messages: 0, model_calls: 0, tokens: 0, replies: 0 });
   // messages by channel (jobs.channel: text | whatsapp | web — web recorded from 1.1.26)
   const byChannel = all("SELECT COALESCE(channel,'text') AS channel, COUNT(*) AS n FROM jobs WHERE created>=? GROUP BY channel", since)
-    .map(r => ({ label: r.channel === 'whatsapp' ? 'WhatsApp' : r.channel === 'web' ? 'App chat' : r.channel === 'simplesender' ? 'SimpleSender' : 'Text', value: r.n }));
+    .map(r => ({ label: r.channel === 'whatsapp' ? 'WhatsApp' : r.channel === 'web' ? 'App chat' : r.channel === 'simplesender' ? 'SimpleSender' : r.channel === 'juliet' ? 'Juliet' : 'Text', value: r.n }));
   // messages + AI calls per day, every day in the range (zero days shown as zero)
   const perDayMap = new Map(all("SELECT day, SUM(messages) AS messages, SUM(model_calls) AS model_calls FROM usage WHERE day>=? GROUP BY day", sinceDay)
     .map(r => [r.day, r]));
@@ -98,6 +98,7 @@ export function analytics(range = '7') {
     { label: 'Brain key switches', value: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='brain.switch'", since).n },
     { label: 'Reactions that did not land', value: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='reaction.not_landed'", since).n },
     { label: 'WhatsApp problems', value: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action LIKE 'whatsapp.%' AND action<>'whatsapp.connected'", since).n },
+    { label: 'Juliet problems', value: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action LIKE 'juliet.%' AND action NOT IN ('juliet.connected','juliet.message_received','juliet.webhook_received','juliet.poll_result')", since).n },
   ].filter(e => e.value > 0);
   const newAccounts = get("SELECT COUNT(*) AS n FROM users WHERE created>=?", since).n;
   const approvals = get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='user.approved'", since).n;
@@ -109,6 +110,7 @@ export function analytics(range = '7') {
     pending: get("SELECT COUNT(*) AS n FROM users WHERE status='pending'").n,
     blocked: get("SELECT COUNT(*) AS n FROM users WHERE status='blocked'").n,
     whatsapp_connected: get("SELECT COUNT(*) AS n FROM users WHERE whatsapp_status='connected'").n,
+    juliet_connected: (() => { try { return get("SELECT COUNT(*) AS n FROM users WHERE juliet_status='connected' AND COALESCE(juliet_disabled,0)=0").n; } catch { return 0; } })(),   // 1.1.48
     terms_agreed: get("SELECT COUNT(*) AS n FROM users WHERE status='approved' AND terms_version_agreed>=?", Number(setting('terms_version')) || 1).n,
   };
   people.terms_waiting = Math.max(0, people.approved - people.terms_agreed);

@@ -26,8 +26,11 @@ export function setWhatsappDrain(fn) { whatsappDrain = fn; }
 // 1.1.31: channel 'simplesender' rows go out through simplesender.js (registered the same way).
 let simplesenderDrain = null;
 export function setSimplesenderDrain(fn) { simplesenderDrain = fn; }
-export const CHANNELS = ['text', 'whatsapp', 'simplesender'];
-export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text', chatId = null, creditFree = false, ss = null }) {
+// 1.1.48: channel 'juliet' rows go out through the person's Juliet agent (juliet.js registers its drain).
+let julietDrain = null;
+export function setJulietDrain(fn) { julietDrain = fn; }
+export const CHANNELS = ['text', 'whatsapp', 'simplesender', 'juliet'];
+export function enqueueText({ userId = null, toPhone = null, convId = null, text, kind = 'reply', priority = null, media = null, mediaUrl = null, channel = 'text', chatId = null, creditFree = false, ss = null, julietReplyTo = null }) {
   if ((!text || !String(text).trim()) && !media) return null;
   const u = userId ? userById(userId) : null;
   // 1.1.46: SimpleSender route — explicit {accountId,toPhone,fromNumber} wins.
@@ -51,10 +54,12 @@ export function enqueueText({ userId = null, toPhone = null, convId = null, text
   // the job that produced it was in another chat), so the app shows it in the right place
   const cid = u ? resolveChatId(u.id, chatId) : null;
   const ch = CHANNELS.includes(channel) ? channel : 'text';
-  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel, chat_id, credit_free, ss_account_id, ss_to_phone, ss_from_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    userId, toPhone || (u && !u.phone.startsWith('conv:') && !u.phone.startsWith('ssguest:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, ch, cid, creditFree ? 1 : 0, ssAccountId, ssToPhone, ssFromNumber);
+  const r = run('INSERT INTO outbox(user_id, to_phone, conv_id, text, kind, priority, status, created, media, media_url, channel, chat_id, credit_free, ss_account_id, ss_to_phone, ss_from_number, juliet_reply_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    userId, toPhone || (u && !u.phone.startsWith('conv:') && !u.phone.startsWith('ssguest:') ? u.phone : null), convId || (u ? u.conv_id : null), String(text || '').trim(), kind, priority ?? PRIORITY[kind] ?? 5, 'queued', now(), media, mediaUrl, ch, cid, creditFree ? 1 : 0, ssAccountId, ssToPhone, ssFromNumber,
+    ch === 'juliet' && julietReplyTo !== null && julietReplyTo !== undefined ? String(julietReplyTo) : null);
   if (ch === 'whatsapp') { if (whatsappDrain) setImmediate(() => whatsappDrain().catch(() => {})); }
   else if (ch === 'simplesender') { if (simplesenderDrain) setImmediate(() => simplesenderDrain().catch(() => {})); }
+  else if (ch === 'juliet') { if (julietDrain) setImmediate(() => julietDrain().catch(() => {})); }
   else setImmediate(drain);
   return Number(r.lastInsertRowid);
 }

@@ -11,7 +11,7 @@ import { isAdminPhone, publicUser } from './users.js';
 import { enqueueText } from './outbox.js';
 import * as WA from './whatsapp.js';
 
-export const CHANNELS = ['connected', 'text', 'whatsapp', 'simplesender'];   // 1.1.31
+export const CHANNELS = ['connected', 'text', 'whatsapp', 'simplesender', 'juliet'];   // 1.1.31; 1.1.48 juliet
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 
 export function recipients(channel = 'connected') {
@@ -32,10 +32,12 @@ export function recipients(channel = 'connected') {
     let ch = null;
     // connected = where they actually talk: WhatsApp if connected, else the
     // SimpleSender number if that is their channel, else Google Messages text
-    if (channel === 'connected') ch = wa ? 'whatsapp' : ss ? 'simplesender' : hasPhone ? 'text' : null;
+    const ju = u.juliet_status === 'connected' && !u.juliet_disabled && setting('juliet_enabled') !== '0';   // 1.1.48
+    if (channel === 'connected') ch = wa ? 'whatsapp' : ss ? 'simplesender' : ju && u.last_channel === 'juliet' ? 'juliet' : hasPhone ? 'text' : ju ? 'juliet' : null;
     else if (channel === 'text') ch = hasPhone ? 'text' : null;
     else if (channel === 'whatsapp') ch = wa ? 'whatsapp' : null;
     else if (channel === 'simplesender') ch = ss ? 'simplesender' : null;
+    else if (channel === 'juliet') ch = ju ? 'juliet' : null;
     if (ch) out.push({ user: u, channel: ch });
   }
   return out;
@@ -44,7 +46,7 @@ export function preview({ text = '', channel = 'connected' } = {}) {
   const t = String(text || '').trim();
   const list = recipients(channel);
   return { channel, text: t, count: list.length,
-    by_channel: { text: list.filter(r => r.channel === 'text').length, whatsapp: list.filter(r => r.channel === 'whatsapp').length, simplesender: list.filter(r => r.channel === 'simplesender').length },
+    by_channel: { text: list.filter(r => r.channel === 'text').length, whatsapp: list.filter(r => r.channel === 'whatsapp').length, simplesender: list.filter(r => r.channel === 'simplesender').length, juliet: list.filter(r => r.channel === 'juliet').length },
     recipients: list.map(r => ({ id: r.user.id, label: publicUser(r.user).label, channel: r.channel })) };
 }
 export function send({ text = '', channel = 'connected', confirm = false } = {}, actor = 'admin') {

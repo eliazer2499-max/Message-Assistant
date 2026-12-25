@@ -484,7 +484,7 @@ TOOLS.push(
       try { link = VAULT.createEntryLink(ctx.userId, { label, site, kind: 'login' }); }
       catch (e) { return { error: String(e.message || e).slice(0, 300) }; }
       const url = cfg.publicUrl + '/vault-entry/' + link.token;
-      enqueueText({ userId: ctx.userId, channel: ['whatsapp', 'simplesender'].includes(ctx.channel) ? ctx.channel : 'text', kind: 'reply', ss: ctx.ss || null,
+      enqueueText({ userId: ctx.userId, channel: ['whatsapp', 'simplesender', 'juliet'].includes(ctx.channel) ? ctx.channel : 'text', kind: 'reply', ss: ctx.ss || null, julietReplyTo: ctx.julietReplyTo || null,
         text: `To sign in to ${link.label} for you, I need your login. Tap this secure link and enter your username and password/PIN there: ${url}\nIt works once and expires in 30 minutes. What you enter is saved sealed in your secure vault — I never see it. Never send your password by text. Or add the login on your account page under Connected accounts, Secure vault. Then tell me you are done.` });
       return { sent: true, label: link.label, note: 'The secure link was sent to the person. Tell them plainly to tap it, enter the login there (never in this chat), and tell you when done. Do not repeat the link yourself.' };
     } },

@@ -195,6 +195,22 @@
           <div class="row"><button class="primary" id="waConnect" type="button">Connect WhatsApp</button><button id="waPair" class="hidden" type="button">Pair — send hi now</button><button id="waTest" class="hidden" type="button">Test connection</button><button id="waResume" class="hidden" type="button">Check now</button><button id="waReread" class="hidden" type="button">Re-read retained messages</button><button id="waDisconnect" class="hidden" type="button">Disconnect</button></div>
           <p class="muted small">Your token is stored sealed on the server, used only for your WhatsApp chat, and never shown again — not even to you. Disconnect removes it from this server.</p>
         </div>
+        <div class="card acc hidden" id="julietCard">
+          <div class="acchead"><span class="gmark other" aria-hidden="true">Ju</span><div><b>Juliet</b><div class="muted small">Chat with the assistant inside the Juliet app</div></div></div>
+          <div id="julietState"></div>
+          <p class="muted small">In the Juliet app: <b>Settings → Agents → Connect your own agent</b>. Juliet gives you an agent key (starts with <b>jul_</b>) for one private chat. Copy it and paste it here — it is <b>tested right away</b>, and a dead key is refused and not saved. Then just talk in that Juliet chat — same assistant, same default chat and history as your texts, WhatsApp and this page. Pictures, voice notes, videos and files go as the files themselves. Only you can talk to your agent.</p>
+          <label>Juliet agent key<input id="julietKey" type="password" placeholder="paste your jul_… key from Juliet" autocomplete="off"></label>
+          <label>Juliet webhook secret (optional, starts with whsec_)<input id="julietHookSecret" type="password" placeholder="only if Juliet showed you one" autocomplete="off"></label>
+          <p class="muted small">If Juliet showed you a <b>webhook secret</b>, paste it too — then every Juliet webhook call is signature-checked. Leave it empty if Juliet did not show one. <span id="julietHookState"></span></p>
+          <div id="julietWebhookBox" class="hidden">
+            <p class="muted small"><b>Your webhook address:</b> if Juliet asks for a webhook URL, paste this private address there so messages arrive instantly. It is only yours — do not share it. Even without it, the server checks Juliet for new messages by polling.</p>
+            <div class="copyrows">
+              <div class="copyrow"><span>My webhook URL</span><code id="julietWebhookUrl">…</code><button type="button" class="small" data-copy="julietWebhookUrl">Copy</button></div>
+            </div>
+          </div>
+          <div class="row wrap"><button class="primary" id="julietConnect" type="button">Connect Juliet</button><button id="julietTest" class="hidden" type="button">Test connection</button><button id="julietCheck" class="hidden" type="button">Check now</button><button id="julietHookRemove" class="hidden" type="button">Remove webhook secret</button><button id="julietDisconnect" class="hidden" type="button">Disconnect</button></div>
+          <p class="muted small">Your key and webhook secret are stored sealed on the server, used only for your Juliet chat, and never shown again (only the last 4 characters). Disconnect removes them from this server and stops checking Juliet.</p>
+        </div>
         <div class="card acc hidden" id="ssCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">SS</span><div><b>SimpleSender</b><div class="muted small" id="ssCardSub">Text the assistant on a SimpleSender number</div></div></div>
           <div id="ssGeneralBox" class="hidden">

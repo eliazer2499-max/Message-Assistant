@@ -41,7 +41,8 @@ export function approveAndWelcome(id, actor = 'admin') {
     // 1.1.24: someone who only ever connected WhatsApp hears it there; everyone else by text, as before
     const waOnly = u.whatsapp_status === 'connected' && /^user:\d+$/.test(u.whatsapp_recipient || '') && !u.conv_id && setting('whatsapp_connect_enabled') !== '0';
     const ss = u.last_channel === 'simplesender' && setting('simplesender_enabled') === '1';
-    enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: ss ? 'simplesender' : waOnly ? 'whatsapp' : 'text',
+    const ju = u.last_channel === 'juliet' && u.juliet_status === 'connected' && !u.juliet_disabled && setting('juliet_enabled') !== '0';   // 1.1.48
+    enqueueText({ userId: u.id, text: welcomeText(), kind: 'welcome', channel: ss ? 'simplesender' : ju ? 'juliet' : waOnly ? 'whatsapp' : 'text',
       ss: ss && u.last_ss_account_id !== null && u.last_ss_account_id !== undefined
         ? { accountId: Number(u.last_ss_account_id) || 0, toPhone: u.last_ss_to_phone || null, fromNumber: u.last_ss_from_number || null } : null });
   }
@@ -51,14 +52,15 @@ export function approveAndWelcome(id, actor = 'admin') {
 export async function handleIncoming(m) {
   // 1.1.24: channel = where this came from and where the answer goes ('text' | 'whatsapp' | 'web').
   // A WhatsApp message already knows its person (their own agent token), so it carries userId.
-  const channel = ['whatsapp', 'web', 'simplesender'].includes(m.channel) ? m.channel : 'text';   // 1.1.26: web = app chat; 1.1.31: simplesender = SimpleSender number
+  const channel = ['whatsapp', 'web', 'simplesender', 'juliet'].includes(m.channel) ? m.channel : 'text';   // 1.1.26: web = app chat; 1.1.31: simplesender; 1.1.48: juliet (own jul_ key, person known)
+  const julietReplyTo = channel === 'juliet' && m.replyTo !== undefined && m.replyTo !== null ? String(m.replyTo) : null;
   let chatId = null;   // 1.1.27: set once the person is known (default chat, or the app chat they picked)
   // 1.1.46: exact SimpleSender route (system general accountId 0 vs private owner id)
   const ssRoute = channel === 'simplesender' && m.ss
     ? { accountId: Number(m.ss.accountId ?? m.ss.ownerId ?? 0) || 0, toPhone: m.ss.toPhone || normalizePhone(m.phone) || null,
         fromNumber: m.ss.fromNumber || null, private: Number(m.ss.accountId ?? m.ss.ownerId ?? 0) > 0, guest: !!m.ss.guest }
     : channel === 'simplesender' ? { accountId: 0, toPhone: normalizePhone(m.phone) || null, fromNumber: null, private: false } : null;
-  const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel, chatId, ss: ssRoute });
+  const reply = (userId, text, kind = 'notice') => enqueueText({ userId, text, kind, channel, chatId, ss: ssRoute, julietReplyTo });
   const text = String(m.text || '').trim();
   // 1.1.11: a message can be ONLY media (a voice note, a picture) — it is not "empty"
   const media = Array.isArray(m.media) ? m.media.filter(x => x && x.data && x.kind) : [];
@@ -189,7 +191,7 @@ export async function handleIncoming(m) {
         if (d.yes) {
           reply(user.id, 'Thank you — filming your real scenes now 🎬 It can take a few minutes; the video file will arrive here.');
           // fire and forget: filming takes minutes and must not block their other messages
-          executePendingVideo(user, decided, channel, chatId, ssRoute).catch(e => log('gen', 'pending video failed:', e.message));
+          executePendingVideo(user, decided, channel, chatId, ssRoute, julietReplyTo).catch(e => log('gen', 'pending video failed:', e.message));
           return { action: 'video_confirmed', user, videoPending: decided };
         }
         reply(user.id, 'Okay, cancelled — nothing was spent. Say “canvas” if you want the free animated-stills version instead.');
@@ -237,7 +239,7 @@ export async function handleIncoming(m) {
         const o = orders.decide(user, d.yes);
         if (d.yes) {
           reply(user.id, 'Thank you — placing your order now.');
-          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place/book this now in the browser, exactly as confirmed, using their saved login/payment or the confirmed cash-to-driver/provider option. If the price, item/ride, or total has changed, do NOT order: call order_confirm again with the new details. When checkout/booking is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel, chatId, ssRoute);
+          enqueueJob(user.id, `[The person replied YES and confirmed order #${o.id}: ${o.summary} — from ${o.store || 'the store'}, total ${o.total_text}. Place/book this now in the browser, exactly as confirmed, using their saved login/payment or the confirmed cash-to-driver/provider option. If the price, item/ride, or total has changed, do NOT order: call order_confirm again with the new details. When checkout/booking is done, call order_placed with order_id ${o.id} and the confirmation details in plain words.]`, null, channel, chatId, ssRoute, julietReplyTo);
           return { action: 'order_confirmed', user, order: o };
         }
         reply(user.id, 'Okay, cancelled — nothing was ordered.');
@@ -301,7 +303,7 @@ export async function handleIncoming(m) {
     }
     if (!jobMedia.length) { jobMedia = null; jobText = shownText + couldNotOpen(media[0].kind); }
   } else if (m.mediaFailed) jobText = shownText + couldNotOpen(m.mediaFailed);
-  const jobId = enqueueJob(user.id, jobText, jobMedia, channel, chatId, ssRoute);
+  const jobId = enqueueJob(user.id, jobText, jobMedia, channel, chatId, ssRoute, julietReplyTo);
   return { action: 'run', user, jobId };
 }
 

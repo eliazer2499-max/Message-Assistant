@@ -141,7 +141,7 @@ test('real Chromium: /privacy on a phone + admin Google card copy rows', { skip:
     await p.click('#fPass button[type=submit]'); await p.waitForSelector('#app:not(.hidden)');
     await p.click('#nav button[data-v="settings"]'); await p.waitForSelector('#v-settings:not(.hidden)');
     await p.waitForSelector('#setMenu:not(.hidden)');
-    assert.equal(await p.evaluate(() => document.querySelectorAll('#setMenu [data-setpage]').length), 12, 'Settings menu sections (1.1.45: + Image & video)');
+    assert.equal(await p.evaluate(() => document.querySelectorAll('#setMenu [data-setpage]').length), 13, 'Settings menu sections (1.1.48: + Juliet)');
     assert.equal(await p.evaluate(() => document.querySelector('#googleCard').classList.contains('hidden')), true, 'no section open on the menu');
     await p.click('[data-setpage="googleCard"]');
     await p.waitForSelector('#googleCard:not(.hidden)');
@@ -175,7 +175,7 @@ test('real Chromium: /privacy on a phone + admin Google card copy rows', { skip:
 test('Settings subpages: menu markup, no setting lost, SimpleSender credits per person work', async () => {
   const home = await (await fetch(base + '/')).text();
   assert.match(home, /id="setMenu"/); assert.match(home, /id="setBack"/);
-  assert.equal((home.match(/data-setpage=/g) || []).length, 12, 'twelve menu sections (1.1.45)');
+  assert.equal((home.match(/data-setpage=/g) || []).length, 13, 'thirteen menu sections (1.1.48: + Juliet)');
   for (const id of ['accountsCard', 'brainCard', 'whatsappCard', 'simplesenderCard', 'emailCard', 'googleCard',
     'setForm', 'speedCard', 'updCard', 'usrcCard', 'adminPwCard', 'termsCard', 'activityCard'])
     assert.ok(home.includes(`id="${id}"`), id + ' still there');

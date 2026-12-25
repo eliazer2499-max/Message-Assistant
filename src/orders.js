@@ -38,7 +38,7 @@ export function requestConfirmation(user, { summary, store = '', price = '', del
     ss ? Number(ss.accountId ?? ss.ownerId ?? 0) : null, ss?.toPhone || null, ss?.fromNumber || null);
   const o = get('SELECT * FROM orders WHERE id=?', Number(r.lastInsertRowid));
   const text = questionText(o);
-  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(channel) ? channel : 'text', ss });
+  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender', 'juliet'].includes(channel) ? channel : 'text', ss });
   addMessage(user.id, 'assistant', text);
   audit('assistant', 'order.confirmation_asked', `#${o.id} for user ${user.id}: ${s.slice(0, 120)} — total ${o.total_text}`);
   return o;
@@ -64,7 +64,7 @@ export function placed(user, orderId, confirmation, channel = 'text', ss = null)
   const detail = clean(confirmation, 600) || 'Order placed.';
   run("UPDATE orders SET status='placed', placed_at=?, confirmation_detail=? WHERE id=?", now(), detail, o.id);
   const text = `Your order is placed ✓\n• ${o.summary}\n• From: ${o.store || 'the provider'}\n• Total: ${o.total_text}\n• ${detail}`;
-  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(channel) ? channel : 'text', ss: ss || (o.ss_account_id !== null && o.ss_account_id !== undefined ? { accountId: Number(o.ss_account_id) || 0, toPhone: o.ss_to_phone || null, fromNumber: o.ss_from_number || null } : null) });
+  enqueueText({ userId: user.id, text, kind: 'reply', channel: ['whatsapp', 'simplesender', 'juliet'].includes(channel) ? channel : 'text', ss: ss || (o.ss_account_id !== null && o.ss_account_id !== undefined ? { accountId: Number(o.ss_account_id) || 0, toPhone: o.ss_to_phone || null, fromNumber: o.ss_from_number || null } : null) });
   addMessage(user.id, 'assistant', text);
   audit('assistant', 'order.placed', `#${o.id} for user ${user.id}: ${o.summary.slice(0, 120)} — total ${o.total_text}`);
   return get('SELECT * FROM orders WHERE id=?', o.id);

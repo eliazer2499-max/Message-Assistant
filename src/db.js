@@ -89,6 +89,17 @@ export function openDb(file) {
   add('users', 'whatsapp_agent_id', 'TEXT');   // 1.1.35: agent_id from updates envelope (shown masked; proves which agent a token is)
   add('users', 'whatsapp_hi_sent_at', 'INTEGER');   // 1.1.37: Connected hi sent once per connect/pairing, deduped across test/pair/replay
   add('users', 'whatsapp_icon_sent_at', 'INTEGER');   // 1.1.40: contact-icon offer sent once per connect
+  // 1.1.48: Juliet connector (each person pastes their own jul_ agent key for ONE
+  // private Juliet chat; key + whsec_ webhook secret + webhook URL token are sealed
+  // in secrets — these columns hold only status, names from GET /me, and the poll cursor).
+  add('users', 'juliet_status', 'TEXT'); add('users', 'juliet_cursor', 'INTEGER');
+  add('users', 'juliet_agent_name', 'TEXT'); add('users', 'juliet_person_name', 'TEXT');
+  add('users', 'juliet_chat_id', 'TEXT'); add('users', 'juliet_agent_id', 'TEXT');
+  add('users', 'juliet_connected_at', 'INTEGER'); add('users', 'juliet_error', 'TEXT');
+  add('users', 'juliet_last_poll_at', 'INTEGER'); add('users', 'juliet_last_message_at', 'INTEGER');
+  add('users', 'juliet_last_sent_at', 'INTEGER'); add('users', 'juliet_disabled', 'INTEGER DEFAULT 0');
+  add('users', 'juliet_webhook_token_hash', 'TEXT'); add('users', 'juliet_hi_sent_at', 'INTEGER');
+  add('jobs', 'juliet_reply_to', 'TEXT'); add('outbox', 'juliet_reply_to', 'TEXT');   // reply_to message id, where apt
   add('jobs', 'channel', "TEXT DEFAULT 'text'");       // where the answer goes: text | whatsapp | web
   add('outbox', 'channel', "TEXT DEFAULT 'text'");     // whatsapp rows are sent by whatsapp.js, never gmweb
   // 1.1.25: brain key policy per person (NULL/'default' = follow the admin default), Google sign-in
@@ -257,6 +268,7 @@ export const DEFAULTS = {
  portal_enabled: '1',                          // 1.0.2: people can sign in to their own web chat
   new_accounts_approval: '1',                   // 1.1.24: 1 = a new account (or first text) waits for admin approval; 0 = in right away
   whatsapp_connect_enabled: '1',
+  juliet_enabled: '1',                          // 1.1.48: people may connect Juliet (their own jul_ agent key) — admin switch
   whatsapp_contact_icon: '1',                  // 1.1.40: offer contact icon on first WhatsApp message (default on)                // 1.1.24: people may connect WhatsApp (their own agent token) — admin switch, like Google connect
   brain_key_policy: 'both',                     // 1.1.25: whose AI keys answer by default: system | own | both (own first, system backup = today's behavior)
   login_otp_enabled: '1',                       // 1.1.25: people may sign in with a one-time PIN (text / WhatsApp) — today's way
@@ -368,6 +380,7 @@ export function redact(text) {
     .replace(/\b(gsk|xai|sk-or-v1)[_-][A-Za-z0-9_\-]{20,}\b/g, '[hidden]')
     .replace(/\b(nvapi|csk)-[A-Za-z0-9_\-]{20,}\b/g, '[hidden]')                      // NVIDIA / Cerebras keys
     .replace(/\bhf_[A-Za-z0-9]{20,}\b/g, '[hidden]')                                    // Hugging Face tokens
+    .replace(/\b(jul|whsec)_[A-Za-z0-9_\-]{8,}\b/g, '[hidden]')                          // 1.1.48 Juliet agent key / webhook secret
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[hidden private key]');
 }
 /** A key shown back to the admin: never the whole value. */

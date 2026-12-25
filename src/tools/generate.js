@@ -26,9 +26,9 @@ export async function runVideoPlan(plan, { userId, channel = 'text', chatId = nu
   } catch (e) { finishJob(job, false, e.message); throw e; }
 }
 /** The person replied YES VIDEO: make the confirmed real-scene video and send the MP4 file itself. */
-export async function executePendingVideo(user, pending, channel = 'text', chatId = null, ss = null) {
+export async function executePendingVideo(user, pending, channel = 'text', chatId = null, ss = null, julietReplyTo = null) {
   let plan; try { plan = JSON.parse(pending.plan || '{}'); } catch { plan = {}; }
-  const ch = ['whatsapp', 'simplesender', 'web'].includes(channel) ? channel : 'text';
+  const ch = ['whatsapp', 'simplesender', 'web', 'juliet'].includes(channel) ? channel : 'text';
   const route = ss || (pending.ss_account_id !== null && pending.ss_account_id !== undefined
     ? { accountId: Number(pending.ss_account_id) || 0, toPhone: pending.ss_to_phone || null, fromNumber: pending.ss_from_number || null } : null);
   try {
@@ -37,14 +37,14 @@ export async function executePendingVideo(user, pending, channel = 'text', chatI
       (out.real ? `${freeOnly() ? 'free ' : ''}real motion scenes via ${out.provider}` : 'made on our canvas (animated drawn scenes, not real motion)') +
       (out.voice ? ', with voiceover' : '') + (out.music ? ' and music' : '') + '. ' +
       (out.notes || []).join(' ') + ' Saved in your My Stuff. Want any change — shorter, taller for status, different words?';
-    sendPicture({ userId: user.id, media, channel: ch, chatId, ss: route });
-    enqueueText({ userId: user.id, text: words, kind: 'reply', channel: ch, chatId, ss: route });
+    sendPicture({ userId: user.id, media, channel: ch, chatId, ss: route, julietReplyTo });
+    enqueueText({ userId: user.id, text: words, kind: 'reply', channel: ch, chatId, ss: route, julietReplyTo });
     addMessage(user.id, 'assistant', words, null, chatId);
     return { ok: true, out, media };
   } catch (e) {
     const words = 'Sorry — the real-scene video could not be finished: ' + String(e.stderr || e.message).replace(/\s+/g, ' ').slice(-300) +
       (freeOnly() ? ' Nothing was charged (free-only is on).' : ' Nothing more was spent beyond any clip already made.') + ' Say “canvas” and I will make the animated-stills version now, or ask me to try the real scenes again.';
-    enqueueText({ userId: user.id, text: words, kind: 'reply', channel: ch, chatId, ss: route });
+    enqueueText({ userId: user.id, text: words, kind: 'reply', channel: ch, chatId, ss: route, julietReplyTo });
     addMessage(user.id, 'assistant', words, null, chatId);
     return { ok: false, error: e.message };
   }
@@ -74,7 +74,7 @@ export const GEN_TOOLS = [
         const media = saveMedia(out.buf, { userId: ctx.userId, ext, name: slug(a.name || a.prompt) + '.' + ext, kind: 'image', mime: out.mime, direction: 'out' });
         ctx.files = [...(ctx.files || []), { media, type: out.mime }];
         finishJob(job, true, out.provider + ' ' + (out.model || ''), out.provider);
-        return { ok: true, sent_as_file: true, provider: out.provider, note: 'The picture is attached to your reply as the file itself and saved in My Stuff. Tell them warmly what you made (one line), never send a link, and offer a change (different style/colors/text) if they want.' };
+        return { ok: true, sent_as_file: true, provider: out.provider, note: 'The picture is attached to your reply as the file itself and saved in My Stuff. In the message with it, name the route plainly: made via ' + out.provider + (out.model ? ' (' + out.model + ')' : '') + '. Tell them warmly what you made (one line), never send a link, and offer a change (different style/colors/text) if they want.' };
       } catch (e) {
         finishJob(job, false, e.message);
         return { error: e.message };
@@ -114,7 +114,7 @@ export const GEN_TOOLS = [
           const user = userById(ctx.userId);
           const pending = requestSpendConfirmation(user, plan, estimate, ctx.channel || 'text', ctx.chatId || null, ctx.ss || null);
           const q = spendQuestion(plan, estimate);
-          enqueueText({ userId: ctx.userId, text: q, kind: 'reply', channel: ['whatsapp', 'simplesender'].includes(ctx.channel) ? ctx.channel : 'text', chatId: ctx.chatId || null, ss: ctx.ss || null });
+          enqueueText({ userId: ctx.userId, text: q, kind: 'reply', channel: ['whatsapp', 'simplesender', 'juliet'].includes(ctx.channel) ? ctx.channel : 'text', chatId: ctx.chatId || null, ss: ctx.ss || null, julietReplyTo: ctx.julietReplyTo || null });
           addMessage(ctx.userId, 'assistant', q, null, ctx.chatId || null);
           ctx.confirmationSent = true;   // 1.1.47 duplicate fix: agent suppresses its own final line
           return { confirmation_asked: true, pending_id: pending.id, approx_cost: estimate.total, provider: estimate.provider,

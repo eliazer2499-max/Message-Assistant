@@ -278,6 +278,7 @@
         <button type="button" class="setmenuitem" data-setpage="brainCard"><span class="tileicon" aria-hidden="true">🧠</span><span class="setmenutext"><b>Brain</b><span>Whose AI keys answer people</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="genCard"><span class="tileicon" aria-hidden="true">🎬</span><span class="setmenutext"><b>Image &amp; video</b><span>Picture + video generator, voiceover keys, music</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="whatsappCard"><span class="tileicon" aria-hidden="true">💬</span><span class="setmenutext"><b>WhatsApp</b><span>People connect their own agent, contact icon</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
+        <button type="button" class="setmenuitem" data-setpage="julietCard"><span class="tileicon" aria-hidden="true">🪶</span><span class="setmenutext"><b>Juliet</b><span>People connect their own Juliet agent key</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="simplesenderCard"><span class="tileicon" aria-hidden="true">✉️</span><span class="setmenutext"><b>SimpleSender</b><span>System/general + private per user, numbers, credits, allowlists, webhooks</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="emailCard"><span class="tileicon" aria-hidden="true">📧</span><span class="setmenutext"><b>Email</b><span>Outgoing mail for sign-in codes</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
         <button type="button" class="setmenuitem" data-setpage="googleCard"><span class="tileicon" aria-hidden="true">🔗</span><span class="setmenutext"><b>Google</b><span>Connect + sign in, the one-time key, setup values</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
@@ -295,6 +296,7 @@
             <option value="brainCard">Brain</option>
             <option value="genCard">Image &amp; video</option>
             <option value="whatsappCard">WhatsApp</option>
+            <option value="julietCard">Juliet</option>
             <option value="simplesenderCard">SimpleSender</option>
             <option value="emailCard">Email</option>
             <option value="googleCard">Google</option>
@@ -373,6 +375,16 @@
         <button type="button" id="waSeeUsers" class="hidden" aria-expanded="false">See users (0)</button>
         <div id="waPeople" class="hidden"></div>
         <p id="waMsg" class="msg"></p>
+      </div>
+      <div class="card hidden" id="julietCard">
+        <h2>Juliet — connect</h2>
+        <p class="muted small">People can chat with the assistant inside the <b>Juliet</b> app too. Each person in Juliet: <b>Settings → Agents → Connect your own agent</b>, copies their <b>jul_</b> agent key, and pastes it on their account page (Connected accounts → Juliet) — sealed, tested on entry, no setup for you. Their key is for one private Juliet chat; same person, default chat, history, brain and tools as text/WhatsApp/app. Pictures, voice notes, videos and files go as files both ways; incoming voice notes are transcribed. No SimpleSender credits on Juliet.</p>
+        <label class="check"><input type="checkbox" id="julietEnabled" data-s="juliet_enabled" checked> Juliet connect is available to people</label>
+        <p class="muted small">Turn this off and the Juliet card leaves everyone's page and polling/sending stops (saved keys are kept sealed; queued replies wait). Saved with the Save button.</p>
+        <p class="muted small" id="julietSummary">Nobody has connected Juliet yet.</p>
+        <button type="button" id="julietSeeUsers" class="hidden" aria-expanded="false">See users (0)</button>
+        <div id="julietPeople" class="hidden"></div>
+        <p id="julietMsg" class="msg"></p>
       </div>
       <div class="card hidden" id="simplesenderCard">
         <h2>SimpleSender — system/general + private per user</h2>
@@ -782,6 +794,7 @@
             <option value="text">Text only</option>
             <option value="whatsapp">WhatsApp only</option>
             <option value="simplesender">SimpleSender only</option>
+            <option value="juliet">Juliet only</option>
           </select></label>
         <div class="row wrap"><button id="bulkPreview" type="button">Preview who gets it</button></div>
         <div id="bulkPreviewBox" class="previewbox hidden">

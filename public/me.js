@@ -36,13 +36,14 @@ function fillMe() {
   $('#vaultCard').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.26
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
+  if (ME.juliet) showJuliet(ME.juliet);   // 1.1.48
   showSimplesenderUser(ME.simplesender);
 }
 function view(v) {
   for (const b of document.querySelectorAll('#meNav button')) b.classList.toggle('on', b.dataset.v === v);
   for (const x of ['chats', 'stuff', 'brain', 'accounts', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
   document.body.dataset.view = v;
-  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); loadSimplesenderUser(); }
+  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); loadJuliet(); loadSimplesenderUser(); }
   else if (v === 'stuff') { history.replaceState(null, '', '#stuff'); loadStuff(); }
   else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); loadMemory(); }
   else if (v === 'login') { history.replaceState(null, '', '#login'); fillLoginPage(); }
@@ -593,6 +594,85 @@ $('#waDisconnect').onclick = (e) => { if (!confirm('Disconnect WhatsApp? Your ag
     catch (er) { msg($('#accMsg'), er.message); showResult('Could not disconnect', er.message, false); }
   }); };
 
+
+// 1.1.48: connect Juliet with your own jul_ agent key (sealed, tested on entry, never shown back)
+function showJuliet(j) {
+  const card = $('#julietCard'); if (!card || !j) return;
+  card.classList.toggle('hidden', j.enabled === false);
+  const words = j.admin_disabled ? 'Turned off by the admin — Juliet does not receive or send right now. Your key stays sealed.'
+    : !j.connected ? 'Not connected yet.'
+    : j.state === 'connected' ? 'Connected \u2713 Talk in your Juliet agent chat — the assistant answers there.'
+    : j.state === 'waiting' ? 'Waiting — say hi in your Juliet agent chat.'
+    : 'Problem: ' + (j.error || 'Juliet refused the key. Paste a fresh key below.');
+  const detail = [];
+  if (j.connected) {
+    if (j.agent_name || j.person_name) detail.push('Agent "' + (j.agent_name || 'your agent') + '"' + (j.person_name ? ' for ' + j.person_name : '') + (j.chat_id ? ' · chat ' + j.chat_id : '') + '.');
+    if (j.masked_key) detail.push('Key ' + j.masked_key + ' (sealed).');
+    if (j.shared_key) detail.push('This same key is also saved on another account here — one reader serves the chat, so answers are never doubled.');
+    detail.push(j.last_message_at ? 'Last Juliet message received ' + when(j.last_message_at) + '.' : 'No Juliet message received yet — say hi in your agent chat.');
+    if (j.last_poll_at) detail.push('Last checked Juliet ' + new Date(j.last_poll_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + '.');
+    if (j.last_sent_at) detail.push('Last reply sent ' + when(j.last_sent_at) + '.');
+    if (j.error && j.state === 'connected') detail.push(j.error);
+  }
+  $('#julietState').innerHTML = `<div class="accrow"><span class="dot ${j.connected && j.state === 'connected' && !j.admin_disabled ? 'ok' : j.connected && j.state === 'waiting' ? 'warn' : 'bad'}"></span><div class="grow"><b>${escapeText(words)}</b>${detail.map(d => `<div class="muted small">${escapeText(d)}</div>`).join('')}</div></div>`;
+  $('#julietHookState').textContent = j.has_webhook_secret
+    ? 'A webhook secret is saved (' + (j.masked_webhook_secret || 'sealed') + ') — signatures are checked. Paste a new one to replace it, or remove it below.'
+    : 'No webhook secret saved yet.';
+  $('#julietWebhookBox').classList.toggle('hidden', !j.connected || !j.webhook_url);
+  if (j.webhook_url) $('#julietWebhookUrl').textContent = j.webhook_url;
+  $('#julietConnect').textContent = j.connected ? 'Replace key / save secret' : 'Connect Juliet';
+  $('#julietTest').classList.toggle('hidden', !j.connected);
+  $('#julietCheck').classList.toggle('hidden', !j.connected);
+  $('#julietHookRemove').classList.toggle('hidden', !j.has_webhook_secret);
+  $('#julietDisconnect').classList.toggle('hidden', !j.connected);
+}
+async function loadJuliet() { try { showJuliet((await api('GET', '/api/u/juliet')).juliet); } catch {} }
+function julietResult(r, okTitle, failTitle) {
+  showJuliet(r.juliet);
+  if (ME) ME.juliet = r.juliet;
+  const ok = !!(r.juliet.test && r.juliet.test.ok);
+  const text = (r.juliet.test && (r.juliet.test.message || r.juliet.test.error)) || 'Done.';
+  msg($('#accMsg'), text, ok);
+  showResult(ok ? okTitle : failTitle, text, ok);
+}
+$('#julietConnect').onclick = (e) => busy(e.currentTarget, 'Testing key\u2026', async () => {
+  try {
+    const body = {};
+    if ($('#julietKey').value.trim()) body.key = $('#julietKey').value;
+    if ($('#julietHookSecret').value.trim()) body.webhook_secret = $('#julietHookSecret').value;
+    if (!body.key && !body.webhook_secret) { const t = 'Paste your Juliet agent key (jul_\u2026) first — in Juliet: Settings \u2192 Agents \u2192 Connect your own agent.'; msg($('#accMsg'), t); showResult('Paste the key first', t, false); return; }
+    const r = await api('POST', '/api/u/juliet', body);
+    $('#julietKey').value = ''; $('#julietHookSecret').value = '';
+    julietResult(r, 'Connected \u2713', 'Juliet key refused');
+  } catch (er) { msg($('#accMsg'), er.message); showResult('Could not connect', er.message, false); }
+});
+$('#julietTest').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
+  try { julietResult(await api('POST', '/api/u/juliet/test'), 'Connected \u2713', 'Juliet test failed'); }
+  catch (er) { msg($('#accMsg'), er.message); showResult('Juliet test failed', er.message, false); }
+});
+$('#julietCheck').onclick = (e) => busy(e.currentTarget, 'Checking\u2026', async () => {
+  try { julietResult(await api('POST', '/api/u/juliet/check'), 'Connected \u2713', 'Juliet check failed'); }
+  catch (er) { msg($('#accMsg'), er.message); showResult('Juliet check failed', er.message, false); }
+});
+$('#julietHookRemove').onclick = (e) => { if (!confirm('Remove the saved Juliet webhook secret? Your private webhook address still protects the route, and polling keeps working.')) return;
+  busy(e.currentTarget, 'Removing\u2026', async () => {
+    try { julietResult(await api('POST', '/api/u/juliet', { webhook_secret: '' }), 'Removed \u2713', 'Could not remove'); }
+    catch (er) { msg($('#accMsg'), er.message); showResult('Could not remove', er.message, false); }
+  }); };
+$('#julietDisconnect').onclick = (e) => { if (!confirm('Disconnect Juliet? Your agent key and webhook secret are removed from this server and checking Juliet stops.')) return;
+  busy(e.currentTarget, 'Disconnecting\u2026', async () => {
+    try { const r = await api('POST', '/api/u/juliet/disconnect'); showJuliet(r.juliet); if (ME) ME.juliet = r.juliet;
+      $('#julietKey').value = ''; $('#julietHookSecret').value = '';
+      msg($('#accMsg'), 'Juliet disconnected.', true); showResult('Disconnected', 'Juliet is disconnected. Your key and webhook secret were removed from this server.', true); }
+    catch (er) { msg($('#accMsg'), er.message); showResult('Could not disconnect', er.message, false); }
+  }); };
+for (const b of document.querySelectorAll('#julietCard [data-copy]')) b.onclick = async () => {
+  const n = document.getElementById(b.dataset.copy);
+  const text = n ? n.textContent.trim() : '';
+  try { await navigator.clipboard.writeText(text); b.textContent = 'Copied \u2713'; }
+  catch { b.textContent = 'Select + copy'; }
+  setTimeout(() => { b.textContent = 'Copy'; }, 2000);
+};
 
 // 1.1.46: SimpleSender — general number and/or my private account (admin mode decides what shows)
 function showSimplesenderUser(x) {
