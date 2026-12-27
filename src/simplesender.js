@@ -63,6 +63,7 @@ export const systemAllowed = () => enabled() && modeAllowsSystem();
 export const privateAllowed = () => enabled() && modeAllowsPrivate();
 export const hasKey = () => hasSecret(SEC_KEY);
 export const otpSource = () => (setting('otp_source') === 'simplesender' ? 'simplesender' : 'google');
+export const showMainNumber = () => setting('simplesender_show_main_number') !== '0';   // 1.1.49 admin toggle, default show
 export const unknownDefault = () => ['reply_once', 'silence', 'owner_choice'].includes(setting('simplesender_unknown_default'))
   ? setting('simplesender_unknown_default') : 'reply_once';
 
@@ -101,8 +102,8 @@ function ensurePrivateRow(ownerId) {
   if (!row) {
     const t = now();
     run(`INSERT INTO ss_private_accounts(user_id, enabled, admin_disabled, numbers_json, status, low_threshold, low_armed, unknown_mode, created, updated)
-      VALUES(?,1,0,'[]','not_connected',?,1,'reply_once',?,?)`,
-      Number(ownerId), Math.max(0, Number(setting('simplesender_private_default_low_threshold')) || 0), t, t);
+      VALUES(?,1,0,'[]','not_connected',?,1,?,?,?)`,
+      Number(ownerId), Math.max(0, Number(setting('simplesender_private_default_low_threshold')) || 0), unknownDefault() === 'silence' ? 'silence' : 'reply_once', t, t);
     row = privateRow(ownerId);
   }
   return row;
@@ -201,8 +202,10 @@ function privatePublic(ownerId, { forAdmin = false } = {}) {
     low_threshold: row ? Number(row.low_threshold) || 0 : Math.max(0, Number(setting('simplesender_private_default_low_threshold')) || 0),
     low_notice: row && row.low_notice_text && row.low_armed === 0
       ? { active: true, text: row.low_notice_text, at: row.low_notice_at || 0 } : { active: false, text: '', at: row?.low_notice_at || 0 },
+    who_can_text: row?.who_can_text === 'anyone' ? 'anyone' : 'list',   // 1.1.49 owner: anyone | specific list only
+    credits_checked_at: row?.last_credit_check || 0,
     unknown_mode: row?.unknown_mode || 'reply_once',
-    effective_unknown_mode: unknownDefault() === 'owner_choice' ? (row?.unknown_mode || 'reply_once') : unknownDefault(),
+    effective_unknown_mode: row?.unknown_mode || 'reply_once',   // 1.1.49: the owner's own choice decides (admin default is only the starting value)
     unknown_default: unknownDefault(),
     webhook_url: hookSecret ? cfg.publicUrl + '/webhooks/simplesender/private/' + hookSecret : '',
     webhook_secret: hookSecret,
@@ -230,7 +233,7 @@ export function status() {
     last_error: setting('simplesender_last_error') || '',
     last_test: Number(setting('simplesender_last_test')) || 0,
     otp_source: otpSource(),
-    unknown_default: unknownDefault(),
+    unknown_default: unknownDefault(), show_main_number: showMainNumber(),
     low_threshold: Math.max(0, Number(setting('simplesender_low_threshold')) || 0),
     low_notice: setting('simplesender_low_notice_text') && setting('simplesender_low_armed') === '0'
       ? { active: true, text: setting('simplesender_low_notice_text'), at: Number(setting('simplesender_low_notice_at')) || 0 }
@@ -242,9 +245,12 @@ export function status() {
 /** What one person's own page may see — only the options the admin allows. */
 export function userStatus(userId) {
   if (!enabled()) return null;
+  const showNum = showMainNumber();
   const sys = modeAllowsSystem() ? {
-    allowed: true, number: setting('simplesender_number') || '', ready: systemReady(),
-    words: 'General number: text it from your own phone — your number is linked to your account, and replies use your system credits.',
+    allowed: true, number: showNum ? (setting('simplesender_number') || '') : '', number_hidden: !showNum, ready: systemReady(),
+    words: showNum
+      ? 'General number: text it from your own phone — your number is linked to your account, and replies use your system credits.'
+      : 'General number: text it from your own phone (the admin keeps the number itself private here) — your phone is linked to your account, and replies use your system credits.',
   } : null;
   const priv = modeAllowsPrivate() ? privatePublic(userId) : null;
   return { mode: mode(), number: (sys && sys.number) || (priv && priv.number) || '', system: sys, private: priv };
@@ -389,6 +395,20 @@ export async function testPrivate(userId, actor = 'user') {
   const test = await testAccount(privateAccount(userId), actor);
   return { ...userStatus(userId), test };
 }
+/** 1.1.49: owner pressed "Refresh credits" — live balance from SimpleSender. */
+export async function refreshPrivateCredits(userId, actor = 'user') {
+  if (!privateAllowed()) throw bad('Private SimpleSender is turned off by the admin.', 403);
+  ensurePrivateRow(userId);
+  const account = privateAccount(userId);
+  if (!account.key) return { ...userStatus(userId), test: { ok: false, error: 'No private SimpleSender key saved yet — paste your key and Test + save first.' } };
+  try {
+    const credits = await refreshCredits(account, 'owner refresh');
+    audit(actor, 'simplesender.private_credits_refreshed', `user ${userId}: ${balanceWords(credits)}`);
+    return { ...userStatus(userId), test: { ok: true, credits, message: `Credits left ✓ ${balanceWords(credits)} (checked just now).` } };
+  } catch (e) {
+    return { ...userStatus(userId), test: { ok: false, error: testErrorWords(e) } };
+  }
+}
 async function refreshCredits(account, source = 'check') {
   if (!account?.key) return null;
   const credits = await api(account, 'GET', '/v1/messages/credits');
@@ -419,6 +439,11 @@ export async function saveConfig(b = {}, actor = 'admin') {
       setSetting('simplesender_mode', String(b.mode));
       audit(actor, 'simplesender.mode', 'SimpleSender mode: ' + ({ system: 'system/general account only', private: 'private per-user accounts only', both: 'both system/general and private per-user' })[String(b.mode)]);
     }
+  }
+  if (b.show_main_number !== undefined) {
+    setSetting('simplesender_show_main_number', b.show_main_number ? '1' : '0');
+    audit(actor, 'simplesender.show_main_number', b.show_main_number
+      ? 'users can see the SimpleSender main/general number' : 'SimpleSender main/general number hidden from users (admin still sees it; texting still works)');
   }
   if (b.unknown_default !== undefined) {
     if (!['reply_once', 'silence', 'owner_choice'].includes(String(b.unknown_default)))
@@ -582,11 +607,18 @@ export async function savePrivate(userId, b = {}, actor = 'user') {
     const account = privateAccount(userId);
     if (account) checkLowCredit(account, account.credits, 'threshold set');
   }
+  if (b.who_can_text !== undefined) {
+    if (!['anyone', 'list'].includes(String(b.who_can_text)))
+      throw bad('Pick who can text your private number: anyone, or only your specific list.');
+    run('UPDATE ss_private_accounts SET who_can_text=?, updated=? WHERE user_id=?', String(b.who_can_text), now(), Number(userId));
+    audit(actor, 'simplesender.private_who_can_text',
+      `user ${userId}: ${String(b.who_can_text) === 'anyone' ? 'ANYONE may text their private number (guests scoped per phone; replies use the owner SimpleSender credits)' : 'only their specific allowed list may text their private number'}`);
+  }
   if (b.unknown_mode !== undefined) {
     if (!['reply_once', 'silence'].includes(String(b.unknown_mode)))
       throw bad('Pick what happens when an unknown number texts your private number: one plain reply, or silence.');
     run('UPDATE ss_private_accounts SET unknown_mode=?, updated=? WHERE user_id=?', String(b.unknown_mode), now(), Number(userId));
-    audit(actor, 'simplesender.private_unknown_mode', `user ${userId} unknown-number choice: ${String(b.unknown_mode)}${unknownDefault() === 'owner_choice' ? '' : ' (admin default currently decides)'}`);
+    audit(actor, 'simplesender.private_unknown_mode', `user ${userId} unknown-number choice: ${String(b.unknown_mode)}`);
   }
   if (enabled()) startSimplesender();
   drainSimplesender().catch(() => {});
@@ -891,21 +923,21 @@ function rateLimited(ownerId, phone) {
   return false;
 }
 function guestFor(owner, allowRow, phone) {
-  if (allowRow.guest_user_id) {
+  if (allowRow && allowRow.guest_user_id) {
     const g = userById(allowRow.guest_user_id);
     if (g && g.phone.startsWith('ssguest:')) return g;
   }
   const key = `ssguest:${owner.id}:${phone}`;
   let g = get('SELECT * FROM users WHERE phone=?', key);
   if (!g) {
-    const label = (allowRow.label || phone).slice(0, 60);
+    const label = ((allowRow && allowRow.label) || phone).slice(0, 60);
     const r = run(`INSERT INTO users(phone, name, status, created, last_seen, first_text, approved_at, account)
       VALUES(?,?, 'approved', ?, ?, '', ?, 0)`, key, `${label} (private guest)`, now(), now(), now());
     g = userById(Number(r.lastInsertRowid));
     audit('system', 'simplesender.private_guest_created',
       `${phone} is a guest under private owner ${owner.id} (user ${g.id}) — separate history for this number, no general account`);
   }
-  run('UPDATE ss_private_allowlist SET guest_user_id=?, updated=? WHERE id=?', g.id, now(), allowRow.id);
+  if (allowRow) run('UPDATE ss_private_allowlist SET guest_user_id=?, updated=? WHERE id=?', g.id, now(), allowRow.id);
   return g;
 }
 async function handlePrivateMessage(account, m, source) {
@@ -932,9 +964,10 @@ async function handlePrivateMessage(account, m, source) {
   const isOwner = normalizePhone(owner.phone) === phone;
   const allowRow = isOwner ? null
     : get('SELECT * FROM ss_private_allowlist WHERE owner_id=? AND phone=?', account.ownerId, phone);
-  if (!isOwner && !allowRow) {
+  const anyone = account.row && account.row.who_can_text === 'anyone';   // 1.1.49 owner setting
+  if (!isOwner && !allowRow && !anyone) {
     seenOnce('in:' + extId);
-    const effective = unknownDefault() === 'owner_choice' ? (account.row.unknown_mode || 'reply_once') : unknownDefault();
+    const effective = account.row.unknown_mode || 'reply_once';   // 1.1.49 owner setting
     audit('system', 'simplesender.private_unknown',
       `${source}: ${phone} texted the private number ${account.number} of user ${account.ownerId} but is not on the allowed list — ${effective === 'silence' ? 'silence (no reply)' : 'one plain not-allowed reply (at most once a day)'}`);
     if (effective !== 'silence') {
@@ -976,7 +1009,7 @@ async function handlePrivateMessage(account, m, source) {
       channel: 'simplesender', extId, ss: route });
   }
   const guest = guestFor(owner, allowRow, phone);
-  return handleIncoming({ userId: guest.id, phone, name: allowRow.label || m.name || '', text: m.text, media,
+  return handleIncoming({ userId: guest.id, phone, name: (allowRow && allowRow.label) || m.name || '', text: m.text, media,
     ...(mediaFailed && !media.length ? { mediaFailed } : {}),
     channel: 'simplesender', extId, ss: { ...route, guest: true } });
 }
@@ -1161,8 +1194,10 @@ export function stopSimplesender() {
 // Owner removed: their private key/secret go too, and scoped guests under
 // them are removed with their history (allowlist rows are cleared in users.js).
 whenRemoving((u) => {
-  const guests = all('SELECT guest_user_id FROM ss_private_allowlist WHERE owner_id=? AND guest_user_id IS NOT NULL', u.id)
-    .map(r => r.guest_user_id);
+  const guests = [...new Set([
+    ...all('SELECT guest_user_id FROM ss_private_allowlist WHERE owner_id=? AND guest_user_id IS NOT NULL', u.id).map(r => r.guest_user_id),
+    ...all("SELECT id FROM users WHERE phone LIKE ?", 'ssguest:' + u.id + ':%').map(r => r.id),   // 1.1.49 anyone-mode guests too
+  ])];
   setSecret(privateKeyName(u.id), '');
   setSecret(privateHookName(u.id), '');
   for (const gid of guests) { try { removeUser(gid, 'system'); } catch {} }

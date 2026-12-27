@@ -44,7 +44,7 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'browser_enabled', 'browser_job_seconds', 'browser_parallel', 'alert_webhook', 'model', 'update_notify', 'portal_enabled',
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled', 'whatsapp_contact_icon', 'juliet_enabled',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
-  'vault_enabled', 'vault_card_enabled', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
+  'vault_enabled', 'vault_card_enabled', 'juliet_otp_enabled', 'simplesender_show_main_number', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
   'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order',
   'gen_video_scenes', 'gen_canvas_fallback', 'gen_real_video_order', 'gen_real_max_clips', 'gen_real_confirm', 'gen_real_clip_seconds', 'gen_real_resolution', 'gen_real_scene_image',
   'gen_video_free_only', 'gen_free_video_order', 'gen_free_hfwan', 'gen_free_browser_flow', 'gen_free_browser_kling', 'gen_free_browser_pixverse', 'gen_free_canvas_fallback', 'gen_local_video_enabled']; // 1.1.47 free real scenes   // 1.1.46 real motion scenes (provider keys/models save via the tested keys endpoint)   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
@@ -309,7 +309,7 @@ function userLoginReply(req, s, via) {
 }
 U('GET', /^\/api\/u\/me$/, async (req, { usession }) => usession ? portal.me(usession)
   : { signed_in: false, enabled: portal.enabled(), product: setting('assistant_name') || PRODUCT, login: portal.loginMethods() }, { open: true });   // 1.1.25: only the sign-in ways the admin allows are shown
-U('POST', /^\/api\/u\/login\/code$/, async (req, { b }) => portal.requestCode(b.phone, clientIp(req), b.via || null), { open: true });
+U('POST', /^\/api\/u\/login\/code$/, async (req, { b }) => portal.requestCode(b.phone, clientIp(req), b.via || null, CH ? CH.status().state : 'stopped'), { open: true });
 // 1.1.24: create new account (phone + name; approval per the admin switch) and temporary-password login
 U('POST', /^\/api\/u\/create-account$/, async (req, { b }) =>
   portal.createAccountWithEmail(b.phone, b.name, clientIp(req), { email: b.email || '', password: b.password || '' }), { open: true });   // 1.1.28 terms on first login; 1.1.31 optional email+password
@@ -358,6 +358,7 @@ U('POST', /^\/api\/u\/juliet\/disconnect$/, async (req, { usession }) => ({ juli
 U('GET', /^\/api\/u\/simplesender$/, async (req, { usession }) => ({ simplesender: SS.userStatus(usession.user_id) }));
 U('POST', /^\/api\/u\/simplesender$/, async (req, { usession, b }) => ({ simplesender: await SS.savePrivate(usession.user_id, b || {}, 'user#' + usession.user_id) }));
 U('POST', /^\/api\/u\/simplesender\/test$/, async (req, { usession }) => ({ simplesender: await SS.testPrivate(usession.user_id, 'user#' + usession.user_id) }));
+U('POST', /^\/api\/u\/simplesender\/refresh-credits$/, async (req, { usession }) => ({ simplesender: await SS.refreshPrivateCredits(usession.user_id, 'user#' + usession.user_id) }));   // 1.1.49 live credits left
 U('POST', /^\/api\/u\/simplesender\/disconnect$/, async (req, { usession }) => ({ simplesender: SS.disconnectPrivate(usession.user_id, 'user#' + usession.user_id) }));
 U('POST', /^\/api\/u\/simplesender\/webhook-secret$/, async (req, { usession }) => ({ simplesender: SS.generatePrivateWebhookSecret(usession.user_id, 'user#' + usession.user_id) }));
 U('POST', /^\/api\/u\/simplesender\/allowlist$/, async (req, { usession, b }) => ({ simplesender: SS.addAllowlist(usession.user_id, b || {}, 'user#' + usession.user_id) }));
@@ -398,7 +399,7 @@ U('POST', /^\/api\/u\/login\/google$/, async () => {
   return INTEG.startGoogleLogin();
 }, { open: true });
 U('POST', /^\/api\/u\/login\/google\/link-code$/, async (req, { b, ck }) =>
-  portal.requestGoogleLinkCode(ck.msa_glink, b.phone, clientIp(req), b.via || null), { open: true });
+  portal.requestGoogleLinkCode(ck.msa_glink, b.phone, clientIp(req), b.via || null, CH ? CH.status().state : 'stopped'), { open: true });
 U('POST', /^\/api\/u\/login\/google\/link$/, async (req, { b, ck }) => {
   const r = portal.linkGoogle(ck.msa_glink, b || {}, clientIp(req), req.headers['user-agent']);
   const clear = `msa_glink=; Max-Age=0; ${ucookie()}`;
@@ -415,6 +416,8 @@ U('POST', /^\/api\/u\/aikeys\/(\d+)\/remove$/, async (req, { usession, m }) => a
 U('GET', /^\/api\/u\/vault$/, async (req, { usession }) => { VAULT.assertVaultEnabled(); return { entries: VAULT.listEntries(usession.user_id), card_enabled: VAULT.cardEnabled() }; });
 U('POST', /^\/api\/u\/vault$/, async (req, { usession, b }) => { VAULT.assertVaultEnabled(); return { entry: VAULT.addEntry(usession.user_id, b || {}) }; });
 U('POST', /^\/api\/u\/vault\/(\d+)\/remove$/, async (req, { usession, m }) => { VAULT.assertVaultEnabled(); return VAULT.removeEntry(usession.user_id, m[1]); });
+U('POST', /^\/api\/u\/vault\/(\d+)\/update$/, async (req, { usession, m, b }) => { VAULT.assertVaultEnabled(); return { entry: VAULT.updateEntry(usession.user_id, m[1], b || {}) }; });   // 1.1.49 edit in the Secure Vault section
+U('POST', /^\/api\/u\/vault\/(\d+)\/test$/, async (req, { usession, m }) => { VAULT.assertVaultEnabled(); return { test: VAULT.testEntry(usession.user_id, m[1]) }; });   // 1.1.49 sealed/usable check, never shows the secret
 // 1.1.26: the one-time secure entry link (open: the token IS the proof; it signs nobody in)
 // 1.1.26: bulk message (preview + explicit confirm), analytics, terms/privacy.
 on('POST', /^\/api\/bulk\/preview$/, async (req, { b }) => BULK.preview(b || {}));

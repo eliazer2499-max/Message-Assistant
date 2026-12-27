@@ -110,15 +110,26 @@ function showResult(title, text, ok) {
   $('#loginAlertOk').focus();
 }
 $('#adminBack').onclick = () => { location.href = '/'; };   // 1.1.28: back to the people's sign-in
+const OTP_LABELS = { text: 'Text', whatsapp: 'WhatsApp', juliet: 'Juliet', email: 'Email' };
+function showPinChoose(boxId, wordsId, btnsId, channels, message, onPick) {
+  $(wordsId).textContent = message || 'Receive one-time PIN where?';
+  $(btnsId).innerHTML = '';
+  for (const c of channels || []) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = OTP_LABELS[c] || c; b.dataset.otpChannel = c;
+    b.onclick = async () => { try { await onPick(c); } catch (er) { loginError(er); } };
+    $(btnsId).appendChild(b);
+  }
+  $(boxId).classList.remove('hidden');
+}
 async function askPin(via) {
   const r = await POST('/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
-  if (r.choose) { $('#pinChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
+  if (r.choose) { showPinChoose('#pinChoose', '#pinChooseWords', '#pinChooseBtns', r.choose, r.message, askPin); msg($('#loginMsg'), r.message, true); return; }
   $('#pinChoose').classList.add('hidden');
-  msg($('#loginMsg'), r.hint || r.message, !r.hint); $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
+  msg($('#loginMsg'), r.hint || r.message, !r.hint && !r.no_channel);
+  if (r.no_channel) return;
+  $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
 }
 $('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { loginError(er); } };
-$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { loginError(er); } };
-$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { loginError(er); } };
 // 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
 // 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
 const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fUserPassword', '#fGoogleLink', '#fEmail', '#fEmailCode'];   // 1.1.31: email forms
@@ -201,12 +212,10 @@ $('#googleLogin').onclick = async () => {
 };
 async function glAskPin(via) {
   const r = await POST('/api/u/login/google/link-code', { phone: $('#glPhone').value, ...(via ? { via } : {}) });
-  if (r.choose) { $('#glChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
-  $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, true); $('#glCode').focus();
+  if (r.choose) { showPinChoose('#glChoose', '#glChooseWords', '#glChooseBtns', r.choose, r.message, glAskPin); msg($('#loginMsg'), r.message, true); return; }
+  $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, !r.none); if (!r.none) $('#glCode').focus();
 }
 $('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { loginError(er); } };
-$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { loginError(er); } };
-$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { loginError(er); } };
 $('#glBack').onclick = () => loginForm(mainLoginForm());
 $('#fGoogleLink').onsubmit = async (e) => {
   e.preventDefault();
@@ -1413,7 +1422,7 @@ function fillTiles(o) {
 // ---------------- 1.1.31: SimpleSender + Email (admin) ----------------
 let SS_LAST = null, SS_PRIVATE_OPEN = false;
 function ssModeBody() {
-  return { enabled: $('#ssEnabled').checked, mode: $('#ssMode').value,
+  return { enabled: $('#ssEnabled').checked, mode: $('#ssMode').value, show_main_number: $('#ssShowMainNumber').checked,
     unknown_default: $('#ssUnknownDefault').value,
     simplesender_low_threshold: $('#ssLowThreshold').value,
     simplesender_private_default_low_threshold: $('#ssPrivateDefaultLow').value };
@@ -1422,6 +1431,7 @@ function showSimplesender(x) {
   if (!x) return;
   SS_LAST = x;
   $('#ssEnabled').checked = !!x.enabled;
+  $('#ssShowMainNumber').checked = x.show_main_number !== false;
   $('#ssMode').value = x.mode || 'system';
   $('#ssUnknownDefault').value = x.unknown_default || 'reply_once';
   $('#ssLowThreshold').value = x.low_threshold ?? 100;

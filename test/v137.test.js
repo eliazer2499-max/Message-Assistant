@@ -260,8 +260,8 @@ test('PIN choice: both channels → asked; WhatsApp PIN and text PIN both work; 
   clearCodes();
   const c = client(base);
   const ask = await c.post('/api/u/login/code', { phone: A });
-  assert.deepEqual(ask.data.choose, ['whatsapp', 'text']);
-  assert.match(ask.data.message, /Receive one-time PIN on WhatsApp or text\?/);
+  assert.deepEqual(ask.data.choose, ['text', 'whatsapp']); // 1.1.49 connected-only picker order
+  assert.match(ask.data.message, /Receive one-time PIN on Text or WhatsApp\?/);
   const beforeWa = agentOf(TOK_A).sent.length, beforeText = texts(A).length;
   const sentWa = await c.post('/api/u/login/code', { phone: A, via: 'whatsapp' });
   assert.equal(sentWa.data.channel, 'whatsapp');

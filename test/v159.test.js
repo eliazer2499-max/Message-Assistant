@@ -219,7 +219,7 @@ test('UI: monitor Security section + vault card form (screenshots)', async (t2) 
     await upage.fill('#pPhone', '+16465551011'); await upage.fill('#pPass', 'alice-pass-159');
     await upage.click('#fPassword button[type=submit]');
     await upage.waitForTimeout(1800);
-    await upage.click('button:has-text("Connected accounts")');
+    await upage.click('button:has-text("Secure Vault")'); // 1.1.49 own section
     await upage.waitForTimeout(1200);
     const utext = await upage.evaluate(() => document.body.innerText);
     assert.match(utext, /Payment card/, 'card form shown');

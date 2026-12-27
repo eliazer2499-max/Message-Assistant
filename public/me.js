@@ -15,7 +15,7 @@ async function api(method, path, body) {
   return data;
 }
 function showLogin(text) { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(timer); timer = null; if (text) msg($('#loginMsg'), text); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff' }[location.hash] || 'chats'); }
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff', '#vault': 'vault' }[location.hash] || 'chats'); }
 // 1.0.8: who is signed in, access end, Manage system (admin), Connected accounts
 const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 function fillMe() {
@@ -33,7 +33,7 @@ function fillMe() {
   const mc = $('#meCredits');
   if (ME.credits && !ME.credits.exempt) { mc.textContent = ME.credits.balance + ' credits'; mc.classList.remove('hidden'); }
   else mc.classList.add('hidden');
-  $('#vaultCard').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.26
+  $('#vaultNav').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.49 vault is its own section; admin switch still controls
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
   if (ME.juliet) showJuliet(ME.juliet);   // 1.1.48
@@ -41,9 +41,10 @@ function fillMe() {
 }
 function view(v) {
   for (const b of document.querySelectorAll('#meNav button')) b.classList.toggle('on', b.dataset.v === v);
-  for (const x of ['chats', 'stuff', 'brain', 'accounts', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
+  for (const x of ['chats', 'stuff', 'brain', 'accounts', 'vault', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
   document.body.dataset.view = v;
-  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadVault(); loadWhatsapp(); loadJuliet(); loadSimplesenderUser(); }
+  if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadWhatsapp(); loadJuliet(); loadSimplesenderUser(); }
+  else if (v === 'vault') { history.replaceState(null, '', '#vault'); loadVault(); }
   else if (v === 'stuff') { history.replaceState(null, '', '#stuff'); loadStuff(); }
   else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); loadMemory(); }
   else if (v === 'login') { history.replaceState(null, '', '#login'); fillLoginPage(); }
@@ -113,26 +114,44 @@ async function loadVault() {
   if (ME && ME.vault_enabled === false) return;
   let r; try { r = await api('GET', '/api/u/vault'); } catch { return; }
   const cardBox = $('#cardBox'); if (cardBox) cardBox.classList.toggle('hidden', r.card_enabled === false);
-  $('#vList').innerHTML = (r.entries || []).map(e => `<div class="accrow"><span class="dot ok"></span><div class="grow"><b>${escapeText(e.label)}</b><div class="muted small">${e.kind === 'card' ? `💳 ${escapeText(e.card_brand || 'Card')} ending ${escapeText(e.card_last4 || '')} · expires ${escapeText(e.card_exp || '')}` : e.kind === 'login' ? 'Login' : e.kind === 'token' ? 'API token' : 'Secret'}${e.site ? ' · ' + escapeText(e.site) : ''}${e.username ? ' · ' + escapeText(e.username) : ''} · saved, sealed</div></div><button class="ghost small" data-vrm="${e.id}" type="button">Remove</button></div>`).join('') || '<p class="muted small">Nothing in your vault yet.</p>';
-  for (const b of document.querySelectorAll('[data-vrm]')) b.onclick = async () => { if (!confirm('Remove this from your vault?')) return; try { await api('POST', `/api/u/vault/${b.dataset.vrm}/remove`); loadVault(); } catch (er) { msg($('#accMsg'), er.message); } };
+  $('#vList').innerHTML = (r.entries || []).map(e => `<div class="accrow"><span class="dot ${e.has_secret ? 'ok' : 'bad'}"></span><div class="grow"><b>${escapeText(e.label)}</b><div class="muted small">${e.kind === 'card' ? `💳 ${escapeText(e.card_brand || 'Card')} ending ${escapeText(e.card_last4 || '')} · expires ${escapeText(e.card_exp || '')}` : e.kind === 'login' ? 'Login' : e.kind === 'token' ? 'API token' : 'Secret'}${e.site ? ' · ' + escapeText(e.site) : ''}${e.username ? ' · ' + escapeText(e.username) : ''} · ${e.has_secret ? 'connected, sealed' : 'not connected — edit and paste the secret'}</div>
+    <div class="hidden" id="vEdit-${e.id}">
+      <label>Label<input id="vEditLabel-${e.id}" value="${escapeText(e.label)}" autocomplete="off"></label>
+      ${e.kind === 'card' ? '<p class="muted small">To change the card itself, disconnect (Remove) and add the new card below.</p>' : `<label>Site (optional)<input id="vEditSite-${e.id}" value="${escapeText(e.site || '')}" autocomplete="off"></label>
+      <label>Username / email (optional)<input id="vEditUser-${e.id}" value="${escapeText(e.username || '')}" autocomplete="off"></label>
+      <label>New password / token / secret (leave empty to keep the sealed one)<input id="vEditSecret-${e.id}" type="password" placeholder="only if it changed" autocomplete="off"></label>`}
+      <div class="row wrap"><button class="primary small" data-veditsave="${e.id}" type="button">Save changes</button><button class="ghost small" data-veditcancel="${e.id}" type="button">Cancel</button></div>
+    </div></div>
+    <button class="ghost small" data-vtest="${e.id}" type="button">Test</button><button class="ghost small" data-vedit="${e.id}" type="button">Edit</button><button class="ghost small" data-vrm="${e.id}" type="button">Disconnect</button></div>`).join('') || '<p class="muted small">Nothing in your vault yet. Connect a login, token or card below.</p>';
+  for (const b of document.querySelectorAll('[data-vrm]')) b.onclick = async () => { if (!confirm('Disconnect this from your vault? The sealed secret is removed from this server.')) return; try { await api('POST', `/api/u/vault/${b.dataset.vrm}/remove`); msg($('#vaultMsg'), 'Disconnected ✓ Removed from your vault.', true); showResult('Disconnected ✓', 'That entry was removed from your Secure Vault.', true); loadVault(); } catch (er) { msg($('#vaultMsg'), er.message); } };
+  for (const b of document.querySelectorAll('[data-vtest]')) b.onclick = (e) => busy(e.currentTarget, 'Testing…', async () => { try { const r = await api('POST', `/api/u/vault/${b.dataset.vtest}/test`); msg($('#vaultMsg'), r.test.message, r.test.ok); showResult(r.test.ok ? 'Vault test ✓' : 'Vault test', r.test.message, r.test.ok); } catch (er) { msg($('#vaultMsg'), er.message); showResult('Vault test failed', er.message, false); } });
+  for (const b of document.querySelectorAll('[data-vedit]')) b.onclick = () => $('#vEdit-' + b.dataset.vedit).classList.toggle('hidden');
+  for (const b of document.querySelectorAll('[data-veditcancel]')) b.onclick = () => $('#vEdit-' + b.dataset.veditcancel).classList.add('hidden');
+  for (const b of document.querySelectorAll('[data-veditsave]')) b.onclick = (e) => busy(e.currentTarget, 'Saving…', async () => {
+    const id = b.dataset.veditsave;
+    const body = { label: $('#vEditLabel-' + id).value };
+    if ($('#vEditSite-' + id)) { body.site = $('#vEditSite-' + id).value; body.username = $('#vEditUser-' + id).value; if ($('#vEditSecret-' + id).value) body.secret = $('#vEditSecret-' + id).value; }
+    try { await api('POST', `/api/u/vault/${id}/update`, body); msg($('#vaultMsg'), 'Saved ✓ Your vault entry is updated, sealed.', true); showResult('Saved ✓', 'Your Secure Vault entry is updated.', true); loadVault(); }
+    catch (er) { msg($('#vaultMsg'), er.message); showResult('Could not save', er.message, false); }
+  });
 }
 $('#vKind').onchange = () => { const login = $('#vKind').value === 'login'; $('#vUserWrap').classList.toggle('hidden', !login); $('#vSiteWrap').classList.toggle('hidden', false); };
 // 1.1.44: payment card — validated on the server (Luhn/expiry/CVC), sealed, last-4 only ever shown
 const cAddBtn = $('#cAdd');
 if (cAddBtn) cAddBtn.onclick = (e) => busy(e.currentTarget, 'Saving card…', async () => {
   try {
-    const r = await api('POST', '/api/u/vault', { kind: 'card', name: $('#cName').value, number: $('#cNumber').value, expiry: $('#cExpiry').value, cvc: $('#cCvc').value, label: $('#cLabel').value });
-    $('#cNumber').value = ''; $('#cCvc').value = ''; $('#cExpiry').value = ''; $('#cName').value = ''; $('#cLabel').value = '';
+    const r = await api('POST', '/api/u/vault', { kind: 'card', name: $('#cCardName').value, number: $('#cNumber').value, expiry: $('#cExpiry').value, cvc: $('#cCvc').value, label: $('#cLabel').value });
+    $('#cNumber').value = ''; $('#cCvc').value = ''; $('#cExpiry').value = ''; $('#cCardName').value = ''; $('#cLabel').value = '';
     const en = r.entry || {};
     showResult('Card saved ✓', `${en.card_brand || 'Card'} ending ${en.card_last4 || ''} is sealed in your vault. The assistant fills it at checkout only after you reply YES to an order.`, true);
     loadVault();
-  } catch (er) { msg($('#accMsg'), er.message); showResult('Card not saved', er.message, false); }
+  } catch (er) { msg($('#vaultMsg'), er.message); showResult('Card not saved', er.message, false); }
 });
 $('#vAdd').onclick = (e) => busy(e.currentTarget, 'Saving…', async () => {
   try {
     await api('POST', '/api/u/vault', { kind: $('#vKind').value, label: $('#vLabel').value, site: $('#vSite').value, username: $('#vUser').value, secret: $('#vSecret').value });
-    $('#vSecret').value = ''; $('#vLabel').value = ''; msg($('#accMsg'), 'Saved in your vault, sealed. The assistant can use it, but will never show it.', true); loadVault();
-  } catch (er) { msg($('#accMsg'), er.message); }
+    $('#vSecret').value = ''; $('#vLabel').value = ''; msg($('#vaultMsg'), 'Saved in your vault, sealed. The assistant can use it, but will never show it.', true); showResult('Saved in your vault ✓', 'Sealed on the server. The assistant can use it, but will never show it.', true); loadVault();
+  } catch (er) { msg($('#vaultMsg'), er.message); showResult('Could not save', er.message, false); }
 });
 // 1.1.28: the Admin option is shown, but clicking it goes to /admin — you sign in there
 // with the admin code (or username + password). A people's sign-in never opens admin.
@@ -308,15 +327,27 @@ $('#compose').onsubmit = async (e) => {
   finally { btn.disabled = false; btn.textContent = was; $('#text').focus(); }
 };
 $('#text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#compose').requestSubmit(); } });
+const OTP_LABELS = { text: 'Text', whatsapp: 'WhatsApp', juliet: 'Juliet', email: 'Email' };
+function showPinChoose(boxId, wordsId, btnsId, channels, message, onPick) {
+  // 1.1.49: ONLY connected channels get a button (server decides the list)
+  $(wordsId).textContent = message || 'Receive one-time PIN where?';
+  $(btnsId).innerHTML = '';
+  for (const c of channels || []) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = OTP_LABELS[c] || c; b.dataset.otpChannel = c;
+    b.onclick = async () => { try { await onPick(c); } catch (er) { loginError(er); } };
+    $(btnsId).appendChild(b);
+  }
+  $(boxId).classList.remove('hidden');
+}
 async function askPin(via) {
   const r = await api('POST', '/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
-  if (r.choose) { $('#pinChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
+  if (r.choose) { showPinChoose('#pinChoose', '#pinChooseWords', '#pinChooseBtns', r.choose, r.message, askPin); msg($('#loginMsg'), r.message, true); return; }
   $('#pinChoose').classList.add('hidden');
-  msg($('#loginMsg'), r.message, true); $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
+  msg($('#loginMsg'), r.message, !r.no_channel);
+  if (r.no_channel) return;
+  $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
 }
 $('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { loginError(er); } };
-$('#pinWa').onclick = async () => { try { await askPin('whatsapp'); } catch (er) { loginError(er); } };
-$('#pinText').onclick = async () => { try { await askPin('text'); } catch (er) { loginError(er); } };
 // 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
 // 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
 const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fPassword', '#fGoogleLink', '#fEmail', '#fEmailCode'];   // 1.1.31
@@ -437,12 +468,10 @@ $('#googleLogin').onclick = async () => {
 // first Google sign-in: prove the phone number, then Google is linked to it
 async function glAskPin(via) {
   const r = await api('POST', '/api/u/login/google/link-code', { phone: $('#glPhone').value, ...(via ? { via } : {}) });
-  if (r.choose) { $('#glChoose').classList.remove('hidden'); msg($('#loginMsg'), r.message, true); return; }
-  $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, true); $('#glCode').focus();
+  if (r.choose) { showPinChoose('#glChoose', '#glChooseWords', '#glChooseBtns', r.choose, r.message, glAskPin); msg($('#loginMsg'), r.message, true); return; }
+  $('#glChoose').classList.add('hidden'); msg($('#loginMsg'), r.message, !r.none); if (!r.none) $('#glCode').focus();
 }
 $('#glSendPin').onclick = async () => { try { await glAskPin(); } catch (er) { loginError(er); } };
-$('#glWa').onclick = async () => { try { await glAskPin('whatsapp'); } catch (er) { loginError(er); } };
-$('#glText').onclick = async () => { try { await glAskPin('text'); } catch (er) { loginError(er); } };
 $('#glBack').onclick = () => loginForm(mainLoginForm());
 $('#fGoogleLink').onsubmit = async (e) => {
   e.preventDefault();
@@ -691,7 +720,7 @@ function showSimplesenderUser(x) {
   $('#ssPrivateBox').classList.toggle('hidden', !x.private);
   const p = x.private; if (!p) return;
   $('#ssPrivateState').textContent = p.admin_disabled ? 'Turned off by the admin — your private number does not receive or send right now. Your key stays sealed.'
-    : p.ready ? 'Connected \u2713 People on your allowed list text ' + p.number + '.'
+    : p.ready ? 'Connected \u2713 ' + (p.who_can_text === 'anyone' ? 'Anyone may text ' : 'People on your allowed list text ') + p.number + '.'
     : p.has_key && !p.enabled ? 'Your key is saved but your private number is off — turn it on below and save.'
     : p.has_key && !p.number ? 'Key works \u2713 Now pick your dedicated number below and save.'
     : 'Not connected yet — paste your SimpleSender API key below.';
@@ -718,12 +747,17 @@ function showSimplesenderUser(x) {
   };
   $('#ssPrivateEnabled').checked = p.enabled !== false;
   $('#ssPrivateLow').value = p.low_threshold ?? 100;
-  const ownerChooses = p.unknown_default === 'owner_choice';
-  $('#ssUnknownWrap').classList.toggle('hidden', !ownerChooses);
-  if (ownerChooses) $('#ssPrivateUnknown').value = p.unknown_mode || 'reply_once';
-  $('#ssUnknownWords').textContent = ownerChooses ? 'You choose what an unknown number gets. Saved with Test + save above.'
-    : p.effective_unknown_mode === 'silence' ? 'Unknown numbers get silence (the admin set this for everyone).'
-    : 'Unknown numbers get one plain “not on the allowed list” reply, at most once a day (the admin set this for everyone).';
+  $('#ssWhoCanText').value = p.who_can_text === 'anyone' ? 'anyone' : 'list';
+  $('#ssWhoWords').textContent = p.who_can_text === 'anyone'
+    ? '⚠ Anyone who texts your number gets assistant replies — on YOUR SimpleSender credits. Each number gets its own separate guest history (never yours); rate limits still apply. Saved with Test + save below.'
+    : 'Only your own phone and the specific list below may text your number. Saved with Test + save below.';
+  $('#ssCreditsLeft').textContent = p.has_key
+    ? 'Credits left on your SimpleSender account: ' + (p.balance_words || 'not read yet') + (p.credits_checked_at ? ' · checked ' + new Date(p.credits_checked_at).toLocaleString() : '')
+    : 'Credits left: connect your key first.';
+  $('#ssCreditsLeft').className = 'state ' + (p.balance_value > 0 ? 'ok' : 'muted');
+  $('#ssUnknownWrap').classList.toggle('hidden', p.who_can_text === 'anyone');
+  $('#ssPrivateUnknown').value = p.unknown_mode || 'reply_once';
+  $('#ssUnknownWords').textContent = 'Your choice for a number not on your list. Saved with Test + save below.';
   $('#ssPrivateWebhookUrl').textContent = p.webhook_url || 'Save your key first — your private webhook address appears here.';
   $('#ssPrivateWebhookSecret').textContent = p.webhook_secret || '—';
   $('#ssAllowList').innerHTML = (p.allowlist || []).length
@@ -738,7 +772,7 @@ function showSimplesenderUser(x) {
     } catch (er) { msg($('#ssAllowMsg'), er.message); showResult('Could not remove', er.message, false); }
   });
   const off = !!p.admin_disabled;
-  for (const id of ['#ssPrivateKey', '#ssPrivateNumberPick', '#ssPrivateEnabled', '#ssPrivateLow', '#ssPrivateUnknown', '#ssPrivateSave', '#ssAllowPhone', '#ssAllowLabel', '#ssAllowAdd'])
+  for (const id of ['#ssPrivateKey', '#ssPrivateNumberPick', '#ssPrivateEnabled', '#ssPrivateLow', '#ssPrivateUnknown', '#ssWhoCanText', '#ssRefreshCredits', '#ssPrivateSave', '#ssAllowPhone', '#ssAllowLabel', '#ssAllowAdd'])
     { const n = $(id); if (n) n.disabled = off; }
 }
 async function loadSimplesenderUser() {
@@ -755,7 +789,7 @@ function ssPrivateResult(r, fallback) {
 $('#ssPrivateSave').onclick = (e) => busy(e.currentTarget, 'Testing + saving\u2026', async () => {
   try {
     const body = { number: $('#ssPrivateNumberPick').value, enabled: $('#ssPrivateEnabled').checked,
-      low_threshold: $('#ssPrivateLow').value, unknown_mode: $('#ssPrivateUnknown').value };
+      low_threshold: $('#ssPrivateLow').value, unknown_mode: $('#ssPrivateUnknown').value, who_can_text: $('#ssWhoCanText').value };
     if ($('#ssPrivateKey').value.trim()) body.api_key = $('#ssPrivateKey').value.trim();
     const r = await api('POST', '/api/u/simplesender', body);
     ssPrivateResult(r, 'Saved \u2713 Your private SimpleSender settings are saved.');
@@ -764,6 +798,10 @@ $('#ssPrivateSave').onclick = (e) => busy(e.currentTarget, 'Testing + saving\u20
 $('#ssPrivateTest').onclick = (e) => busy(e.currentTarget, 'Testing\u2026', async () => {
   try { ssPrivateResult(await api('POST', '/api/u/simplesender/test'), 'Tested \u2713'); }
   catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('SimpleSender test failed', er.message, false); }
+});
+$('#ssRefreshCredits').onclick = (e) => busy(e.currentTarget, 'Refreshing\u2026', async () => {
+  try { ssPrivateResult(await api('POST', '/api/u/simplesender/refresh-credits'), 'Credits refreshed \u2713'); }
+  catch (er) { msg($('#ssPrivateMsg'), er.message); showResult('Could not refresh credits', er.message, false); }
 });
 $('#ssPrivateDisconnect').onclick = (e) => {
   if (!confirm('Disconnect your private SimpleSender? Your key and webhook secret are removed from this server. Your number choice and allowed list stay for if you reconnect.')) return;
@@ -817,7 +855,7 @@ function fillLoginPage() {
   $('#pwCurrentWrap').classList.toggle('hidden', !L.password_set);
   $('#pwSet').textContent = L.password_set ? 'Change my password' : 'Set my password';
   $('#pwRemove').classList.toggle('hidden', !L.password_set);
-  $('#pinState').textContent = L.otp ? 'On: sign in with a 6-digit PIN sent by text' + (ME.whatsapp && ME.whatsapp.connected ? ' or on WhatsApp — you pick when you sign in.' : '.')
+  $('#pinState').textContent = L.otp ? 'On: sign in with a 6-digit PIN — sent only to a channel you connected' + ([ME.whatsapp && ME.whatsapp.connected ? 'WhatsApp' : '', ME.juliet && ME.juliet.connected ? 'Juliet' : ''].filter(Boolean).length ? ' (' + ['text', ME.whatsapp && ME.whatsapp.connected ? 'WhatsApp' : '', ME.juliet && ME.juliet.connected ? 'Juliet' : ''].filter(Boolean).join(' / ') + ' — you pick when you sign in).' : ' (text).')
     : 'Off: the admin turned PIN sign-in off.';
   $('#googleLoginState').textContent = L.google_linked ? 'Linked ✓' + (L.google_email ? ' (' + L.google_email + ')' : '') + ' Sign in with Google takes you straight to this account.'
     : !L.google_enabled ? 'Off: the admin turned Google sign-in off.'

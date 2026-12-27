@@ -276,8 +276,8 @@ test('private webhook auth + polling per key + dedupe; unknown number reply once
   await ownerC.post('/api/u/simplesender/allowlist', { phone: GUEST, label: 'Guest One' });
 });
 
-test('unknown-number choice: admin silence, then owner choice', async () => {
-  await adm.post('/api/simplesender', { unknown_default: 'silence' });
+test('unknown-number choice: owner choice (1.1.49; admin is only the starting default)', async () => {
+  await ownerC.post('/api/u/simplesender', { unknown_mode: 'silence' });
   await hook({ from: UNKNOWN2, to: PRIVNUM, message: 'silence please words', id: 'unk-s1' }, {}, privHookPath);
   await sleep(600);
   assert.equal(sentTo(UNKNOWN2).length, 0, 'silence mode: no reply to unknown');
@@ -285,6 +285,7 @@ test('unknown-number choice: admin silence, then owner choice', async () => {
   await adm.post('/api/simplesender', { unknown_default: 'owner_choice' });
   let mine = (await ownerC.get('/api/u/simplesender')).data.simplesender;
   assert.equal(mine.private.unknown_default, 'owner_choice');
+  assert.equal(mine.private.effective_unknown_mode, 'silence', 'owner choice effective');
   await ownerC.post('/api/u/simplesender', { unknown_mode: 'silence' });
   await hook({ from: UNKNOWN3, to: PRIVNUM, message: 'owner silence words', id: 'unk-s2' }, {}, privHookPath);
   await sleep(600);

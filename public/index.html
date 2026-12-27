@@ -25,8 +25,8 @@
       <label>Your phone number<input id="lPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
       <button class="primary" type="submit">Send me a one-time PIN</button>
       <div id="pinChoose" class="hidden">
-        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
-        <div class="row"><button type="button" id="pinWa">WhatsApp</button><button type="button" id="pinText">Text</button></div>
+        <p class="muted small" id="pinChooseWords">Receive one-time PIN where?</p>
+        <div class="row wrap" id="pinChooseBtns"></div>
       </div>
     </form>
     <div id="loginAlt">
@@ -61,8 +61,8 @@
       <label>Your phone number<input id="glPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
       <button type="button" id="glSendPin">Send me a one-time PIN</button>
       <div id="glChoose" class="hidden">
-        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
-        <div class="row"><button type="button" id="glWa">WhatsApp</button><button type="button" id="glText">Text</button></div>
+        <p class="muted small" id="glChooseWords">Receive one-time PIN where?</p>
+        <div class="row wrap" id="glChooseBtns"></div>
       </div>
       <label>6-digit code<input id="glCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
       <button class="primary" type="submit">Link Google to my number</button>
@@ -349,7 +349,7 @@
         <label>Block length (minutes — 60 = 1 hour)<input data-s="security_block_minutes" inputmode="numeric"></label>
         <label>Request flood limit (requests per minute from one address)<input data-s="security_rate_per_min" inputmode="numeric"></label>
         <p class="muted small">Blocked addresses and security events are in Usage monitor → Security, with an Unblock button. The temporary PIN sign-in is never blocked, so you cannot lock yourself out.</p>
-        <p class="muted small">On: each person has a Secure vault under Connected accounts, and when the assistant needs a login it does not have, it sends a one-time secure link to enter it there (never by text). Off: the vault card and those tools leave; saved entries stay sealed on the server. Saved with the Save button.</p>
+        <p class="muted small">On: each person has a Secure Vault section of its own on their account page, and when the assistant needs a login it does not have, it sends a one-time secure link to enter it there (never by text). Off: the vault card and those tools leave; saved entries stay sealed on the server. Saved with the Save button.</p>
       </div>
       <div class="card hidden" id="brainCard">
         <h2>Brain — whose AI keys answer</h2>
@@ -380,6 +380,7 @@
         <h2>Juliet — connect</h2>
         <p class="muted small">People can chat with the assistant inside the <b>Juliet</b> app too. Each person in Juliet: <b>Settings → Agents → Connect your own agent</b>, copies their <b>jul_</b> agent key, and pastes it on their account page (Connected accounts → Juliet) — sealed, tested on entry, no setup for you. Their key is for one private Juliet chat; same person, default chat, history, brain and tools as text/WhatsApp/app. Pictures, voice notes, videos and files go as files both ways; incoming voice notes are transcribed. No SimpleSender credits on Juliet.</p>
         <label class="check"><input type="checkbox" id="julietEnabled" data-s="juliet_enabled" checked> Juliet connect is available to people</label>
+        <label class="check"><input type="checkbox" data-s="juliet_otp_enabled" checked> Sign-in PIN may go to Juliet — if a person connected Juliet, it is one of the choices at sign-in (only connected channels are ever shown)</label>
         <p class="muted small">Turn this off and the Juliet card leaves everyone's page and polling/sending stops (saved keys are kept sealed; queued replies wait). Saved with the Save button.</p>
         <p class="muted small" id="julietSummary">Nobody has connected Juliet yet.</p>
         <button type="button" id="julietSeeUsers" class="hidden" aria-expanded="false">See users (0)</button>
@@ -393,6 +394,8 @@
         <b>Private per user:</b> each user connects <b>their own</b> SimpleSender account + number on their own page (key sealed, tested on entry). They keep an allowed list of numbers that may text their private number; replies come from their number on their key, and <b>their SimpleSender credits are the limit — no system credits are deducted</b>. Allowed numbers with an account keep their own history; others are guests under the owner with separate history per number.</p>
         <p id="ssState" class="state"></p>
         <label class="check"><input type="checkbox" id="ssEnabled"> SimpleSender texting is on</label>
+        <label class="check"><input type="checkbox" id="ssShowMainNumber"> Users can see the SimpleSender main/general number to text to it</label>
+        <p class="muted small">Off: the main number is hidden everywhere on users' pages (you still see it here, and texting it still works for anyone who knows it). Saved with <b>Save mode + warning levels</b>.</p>
         <label>Who may use SimpleSender?
           <select id="ssMode">
             <option value="system">System / general account + number only</option>
@@ -448,7 +451,7 @@
         <div id="ssPrivateBox">
           <h3>Private per user</h3>
           <p class="muted small">Each approved user gets a <b>SimpleSender</b> card under <b>Connected accounts</b> on their own page: paste their own API key (sealed, tested on entry, never shown back), see their balance + dedicated numbers, pick their number, set their low-credit warning level, copy their private webhook URL, and add/remove allowed numbers. Incoming texts route by that dedicated number (webhook + polling on their key); replies go from their number. You can see and disable each private account below — keys stay masked (last 4 only).</p>
-          <label>Unknown number texts a private number
+          <label>Starting choice when an unknown number texts a private number (each owner can change theirs on their own page)
             <select id="ssUnknownDefault">
               <option value="reply_once">One plain “not on the allowed list” reply (at most once a day)</option>
               <option value="silence">Silence — no reply</option>

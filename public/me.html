@@ -25,8 +25,8 @@
       <label>Your phone number<input id="lPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
       <button class="primary" type="submit">Send me a one-time PIN</button>
       <div id="pinChoose" class="hidden">
-        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
-        <div class="row"><button type="button" id="pinWa">WhatsApp</button><button type="button" id="pinText">Text</button></div>
+        <p class="muted small" id="pinChooseWords">Receive one-time PIN where?</p>
+        <div class="row wrap" id="pinChooseBtns"></div>
       </div>
     </form>
     <div id="loginAlt">
@@ -61,8 +61,8 @@
       <label>Your phone number<input id="glPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
       <button type="button" id="glSendPin">Send me a one-time PIN</button>
       <div id="glChoose" class="hidden">
-        <p class="muted small">Receive one-time PIN on WhatsApp or text?</p>
-        <div class="row"><button type="button" id="glWa">WhatsApp</button><button type="button" id="glText">Text</button></div>
+        <p class="muted small" id="glChooseWords">Receive one-time PIN where?</p>
+        <div class="row wrap" id="glChooseBtns"></div>
       </div>
       <label>6-digit code<input id="glCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456"></label>
       <button class="primary" type="submit">Link Google to my number</button>
@@ -107,6 +107,7 @@
         <button data-v="stuff" type="button"><span class="ic">🖼</span><span>My stuff</span></button>
         <button data-v="brain" type="button"><span class="ic">🧠</span><span>Brain</span></button>
         <button data-v="accounts" type="button"><span class="ic">🔗</span><span>Connected accounts</span><i class="badge2" id="accCount"></i></button>
+        <button data-v="vault" type="button" id="vaultNav"><span class="ic">🔒</span><span>Secure Vault</span></button>
         <button data-v="login" type="button"><span class="ic">🔑</span><span>Login</span></button>
       </div>
       <p id="meAccess" class="access hidden"></p>
@@ -233,6 +234,16 @@
             <label class="check"><input type="checkbox" id="ssPrivateEnabled" checked> My private number is on</label>
             <label>Warn me when my SimpleSender credits/balance reach<input id="ssPrivateLow" inputmode="decimal" placeholder="100 (0 = off)"></label>
             <p class="muted small">Checked when your key is tested, on polling and when a reply is sent. You get <b>one</b> warning when it crosses this level — here, and by WhatsApp/web/text as available — and it re-arms after you top back up above it.</p>
+            <h3>My number settings</h3>
+            <p class="state" id="ssCreditsLeft"></p>
+            <div class="row wrap"><button id="ssRefreshCredits" type="button">Refresh credits left</button></div>
+            <p class="muted small">Replies on your private number use <b>your SimpleSender credits</b> — the amount above is what is left on your SimpleSender account. Set the warning level above and you get <b>one reminder</b> when credits reach it (re-armed after you top up).</p>
+            <label>Who can text my private number?
+              <select id="ssWhoCanText">
+                <option value="list">Only my specific allowed list (below)</option>
+                <option value="anyone">Anyone — any number may text it</option>
+              </select></label>
+            <p class="muted small" id="ssWhoWords"></p>
             <div id="ssUnknownWrap">
               <label>Unknown number texts my private number
                 <select id="ssPrivateUnknown">
@@ -251,7 +262,7 @@
             </div>
             <div class="row wrap"><button id="ssPrivateSecretBtn" type="button">Generate new webhook URL + secret</button></div>
             <p class="muted small">Generating a new one breaks the old address/secret — paste the new URL into SimpleSender right after.</p>
-            <h3>Allowed numbers</h3>
+            <h3>Allowed numbers (specific list)</h3>
             <p class="muted small">Numbers you allow here may text <b>your private number</b> and get assistant replies via your number, your key and your SimpleSender credits. Your own phone is always allowed. A number that already has an account keeps <b>its own</b> history; a number without an account is a <b>guest under you</b> with its own separate history per number — never your history, and no login. Removing a number stops its texts (its past history is kept). Unknown numbers get the reply/silence choice above.</p>
             <div id="ssAllowList"></div>
             <label>Phone number to allow<input id="ssAllowPhone" placeholder="+1 718 555 0100" autocomplete="off"></label>
@@ -260,6 +271,13 @@
             <p id="ssAllowMsg" class="msg"></p>
           </div>
         </div>
+      </div>
+    </section>
+    <section id="v-vault" class="meview hidden">
+      <div class="accpage">
+        <h1 class="h1">Secure Vault</h1>
+        <p class="muted">Your own vault — connect, disconnect and manage your logins, API keys/tokens and payment card here, in one place. Everything is stored <b>sealed</b> on the server; the assistant can use it for you but never shows a secret — not even to you.</p>
+        <p id="vaultMsg" class="msg"></p>
         <div class="card acc" id="vaultCard">
           <div class="acchead"><span class="gmark other" aria-hidden="true">🔒</span><div><b>Secure vault</b><div class="muted small">Your logins &amp; tokens, for any account</div></div></div>
           <p class="muted small">Save a login, an API token or any secret here — Cloudflare, a bank, anything. It is stored <b>sealed</b> on the server. The assistant can use it to sign in and do tasks for you, but it <b>never</b> shows it in a chat — not even to you. Ask things like “sign into my Cloudflare and check my domains”.</p>
@@ -275,7 +293,7 @@
           <div id="cardBox">
             <h3>💳 Payment card</h3>
             <p class="muted small">Save a card for ordering (cars, food, stores). It is stored <b>sealed</b> — only the brand and last 4 digits are ever shown, to you or the assistant. The assistant fills it at checkout <b>only after you reply YES</b> to the order. Never send a card number by text. Remove it any time.</p>
-            <label>Name on card<input id="cName" autocomplete="cc-name" placeholder="e.g. Yossi Cohen"></label>
+            <label>Name on card<input id="cCardName" autocomplete="cc-name" placeholder="e.g. Yossi Cohen"></label>
             <label>Card number<input id="cNumber" inputmode="numeric" autocomplete="cc-number" placeholder="1234 5678 9012 3456"></label>
             <div class="row wrap">
               <label>Expiry (MM/YY)<input id="cExpiry" inputmode="numeric" autocomplete="cc-exp" placeholder="08/28"></label>

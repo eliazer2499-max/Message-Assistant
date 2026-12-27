@@ -89,6 +89,48 @@ export function findEntry(userId, idOrLabel) {
 }
 /** The sealed value. SERVER-SIDE ONLY: browser_login uses it; it is never returned to a page or the model. */
 export function secretOf(id) { return secret(SEC(Number(id))); }
+/** 1.1.49: edit an entry from the Secure Vault section. Label/site/username
+ *  always; a new secret only when one is typed (blank = keep the sealed one).
+ *  Cards: label only here — change a card by removing + adding (number/CVC
+ *  are never re-typed into an edit form). Kind never changes. */
+export function updateEntry(userId, id, b = {}) {
+  const r = entryRow(id);
+  if (!r || Number(r.user_id) !== Number(userId)) throw Object.assign(new Error('That entry is gone'), { status: 404 });
+  const label = b.label !== undefined ? clean(b.label, 80) : r.label;
+  if (!label) throw Object.assign(new Error('Give it a label, e.g. "Cloudflare" or "Chase bank"'), { status: 400 });
+  if (r.kind === 'card') {
+    run('UPDATE vault_entries SET label=?, updated=? WHERE id=?', label, now(), r.id);
+    audit('user#' + userId, 'vault.updated', `"${label}" (card label)`);
+    return listEntries(userId).find(e => e.id === r.id);
+  }
+  const site = b.site !== undefined ? (clean(b.site, 200) || null) : r.site;
+  const username = b.username !== undefined ? (clean(b.username, 200) || null) : r.username;
+  const value = String(b.secret ?? '').trim();
+  if (value.length > 4000) throw Object.assign(new Error('That is too long for one vault entry'), { status: 400 });
+  run('UPDATE vault_entries SET label=?, site=?, username=?, updated=? WHERE id=?', label, site, username, now(), r.id);
+  if (value) setSecret(SEC(r.id), value);
+  audit('user#' + userId, 'vault.updated', `"${label}" (${r.kind})${value ? ' — secret replaced (sealed)' : ''}`);
+  return listEntries(userId).find(e => e.id === r.id);
+}
+/** 1.1.49: is this entry sealed + usable? Never returns/shows the secret.
+ *  (A live sign-in test would need the site; this proves the sealed value is
+ *  present and readable server-side, which is what browser_login/vault_api use.) */
+export function testEntry(userId, id) {
+  const r = entryRow(id);
+  if (!r || Number(r.user_id) !== Number(userId)) throw Object.assign(new Error('That entry is gone'), { status: 404 });
+  let ok = false, detail = '';
+  if (r.kind === 'card') {
+    const c = cardSecretOf(r.id);
+    ok = !!(c && c.number && luhnOk(String(c.number)) && c.cvc);
+    detail = ok ? `${r.card_brand || 'Card'} ending ${r.card_last4 || ''} is sealed and ready for checkout after your YES.` : 'This card is not readable any more — remove it and add it again.';
+  } else {
+    const v = secretOf(r.id);
+    ok = !!v;
+    detail = ok ? `"${r.label}" is sealed and the assistant can use it (the secret itself is never shown).` : `"${r.label}" has no sealed secret any more — edit it and paste the secret again.`;
+  }
+  audit('user#' + userId, 'vault.tested', `"${r.label}" (${r.kind}): ${ok ? 'sealed ✓' : 'not readable'}`);
+  return { ok, message: (ok ? 'Works ✓ ' : 'Problem: ') + detail };
+}
 export function removeEntry(userId, id) {
   const r = entryRow(id); if (!r || Number(r.user_id) !== Number(userId)) throw Object.assign(new Error('That entry is gone'), { status: 404 });
   run('DELETE FROM vault_entries WHERE id=?', r.id);

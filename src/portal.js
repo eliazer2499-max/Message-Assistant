@@ -33,6 +33,7 @@ export function enabled() { return setting('portal_enabled') !== '0'; }
 // 1.1.25: how people may sign in — the admin's switches (Settings → People & accounts).
 // The temporary password always works; the admin's own dashboard sign-in is separate and unchanged.
 export const otpAllowed = () => setting('login_otp_enabled') !== '0';
+export const julietOtpAllowed = () => setting('juliet_otp_enabled') !== '0';   // 1.1.49 admin switch, default on
 export const passwordAllowed = () => setting('login_password_enabled') !== '0';
 // 1.1.26: people only see what the admin allows — create-account and the vault are switches too
 export const createAccountAllowed = () => setting('create_account_enabled') !== '0';
@@ -49,7 +50,7 @@ export function loginMethods() {
     email_phone_verify_required: emailPhoneVerifyRequired(),
     google: email && INTEG.googleLoginReady(), google_enabled: INTEG.googleLoginEnabled(), google_key_ready: INTEG.googleSetup().ready,
     create_account: createAccountAllowed(), vault: vaultAllowed(), admin_code: setting('admin_code_enabled') !== '0',
-    simplesender: SS.enabled() && SS.modeAllowsSystem(), temp: true };   // 1.1.46: PINs only ever use the system/general number
+    simplesender: SS.enabled() && SS.modeAllowsSystem(), juliet_otp: julietOtpAllowed(), temp: true };   // 1.1.46: PINs only ever use the system/general number
 }
 const otpOff = () => new AuthError(403, 'PIN sign-in is turned off by the admin. Use another way to sign in below.');
 export function setEnabled(on, actor = 'admin') {
@@ -70,17 +71,57 @@ function makeCode(u, purpose = 'login', email = null) {
     u.id, u.phone, salt + '$' + sha256(salt + code), now(), now() + CODE_TTL, purpose, email);
   return code;
 }
-/** Make a fresh 6-digit PIN and send it: WhatsApp if picked, else by text via
- *  the admin's OTP source (Google Messages or SimpleSender, with fallback). */
+/** 1.1.49: which OTP channels are REALLY connected for this account right now.
+ *  Text only when a text route is connected (Google Messages state passed in by
+ *  the server, or the SimpleSender system/general account ready when it is the
+ *  PIN source); WhatsApp/Juliet only when that person connected them; email
+ *  only when linked+verified and mail sign-in is set up. Nothing else is shown. */
+export function otpChannels(u, gmState = null) {
+  if (!u) return [];
+  const out = [];
+  const textReady = !!(u.phone && !String(u.phone).startsWith('conv:') && !String(u.phone).startsWith('ssguest:')
+    && (SS.otpSource() === 'simplesender' ? SS.systemReady() : gmState === 'connected'));
+  if (textReady) out.push('text');
+  if (WA.isConnected(u.id)) out.push('whatsapp');
+  if (julietOtpAllowed() && JULIET.isConnected(u.id)) out.push('juliet');
+  if (emailAllowed() && emailUsable(u)) out.push('email');
+  return out;
+}
+export const OTP_LABELS = { text: 'Text', whatsapp: 'WhatsApp', juliet: 'Juliet', email: 'Email' };
+/** Make a fresh 6-digit PIN and send it on a CONNECTED channel only. */
 async function sendPin(u, channel = 'text', purpose = 'login') {
+  if (channel === 'email') {
+    await sendEmailCode(u, u.email, purpose === 'login' ? 'email_login' : purpose,
+      'Your sign-in code — Message Assistant', 'Here is your one-time sign-in code.');
+    return { channel };
+  }
   const code = makeCode(u, purpose);
-  const text = channel === 'whatsapp'
+  const text = channel === 'whatsapp' || channel === 'juliet'
     ? `Your one-time PIN is ${code}. It works for 10 minutes. If you did not ask for it, ignore this message.`
     : `Your web chat code is ${code}. It works for 10 minutes. If you did not ask for it, ignore this text.`;
-  if (channel === 'whatsapp') { enqueueText({ userId: u.id, channel, kind: 'code', text }); return { channel }; }
+  if (channel === 'whatsapp' || channel === 'juliet') {
+    enqueueText({ userId: u.id, channel, kind: 'code', text }); return { channel };
+  }
   return SS.sendOtpText({ userId: u.id, phone: u.phone, text });
 }
-export async function requestCode(rawPhone, ip, via = null) {
+/** Shared picker logic (sign-in + Google link): only connected channels are
+ *  offered; one connected channel is used without asking; a spoofed/unconnected
+ *  choice is never honored — the picker is shown again instead. */
+async function pickAndSendPin(u, via, gmState, purpose = 'login') {
+  const channels = otpChannels(u, gmState);
+  if (!channels.length)
+    return { none: true, channels, message: 'No connected way to send you a PIN right now. Use your password, or ask the admin to check the connections.' };
+  if (channels.length > 1 && !channels.includes(via))
+    return { choose: channels, message: 'Receive one-time PIN on ' + channels.map(c => OTP_LABELS[c]).join(' or ') + '?' };
+  const channel = channels.includes(via) ? via : channels[0];
+  const sent = await sendPin(u, channel, purpose);
+  const label = OTP_LABELS[sent.channel] || sent.channel;
+  return { channel: sent.channel, channels,
+    message: sent.channel === 'text' ? 'A 6-digit PIN is on its way by text.'
+      : sent.channel === 'email' ? 'A 6-digit code is on its way to your email.'
+      : `A 6-digit PIN is on its way on ${label}.` };
+}
+export async function requestCode(rawPhone, ip, via = null, gmState = null) {
   if (!enabled()) throw off();
   if (!otpAllowed()) throw otpOff();
   const phone = normalizePhone(rawPhone);
@@ -95,20 +136,22 @@ export async function requestCode(rawPhone, ip, via = null) {
   const last = get('SELECT created FROM user_codes WHERE user_id=? ORDER BY id DESC LIMIT 1', u.id);
   if (last && t - last.created < LIMITS.gap) return { message: SAME };                    // same answer; no second code
   if (count('ucode_phone', phone, t - 3600000) >= LIMITS.perPhoneHour) return { message: SAME };
-  // 1.1.24: both text and WhatsApp connected → the person picks where the one-time PIN goes.
-  // Only one channel → use it without asking. (The choice itself tells the caller this number
-  // is approved with WhatsApp connected; FLS asked for the choice on the login screen.)
-  const wa = WA.isConnected(u.id);
-  if (wa && via !== 'whatsapp' && via !== 'text')
-    return { message: 'Receive one-time PIN on WhatsApp or text?', choose: ['whatsapp', 'text'] };
-  const channel = wa && via === 'whatsapp' ? 'whatsapp' : 'text';
+  // 1.1.49 (FLS): picker shows ONLY connected channels — text only if a text
+  // route is connected, WhatsApp/Juliet only if connected, email only if
+  // linked. One connected channel = no picker. (As before, the choice itself
+  // tells the caller this number is approved; FLS asked for the choice.)
+  const channels = otpChannels(u, gmState);
+  if (channels.length > 1 && !channels.includes(via))
+    return { message: 'Receive one-time PIN on ' + channels.map(c => OTP_LABELS[c]).join(' or ') + '?', choose: channels };
+  if (!channels.length) {
+    audit('system', 'portal.code_no_channel', `#${u.id}: no connected OTP channel (text route down, no WhatsApp/Juliet/email)`);
+    return { message: 'No connected way to send you a PIN right now. Use your password below, or ask the admin to check the connections.', no_channel: true };
+  }
   note('ucode_phone', phone);
-  const sent = await sendPin(u, channel);
+  const sent = await pickAndSendPin(u, via, gmState);
   audit('system', 'portal.code_sent', `#${u.id} by ${sent.channel}`);
-  // text-only: the SAME answer as for an unknown number (nobody learns who uses the assistant);
-  // only after the person picked a channel does the answer name it
-  return { message: channel === 'whatsapp' ? 'A 6-digit PIN is on its way on WhatsApp.'
-    : via === 'text' ? 'A 6-digit PIN is on its way by text.' : SAME, channel };
+  // single text channel, no pick made: SAME answer as for an unknown number
+  return { message: sent.channel === 'text' && !via ? SAME : sent.message, channel: sent.channel };
 }
 /** 1.0.8: the admin's own person row (approved), made the same way as when he first texts the assistant. */
 export function adminUser(phone) {
@@ -137,7 +180,13 @@ export function verifyCode(rawPhone, code, ip, ua = '') {
   if (!otpAllowed()) throw otpOff();
   const phone = normalizePhone(rawPhone);
   const u = phone ? userByPhone(phone) : null;
-  checkPin(u, code, ip);
+  try { checkPin(u, code, ip); }
+  catch (e) {
+    // 1.1.49: the PIN may have been emailed (connected-channel picker) — that
+    // code is purpose 'email_login'; accept it here too, same person only.
+    if (!u || u.status !== 'approved' || !emailUsable(u)) throw e;
+    checkEmailCode(u, code, ip, 'email_login');
+  }
   return { ...makeSession(u, ip, ua, 'PIN'), user: u };
 }
 /** 1.0.8: a web-chat session for someone already proven (the admin from his dashboard). */
@@ -458,7 +507,7 @@ function accountForPhone(phone, name = '') {
   return u;
 }
 /** Send the proof PIN for linking Google to this number (text, or WhatsApp if connected). */
-export async function requestGoogleLinkCode(rawToken, rawPhone, ip, via = null) {
+export async function requestGoogleLinkCode(rawToken, rawPhone, ip, via = null, gmState = null) {
   if (!enabled()) throw off();
   if (!otpAllowed()) throw new AuthError(403, 'PIN sign-in is turned off by the admin. Prove your number with the temporary PIN at /admin (Sign in as user) instead.');
   pendingLink(rawToken);
@@ -472,14 +521,11 @@ export async function requestGoogleLinkCode(rawToken, rawPhone, ip, via = null) 
   const last = get('SELECT created FROM user_codes WHERE user_id=? ORDER BY id DESC LIMIT 1', u.id);
   if (last && now() - last.created < LIMITS.gap) return { message: SAME };
   if (count('ucode_phone', phone, now() - 3600000) >= LIMITS.perPhoneHour) return { message: SAME };
-  const wa = WA.isConnected(u.id);
-  if (wa && via !== 'whatsapp' && via !== 'text')
-    return { message: 'Receive one-time PIN on WhatsApp or text?', choose: ['whatsapp', 'text'] };
-  const channel = wa && via === 'whatsapp' ? 'whatsapp' : 'text';
+  const sent = await pickAndSendPin(u, via, gmState);
+  if (sent.choose || sent.none) return sent;
   note('ucode_phone', phone);
-  const sent = await sendPin(u, channel);
   audit('system', 'login.google_link_code', `#${u.id} by ${sent.channel}`);
-  return { message: channel === 'whatsapp' ? 'A 6-digit PIN is on its way on WhatsApp.' : 'A 6-digit PIN is on its way by text.', channel };
+  return { message: sent.message, channel: sent.channel };
 }
 /** Prove the number (PIN or temporary password) and link this Google identity to it. */
 export function linkGoogle(rawToken, { phone: rawPhone, code = '', temp_password = '' } = {}, ip, ua = '') {

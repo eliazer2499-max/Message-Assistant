@@ -212,6 +212,7 @@ export function openDb(file) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_ss_allow_owner ON ss_private_allowlist(owner_id, id)');
   db.exec(`CREATE TABLE IF NOT EXISTS ss_unknown_notices (owner_id INTEGER NOT NULL, phone TEXT NOT NULL,
     last_notice_at INTEGER DEFAULT 0, notices INTEGER DEFAULT 0, PRIMARY KEY(owner_id, phone))`);
+  add('ss_private_accounts', 'who_can_text', "TEXT DEFAULT 'list'");   // 1.1.49: owner choice anyone | list (default list = as before)
   add('user_codes', 'purpose', "TEXT DEFAULT 'login'"); add('user_codes', 'email', 'TEXT');
   if (get('PRAGMA user_version').user_version < 7) db.exec('PRAGMA user_version=7');
   return db;
@@ -269,6 +270,8 @@ export const DEFAULTS = {
   new_accounts_approval: '1',                   // 1.1.24: 1 = a new account (or first text) waits for admin approval; 0 = in right away
   whatsapp_connect_enabled: '1',
   juliet_enabled: '1',                          // 1.1.48: people may connect Juliet (their own jul_ agent key) — admin switch
+  juliet_otp_enabled: '1',                      // 1.1.49: sign-in PIN may go to a connected Juliet chat (admin switch, default on)
+  simplesender_show_main_number: '1',           // 1.1.49: admin may hide the general SimpleSender number from users (default show = as before)
   whatsapp_contact_icon: '1',                  // 1.1.40: offer contact icon on first WhatsApp message (default on)                // 1.1.24: people may connect WhatsApp (their own agent token) — admin switch, like Google connect
   brain_key_policy: 'both',                     // 1.1.25: whose AI keys answer by default: system | own | both (own first, system backup = today's behavior)
   login_otp_enabled: '1',                       // 1.1.25: people may sign in with a one-time PIN (text / WhatsApp) — today's way

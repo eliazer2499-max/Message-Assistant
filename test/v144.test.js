@@ -321,7 +321,7 @@ test('browser: WhatsApp Test connection shows working state, then result popup (
       // WhatsApp is connected, so login offers WhatsApp-or-text first — pick text
       await p.waitForSelector('#pinChoose:not(.hidden)', { timeout: 8000 }).catch(() => {});
       if (await p.evaluate(() => !document.querySelector('#pinChoose').classList.contains('hidden')))
-        await p.click('#pinText');
+        await p.click('#pinChooseBtns button[data-otp-channel="text"]'); // 1.1.49 dynamic picker
       const t2 = await until(() => ch.sent.slice(before2).find(s => /web chat code is \d{6}/.test(s.text || '')), 8000, 'PIN2');
       await p.waitForSelector('#fCode:not(.hidden)');
       await p.fill('#lCode', /(\d{6})/.exec(t2.text)[1]);
