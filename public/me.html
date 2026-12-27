@@ -308,8 +308,7 @@
     </section>
     <section id="v-browser" class="meview hidden">
       <div class="accpage browserpage">
-        <h1 class="h1">Browser</h1>
-        <p class="muted">Your own guest browser — sign in to sites yourself; your cookies stay only in your browser, and the assistant can <b>see this page and help</b> when you ask below. It closes by itself after idle time; <b>Clear cookies</b> signs you out everywhere here.</p>
+        <div class="gbhead"><h1 class="h1">🌐 Browser</h1><span class="muted small">Your own guest browser · assistant can see + help when you ask</span></div>
         <p id="gbMsg" class="msg"></p>
         <div class="card acc gbcard">
           <div id="gbTabs" class="gbtabs" role="tablist" aria-label="Browser tabs"></div>
@@ -317,17 +316,31 @@
             <button type="button" id="gbBack" title="Back" aria-label="Back">←</button>
             <button type="button" id="gbForward" title="Forward" aria-label="Forward">→</button>
             <button type="button" id="gbReload" title="Reload" aria-label="Reload">↻</button>
-            <input id="gbAddr" placeholder="Type a web address or search words" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button type="button" id="gbHome" title="Start page" aria-label="Start page">⌂</button>
+            <input id="gbAddr" placeholder="Type your address or search words" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
             <button class="primary" type="submit" id="gbGo">Go</button>
             <button type="button" id="gbNewTab" title="New tab">+ Tab</button>
           </form>
           <p class="muted small" id="gbTitle"></p>
-          <div class="gbscreenwrap"><img id="gbScreen" alt="Your guest browser — tap to click" draggable="false"></div>
+          <div class="gbscreenwrap">
+            <img id="gbScreen" alt="Your guest browser — tap to click" draggable="false">
+            <div id="gbStart" class="gbstart hidden">
+              <div class="gbstart-inner">
+                <div class="gbstart-icon">🌐</div>
+                <h2>Type your address above</h2>
+                <p>…or search words, then press <b>Go</b>. Tap the page to click, swipe to scroll. Ask the assistant below if you want help with a page.</p>
+                <div class="gbtiles" id="gbTiles"></div>
+                <div id="gbRecents"></div>
+              </div>
+            </div>
+          </div>
           <div class="row wrap gbtools">
             <button type="button" id="gbScrollUp">Scroll ↑</button>
             <button type="button" id="gbScrollDown">Scroll ↓</button>
             <button type="button" id="gbZoomOut">Zoom −</button>
             <button type="button" id="gbZoomIn">Zoom +</button>
+            <button type="button" id="gbFit">Fit screen</button>
+            <button type="button" id="gbTypeToggle">⌨ Type</button>
             <label class="gbupload">Upload file<input type="file" id="gbUpload" class="hidden"></label>
             <button type="button" id="gbClear">Clear cookies</button>
             <button type="button" id="gbClose">Close browser</button>
@@ -340,15 +353,15 @@
           </form>
           <div id="gbDownloads" class="muted small"></div>
         </div>
-        <div class="card acc" id="gbAskCard">
-          <div class="acchead"><span class="gmark other" aria-hidden="true">🤖</span><div><b>Ask assistant about this page</b><div class="muted small">It sees this page and can click, fill and open for you — watch it work above</div></div></div>
+        <details class="card acc gbask" id="gbAskCard">
+          <summary><b>🤖 Ask assistant about this page</b> <span class="muted small">— it sees this page and can click, fill and open for you</span></summary>
           <form id="gbAskForm" class="gbtype">
             <input id="gbAskText" placeholder="e.g. What does this page say? Click the blue button. Fill my name." autocomplete="off">
             <button class="primary" type="submit" id="gbAskBtn">Ask</button>
             <button type="button" id="gbStop" class="danger">Stop assistant</button>
           </form>
           <p class="muted small" id="gbAskNote">The answer comes in Chat. Paying, ordering, sending or deleting always waits for your clear YES first.</p>
-        </div>
+        </details>
       </div>
     </section>
     <section id="v-login" class="meview hidden">

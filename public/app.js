@@ -1216,7 +1216,7 @@ async function loadMonitor() {
     '<h3>Brain turns</h3>' + monRows(t.brain.jobs.map(jobLine), 'Nothing thinking or queued right now. ✓') +
     '<h3>Browser</h3>' + `<div class="kv"><span>Browser tasks running / limit</span><b>${t.browser.running} / ${t.browser.limit ?? '—'}</b><span>Browser tasks waiting</span><b>${t.browser.waiting}</b><span>People with browser open</span><b>${t.browser.open_users}</b></div>` +
     '<h3>Guest browsers (users\' own)</h3>' + (t.guest_browser ? `<div class="kv"><span>Open now / limit</span><b>${t.guest_browser.open} / ${t.guest_browser.max ?? '—'}${t.guest_browser.enabled ? '' : ' · turned off'}</b></div>` +
-      monRows((t.guest_browser.people || []).map(p => `<div class="legendrow"><span><b>${esc(p.who)}</b> · ${esc(p.domain || 'blank tab')} · ${p.tabs} tab${p.tabs === 1 ? '' : 's'}${p.assistant_busy ? ' · 🤖 assistant helping' : ''}</span><b>idle ${fmtDur(p.idle_seconds)}</b></div>`), 'No guest browser open right now.') : '') +
+      monRows((t.guest_browser.people || []).map(p => `<div class="legendrow"><span><b>${esc(p.who)}</b> · ${esc(p.domain || 'blank tab')} · ${p.tabs} tab${p.tabs === 1 ? '' : 's'}${p.mobile ? ' · 📱 mobile' : ''}${p.assistant_busy ? ' · 🤖 assistant helping' : ''}</span><b>idle ${fmtDur(p.idle_seconds)}</b></div>`), 'No guest browser open right now.') : '') +
     '<h3>Waiting for YES</h3>' + monRows(t.waiting_yes.map(w =>
       `<div class="legendrow"><span class="chip pending">${w.kind === 'google' ? 'Google' : 'order'}</span><span><b>${esc(w.who)}</b> · ${esc(w.summary)}${w.total ? ' · ' + esc(w.total) : ''}</span><b>${ago(w.created)}</b></div>`),
       'No order or Google change is waiting for a YES.') +

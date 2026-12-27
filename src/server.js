@@ -427,7 +427,7 @@ U('POST', /^\/api\/u\/vault\/(\d+)\/update$/, async (req, { usession, m, b }) =>
 U('POST', /^\/api\/u\/vault\/(\d+)\/test$/, async (req, { usession, m }) => { VAULT.assertVaultEnabled(); return { test: VAULT.testEntry(usession.user_id, m[1]) }; });   // 1.1.49 sealed/usable check, never shows the secret
 // 1.1.50: the person's own guest browser (own session only, admin switch +
 // per-person override). Frame = live screenshot stream; act = their input.
-U('GET', /^\/api\/u\/browser$/, async (req, { usession, url }) => ({ browser: await GB.status(usession.user_id, { open: url.searchParams.get('open') === '1' }) }));
+U('GET', /^\/api\/u\/browser$/, async (req, { usession, url }) => ({ browser: await GB.status(usession.user_id, { open: url.searchParams.get('open') === '1', device: { width: Number(url.searchParams.get('w')) || 0, height: Number(url.searchParams.get('h')) || 0, mobile: url.searchParams.get('mobile') === '1' } }) }));   // 1.1.51: render at the looking screen's size
 U('GET', /^\/api\/u\/browser\/frame$/, async (req, { usession }) => {
   const jpg = await GB.frame(usession.user_id);
   return { __raw: jpg, __type: 'image/jpeg', __headers: { 'Cache-Control': 'no-store' } };

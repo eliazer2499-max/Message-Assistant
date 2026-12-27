@@ -21,7 +21,26 @@ import { setting, audit, get } from './db.js';
 import * as B from './browser.js';
 import { saveMedia } from './sites.js';
 
-export const VIEW = { width: 1100, height: 800 };
+export const VIEW = { width: 1100, height: 800 };   // desktop default; each session keeps its OWN viewport (1.1.51)
+export const MOBILE_VIEW = { width: 390, height: 780 };
+// 1.1.51 (FLS: "its to small on mobile"): the guest page is rendered at the
+// size of the screen looking at it. A phone gets a phone viewport (mobile
+// layout, readable text, touch), a desktop keeps the desktop viewport.
+export function normalizeDevice(d = {}) {
+  const w = Number(d.width) || 0, h = Number(d.height) || 0;
+  const mobile = d.mobile === true || d.mobile === '1' || (w > 0 && w <= 700);
+  if (mobile) {
+    const width = Math.max(320, Math.min(500, Math.round(w) || MOBILE_VIEW.width));
+    const ratio = w && h ? h / w : 2;
+    const height = Math.max(480, Math.min(1100, Math.round(width * Math.max(1.2, Math.min(2.6, ratio)))));
+    return { width, height, mobile: true, deviceScaleFactor: 2 };
+  }
+  const width = Math.max(800, Math.min(1600, Math.round(w) || VIEW.width));
+  const height = Math.max(500, Math.min(1100, Math.round(h) || VIEW.height));
+  return { width, height, mobile: false, deviceScaleFactor: 1 };
+}
+const START_HTML = `<!doctype html><title>Start</title><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui,sans-serif;margin:0;padding:28px;background:linear-gradient(160deg,#0f2a5c,#1266d6);color:#fff"><h1 style="font-size:30px;margin:8px 0">🌐 Your browser</h1><p style="font-size:18px;line-height:1.5">Type your address above — or search words — then press Go.</p><p>Tap a shortcut or a recent site, tap the page to click, swipe to scroll, and ask the assistant below if you want help with the page.</p></body>`;
+const isStartUrl = (u) => !u || u === 'about:blank';
 const MAX_TABS = 6;
 const MAX_DOWNLOAD = 25 * 1024 * 1024;
 const MAX_UPLOAD = 8 * 1024 * 1024;
@@ -48,6 +67,17 @@ const sessions = new Map();   // userId -> session
 let idleTimer = null;
 const dirOf = (id) => path.join(cfg.dataDir, 'guest-browser', String(Number(id)));
 const domainOf = (u) => { try { return new URL(u).hostname; } catch { return ''; } };
+// 1.1.51: recent sites per person (their own file in their guest profile dir)
+const recentsPath = (id) => path.join(dirOf(id), 'recents.json');
+function loadRecents(id) { try { const r = JSON.parse(fs.readFileSync(recentsPath(id), 'utf8')); return Array.isArray(r) ? r.slice(0, 12) : []; } catch { return []; } }
+function saveRecents(s) { try { fs.mkdirSync(dirOf(s.userId), { recursive: true, mode: 0o700 }); fs.writeFileSync(recentsPath(s.userId), JSON.stringify(s.recents.slice(0, 12)), { mode: 0o600 }); } catch {} }
+async function rememberRecent(s, page) {
+  const url = page.url(); if (!/^https?:/i.test(url)) return;
+  let title = ''; try { title = String(await page.title() || '').slice(0, 80); } catch {}
+  s.recents = [{ url, title: title || domainOf(url), at: Date.now() }, ...(s.recents || []).filter(r => r.url !== url)].slice(0, 12);
+  saveRecents(s);
+}
+async function showStart(page) { await page.goto('about:blank').catch(() => {}); await page.setContent(START_HTML).catch(() => {}); }
 
 function auditGuest(userId, action, detail) {
   try { audit('user#' + userId, 'guest_browser.' + action, detail); } catch {}
@@ -105,11 +135,12 @@ async function newTab(s, url = null) {
   if (!tab) { wirePage(s, page); tab = { id: ++s.tabSeq, page }; s.tabs.push(tab); }
   s.active = page;
   if (url) await goto(s, page, url);
-  else await page.goto('about:blank').catch(() => {});
+  else await showStart(page);   // 1.1.51: designed start page, never plain white
   return tab;
 }
 
 async function goto(s, page, rawUrl) {
+  if (String(rawUrl || '').trim().toLowerCase() === 'start') { await showStart(page); return; }
   const u = B.cleanUrl(rawUrl);
   await B.assertPublicUrl(u);   // private/localhost/metadata/file: refused, plainly
   await page.goto(u, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -118,24 +149,43 @@ async function goto(s, page, rawUrl) {
   const landed = page.url();
   if (/^https?:/i.test(landed)) await B.assertPublicUrl(landed).catch(async (e) => { await page.goto('about:blank').catch(() => {}); throw e; });
   auditGuest(s.userId, 'open', domainOf(landed) || landed.slice(0, 80));
+  await rememberRecent(s, page);
 }
 
-export async function openSession(userId) {
+export async function openSession(userId, deviceRaw = null) {
   assertAllowed(userId);
+  const device = deviceRaw ? normalizeDevice(deviceRaw) : null;
   let s = sessions.get(userId);
-  if (s && s.ctx) { s.lastUsed = Date.now(); if (!s.active || s.active.isClosed()) await newTab(s).catch(() => {}); return s; }
-  if (sessions.size >= maxOpen()) throw err(429, `All ${maxOpen()} guest browsers are in use right now. Try again in a few minutes.`);
+  if (s && s.ctx) {
+    s.lastUsed = Date.now();
+    if (device && (device.mobile !== s.view.mobile || Math.abs(device.width - s.view.width) > 24 || Math.abs(device.height - s.view.height) > 60)) {
+      const modeChanged = device.mobile !== s.view.mobile;
+      s.view = device;
+      for (const t of s.tabs) await t.page.setViewportSize({ width: device.width, height: device.height }).catch(() => {});
+      // phone <-> desktop: reload so the site serves that layout
+      if (modeChanged && s.active && !s.active.isClosed() && /^https?:/i.test(s.active.url()))
+        await s.active.reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+      s.frameBuf = null;
+    }
+    if (!s.active || s.active.isClosed()) await newTab(s).catch(() => {});
+    return s;
+  }
+  if (sessions.size >= maxOpen()) throw err(429, `All ${maxOpen()} guest browsers are in use right now — a few people are browsing at the same time. Try again in a few minutes.`);
+  const view = device || { ...VIEW, mobile: false, deviceScaleFactor: 1 };
   const browser = await B.sharedBrowser();
   const dir = dirOf(userId); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const statePath = path.join(dir, 'state.json');
   const ctx = await browser.newContext({
-    viewport: { ...VIEW }, locale: 'en-US', acceptDownloads: true,
+    viewport: { width: view.width, height: view.height }, locale: 'en-US', acceptDownloads: true,
+    deviceScaleFactor: view.deviceScaleFactor || 1, hasTouch: true, isMobile: !!view.mobile,
     ...(fs.existsSync(statePath) ? { storageState: statePath } : {}),
-    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+    userAgent: view.mobile
+      ? 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
+      : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
   });
-  // guest = no camera/mic/location/notifications; private addresses blocked per request
   await B.guardContext(ctx);
   s = { userId, ctx, tabs: [], active: null, tabSeq: 0, lastUsed: Date.now(), openedAt: Date.now(),
+    view, recents: loadRecents(userId),
     statePath, downloads: [], lastError: '', lastDialog: '', fileChooser: null, chooserAt: 0,
     assistantBusy: false, assistantStop: false, busy: false, chain: Promise.resolve(),
     frameAt: 0, frameBuf: null, frameKey: '', actions: [] };
@@ -145,11 +195,10 @@ export async function openSession(userId) {
     if (s.tabs.length >= MAX_TABS) { await page.close().catch(() => {}); s.lastError = `A new tab was blocked (max ${MAX_TABS} tabs).`; return; }
     wirePage(s, page);
     s.tabs.push({ id: ++s.tabSeq, page });
-    // popups stay in the background tab list; the person taps the tab to see it
   });
   await newTab(s);
   armIdle();
-  auditGuest(userId, 'opened', 'guest browser opened');
+  auditGuest(userId, 'opened', `guest browser opened (${view.mobile ? 'mobile' : 'desktop'} ${view.width}x${view.height})`);
   return s;
 }
 
@@ -191,22 +240,26 @@ const activePage = (s) => {
   return s.active;
 };
 
-export async function status(userId, { open = false } = {}) {
+export async function status(userId, { open = false, device = null } = {}) {
   if (open) assertAllowed(userId);   // asking to open while off = plain 403, not a silent status
   const allowed = allowedFor(userId);
   let s = sessions.get(userId);
-  if (open && allowed && !s) s = await openSession(userId);
+  if (open && allowed) s = await openSession(userId, device);
+  else if (device && s) s = await openSession(userId, device);
   if (!s) return { enabled: enabled(), allowed, assistant_help: assistantHelp(), open: false, tabs: [], downloads: [] };
   s.lastUsed = Date.now();
   const tabs = [];
   for (const t of s.tabs) {
     let title = ''; try { title = await t.page.title(); } catch {}
-    tabs.push({ id: t.id, url: t.page.url(), title: String(title || '').slice(0, 80), active: t.page === s.active });
+    tabs.push({ id: t.id, url: isStartUrl(t.page.url()) ? '' : t.page.url(), title: isStartUrl(t.page.url()) ? 'Start' : String(title || '').slice(0, 80), active: t.page === s.active });
   }
   const page = s.active && !s.active.isClosed() ? s.active : null;
   return { enabled: enabled(), allowed, assistant_help: assistantHelp(), open: true, tabs,
-    url: page ? page.url() : '', title: page ? String(await page.title().catch(() => '')).slice(0, 120) : '',
-    viewport: VIEW, downloads: s.downloads, last_error: s.lastError, last_dialog: s.lastDialog,
+    url: page && !isStartUrl(page.url()) ? page.url() : '', title: page ? String(await page.title().catch(() => '')).slice(0, 120) : '',
+    is_start: !page || isStartUrl(page.url()), recents: s.recents || [],
+    viewport: { width: s.view.width, height: s.view.height }, mobile: !!s.view.mobile,
+    open_count: sessions.size, max_open: maxOpen(),
+    downloads: s.downloads, last_error: s.lastError, last_dialog: s.lastDialog,
     assistant_busy: !!s.assistantBusy, idle_minutes: idleMinutes(),
     file_waiting: !!(s.fileChooser && Date.now() - s.chooserAt < 120000) };
 }
@@ -227,12 +280,23 @@ export async function frame(userId) {
 // ---------- the person drives ----------
 export async function act(userId, a = {}) {
   assertAllowed(userId);
-  const s = sessions.get(userId) || await openSession(userId);
+  const s = sessions.get(userId) || await openSession(userId, a.device || null);
   return locked(s, async () => {
     rateCheck(s); s.lastUsed = Date.now(); s.busy = true;
     try {
       const type = String(a.type || '');
       if (type === 'open') { await goto(s, activePage(s), a.url); }
+      else if (type === 'start') { await showStart(activePage(s)); }
+      else if (type === 'clear_recents') { s.recents = []; saveRecents(s); }
+      else if (type === 'resize') {
+        const d = normalizeDevice(a.device || a);
+        const modeChanged = d.mobile !== s.view.mobile;
+        s.view = d;
+        for (const t of s.tabs) await t.page.setViewportSize({ width: d.width, height: d.height }).catch(() => {});
+        if (modeChanged && /^https?:/i.test(activePage(s).url()))
+          await activePage(s).reload({ waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
+        await sleep(cfg.testMode ? 30 : 150);
+      }
       else if (type === 'new_tab') { await newTab(s, a.url || null); }
       else if (type === 'tab') {
         const t = s.tabs.find(x => x.id === Number(a.id));
@@ -249,8 +313,9 @@ export async function act(userId, a = {}) {
       else if (type === 'reload') { await activePage(s).reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {}); await B.settle(activePage(s)); }
       else if (type === 'click' || type === 'tap') {
         const page = activePage(s);
-        const x = Math.max(0, Math.min(VIEW.width, Number(a.x) || 0)), y = Math.max(0, Math.min(VIEW.height, Number(a.y) || 0));
-        await page.mouse.click(x, y);
+        const x = Math.max(0, Math.min(s.view.width, Number(a.x) || 0)), y = Math.max(0, Math.min(s.view.height, Number(a.y) || 0));
+        if (s.view.mobile && page.touchscreen) await page.touchscreen.tap(x, y).catch(async () => page.mouse.click(x, y));
+        else await page.mouse.click(x, y);
         await B.settle(page);
         if (/^https?:/i.test(page.url())) await B.assertPublicUrl(page.url()).catch(async (e) => { await page.goBack().catch(() => {}); throw e; });
       }
@@ -269,9 +334,14 @@ export async function act(userId, a = {}) {
         await activePage(s).keyboard.press(key); await B.settle(activePage(s));
       }
       else if (type === 'zoom') {
-        const w = Math.max(600, Math.min(1600, Number(a.width) || VIEW.width));
-        VIEW.width = w; VIEW.height = Math.round(w * 0.727);
-        for (const t of s.tabs) await t.page.setViewportSize({ ...VIEW }).catch(() => {});
+        // per-session only (1.1.50 zoom mutated a shared VIEW for everyone)
+        const ratio = s.view.height / s.view.width;
+        const w = s.view.mobile
+          ? Math.max(300, Math.min(640, Number(a.width) || s.view.width))
+          : Math.max(600, Math.min(1600, Number(a.width) || s.view.width));
+        s.view = { ...s.view, width: Math.round(w), height: Math.round(w * ratio) };
+        for (const t of s.tabs) await t.page.setViewportSize({ width: s.view.width, height: s.view.height }).catch(() => {});
+        await sleep(cfg.testMode ? 30 : 150);
       }
       else if (type === 'clear_cookies') {
         await s.ctx.clearCookies().catch(() => {});
@@ -409,7 +479,7 @@ export function stats() {
       const u = get('SELECT name, phone FROM users WHERE id=?', s.userId) || {};
       return { user_id: s.userId, who: u.name || u.phone || ('#' + s.userId),
         domain: s.active && !s.active.isClosed() ? domainOf(s.active.url()) : '',
-        tabs: s.tabs.length, idle_seconds: Math.round((Date.now() - s.lastUsed) / 1000),
+tabs: s.tabs.length, mobile: !!s.view.mobile, viewport: { width: s.view.width, height: s.view.height }, idle_seconds: Math.round((Date.now() - s.lastUsed) / 1000),
         assistant_busy: !!s.assistantBusy };
     }) };
 }

@@ -159,12 +159,33 @@ $('#vAdd').onclick = (e) => busy(e.currentTarget, 'Saving…', async () => {
 });
 // 1.1.50: your own guest browser — live picture + tap/type forwarding. Frames
 // poll only while this tab is visible; coordinates scale to the real viewport.
-let gbTimer = null, gbView = { width: 1100, height: 800 }, gbZoomW = 1100, gbBusy = false;
+let gbTimer = null, gbView = { width: 1100, height: 800 }, gbBusy = false, gbIsStart = true;
+// 1.1.51: tell the server the size of THIS screen so the guest page renders
+// mobile-sized on a phone (readable) instead of a tiny shrunk desktop page.
+function gbDevice() {
+  const wrap = document.querySelector('.gbscreenwrap');
+  const r = wrap ? wrap.getBoundingClientRect() : { width: innerWidth, height: innerHeight * 0.6 };
+  const mobile = innerWidth <= 700 || matchMedia('(pointer: coarse)').matches && innerWidth <= 900;
+  return { width: Math.round(mobile ? innerWidth : Math.max(800, r.width)), height: Math.round(Math.max(420, r.height)), mobile };
+}
+const GB_SHORTCUTS = [['🔍','Search','search'],['📰','News','news today'],['🌦','Weather','weather today'],['🗺','Maps','https://maps.google.com'],['▶️','YouTube','https://m.youtube.com'],['📚','Wikipedia','https://en.wikipedia.org']];
+function renderGbStart(b) {
+  $('#gbStart').classList.toggle('hidden', !gbIsStart);
+  $('#gbTiles').innerHTML = GB_SHORTCUTS.map((t,i) => `<button type="button" class="gbtile" data-gbtile="${i}"><span>${t[0]}</span>${t[1]}</button>`).join('');
+  for (const el of document.querySelectorAll('[data-gbtile]')) el.onclick = () => { const t = GB_SHORTCUTS[Number(el.dataset.gbtile)]; if (t[2] === 'search') { $('#gbAddr').focus(); } else guestAct({ type: 'open', url: t[2] }); };
+  const rec = (b && b.recents) || [];
+  $('#gbRecents').innerHTML = rec.length ? `<div class="gbrecents"><h3>Recent sites <button type="button" id="gbClearRecents">Clear</button></h3>` +
+    rec.map((r,i) => `<button type="button" class="gbrecent" data-gbrecent="${i}">${escapeText(r.title || r.url)}<small>${escapeText(r.url)}</small></button>`).join('') + '</div>' : '';
+  for (const el of document.querySelectorAll('[data-gbrecent]')) el.onclick = () => guestAct({ type: 'open', url: rec[Number(el.dataset.gbrecent)].url });
+  const cr = $('#gbClearRecents'); if (cr) cr.onclick = () => guestAct({ type: 'clear_recents' });
+}
 function stopGuestFrames() { if (gbTimer) { clearInterval(gbTimer); gbTimer = null; } }
 function showGuest(b) {
   if (!b) return;
   if (b.viewport) gbView = b.viewport;
-  $('#gbAddr').value = b.url && b.url !== 'about:blank' ? b.url : '';
+  gbIsStart = !!b.is_start;
+  if (document.activeElement !== $('#gbAddr')) $('#gbAddr').value = b.url || '';
+  renderGbStart(b);
   $('#gbTitle').textContent = b.title ? b.title + (b.assistant_busy ? ' · 🤖 assistant is working…' : '') : (b.assistant_busy ? '🤖 assistant is working…' : '');
   $('#gbTabs').innerHTML = (b.tabs || []).map(t => `<span class="gbtab ${t.active ? 'on' : ''}"><button type="button" data-gbtab="${t.id}">${escapeText(t.title || t.url || 'New tab')}</button><button type="button" data-gbclose="${t.id}" aria-label="Close tab">✕</button></span>`).join('');
   for (const el of document.querySelectorAll('[data-gbtab]')) el.onclick = () => guestAct({ type: 'tab', id: Number(el.dataset.gbtab) });
@@ -187,10 +208,10 @@ async function guestFrame() {
 }
 async function openGuestBrowser() {
   try {
-    const r = await api('GET', '/api/u/browser?open=1');
-    showGuest(r.browser); msg($('#gbMsg'), 'Your guest browser is open. Type an address above, or tap the page.', true);
+    const d = gbDevice(); const r = await api('GET', `/api/u/browser?open=1&w=${d.width}&h=${d.height}&mobile=${d.mobile ? 1 : 0}`);
+    showGuest(r.browser); msg($('#gbMsg'), r.browser.is_start ? 'Type your address above, or tap a shortcut.' : '', true);
     stopGuestFrames(); guestFrame(); gbTimer = setInterval(guestFrame, 700);
-  } catch (er) { msg($('#gbMsg'), er.message); }
+  } catch (er) { msg($('#gbMsg'), er.message); showResult('Browser', er.message, false); }
 }
 async function guestAct(a) {
   if (gbBusy && a.type === 'click') return;
@@ -203,25 +224,52 @@ $('#gbAddrForm').onsubmit = (e) => { e.preventDefault(); const btn = $('#gbGo');
 $('#gbBack').onclick = () => guestAct({ type: 'back' });
 $('#gbForward').onclick = () => guestAct({ type: 'forward' });
 $('#gbReload').onclick = () => guestAct({ type: 'reload' });
+$('#gbHome').onclick = () => guestAct({ type: 'start' });
+$('#gbFit').onclick = () => guestAct({ type: 'resize', device: gbDevice() });
 $('#gbNewTab').onclick = () => guestAct({ type: 'new_tab' });
 $('#gbScrollUp').onclick = () => guestAct({ type: 'scroll', direction: 'up' });
 $('#gbScrollDown').onclick = () => guestAct({ type: 'scroll', direction: 'down' });
-$('#gbZoomIn').onclick = () => { gbZoomW = Math.max(600, gbZoomW - 200); guestAct({ type: 'zoom', width: gbZoomW }); };
-$('#gbZoomOut').onclick = () => { gbZoomW = Math.min(1600, gbZoomW + 200); guestAct({ type: 'zoom', width: gbZoomW }); };
+$('#gbZoomIn').onclick = () => guestAct({ type: 'zoom', width: Math.round(gbView.width * 0.8) });
+$('#gbZoomOut').onclick = () => guestAct({ type: 'zoom', width: Math.round(gbView.width * 1.25) });
 $('#gbClear').onclick = () => { if (confirm('Clear cookies and sign out of every site in your guest browser?')) guestAct({ type: 'clear_cookies' }).then(() => showResult('Cookies cleared ✓', 'You are signed out of sites in your guest browser.', true)); };
 $('#gbClose').onclick = () => guestAct({ type: 'close' });
+let gbSuppressClick = 0;
 $('#gbScreen').onclick = (e) => {
+  if (Date.now() - gbSuppressClick < 500) return;
   const img = e.currentTarget, r = img.getBoundingClientRect();
-  const x = (e.clientX - r.left) / r.width * gbView.width, y = (e.clientY - r.top) / r.height * gbView.height;
+  // image is object-fit:contain — map through the letterboxed picture itself
+  const scale = Math.min(r.width / gbView.width, r.height / gbView.height);
+  const dw = gbView.width * scale, dh = gbView.height * scale;
+  const x = (e.clientX - r.left - (r.width - dw) / 2) / scale, y = (e.clientY - r.top - (r.height - dh) / 2) / scale;
+  if (x < 0 || y < 0 || x > gbView.width || y > gbView.height) return;
   guestAct({ type: 'click', x: Math.round(x), y: Math.round(y) });
 };
-let gbTouchY = null;
-$('#gbScreen').addEventListener('touchstart', (e) => { gbTouchY = e.touches[0].clientY; }, { passive: true });
+let gbTouchY = null, gbPinch = null;
+$('#gbScreen').addEventListener('touchstart', (e) => {
+  if (e.touches.length === 2) { gbPinch = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY); gbTouchY = null; }
+  else gbTouchY = e.touches[0].clientY;
+}, { passive: true });
 $('#gbScreen').addEventListener('touchend', (e) => {
+  if (gbPinch && e.touches.length < 2) {
+    const end = e.changedTouches[0]; gbPinch = null; return;
+  }
   if (gbTouchY === null) return;
   const dy = gbTouchY - e.changedTouches[0].clientY; gbTouchY = null;
-  if (Math.abs(dy) > 60) guestAct({ type: 'scroll', dy: Math.round(dy * 2) });
+  if (Math.abs(dy) > 50) { gbSuppressClick = Date.now(); guestAct({ type: 'scroll', dy: Math.round(dy * (gbView.height / Math.max(200, $('#gbScreen').getBoundingClientRect().height))) }); }
 }, { passive: true });
+$('#gbScreen').addEventListener('touchmove', (e) => {
+  if (gbPinch && e.touches.length === 2) {
+    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+    if (Math.abs(d - gbPinch) > 70) { guestAct({ type: 'zoom', width: Math.round(gbView.width * (d > gbPinch ? 0.75 : 1.33)) }); gbPinch = d; }
+  }
+}, { passive: true });
+// rotate / resize: re-fit the guest page to the new screen size (debounced)
+let gbResizeT = null;
+addEventListener('resize', () => {
+  if (document.body.dataset.view !== 'browser') return;
+  clearTimeout(gbResizeT); gbResizeT = setTimeout(() => guestAct({ type: 'resize', device: gbDevice() }), 600);
+});
+$('#gbTypeToggle').onclick = () => { const f = $('#gbTypeForm'); f.classList.toggle('open'); if (f.classList.contains('open')) $('#gbTypeText').focus(); };
 $('#gbTypeForm').onsubmit = (e) => { e.preventDefault(); const t = $('#gbTypeText').value; $('#gbTypeText').value = ''; guestAct({ type: 'type', text: t }); };
 $('#gbEnter').onclick = () => guestAct({ type: 'key', key: 'Enter' });
 $('#gbBackspace').onclick = () => guestAct({ type: 'key', key: 'Backspace' });
