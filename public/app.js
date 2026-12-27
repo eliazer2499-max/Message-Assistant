@@ -379,6 +379,12 @@ async function openUser(id) {
         <option value="own">Their own keys only — they must add a key under Brain</option>
       </select></label>
     <p class="muted small">${esc(d.brain ? d.brain.words : '')}${d.brain ? ` They have ${d.brain.own_keys} own key${d.brain.own_keys === 1 ? '' : 's'} saved.` : ''} The choice here wins over the admin default for this person only.</p>
+    <label>Guest browser (their own Browser tab)
+      <select id="uGuestBrowser">
+        <option value="default">Follow the admin switch (Settings → Assistant)</option>
+        <option value="on">On for this person</option>
+        <option value="off">Off for this person — no Browser tab</option>
+      </select></label>
     <button id="uSave" class="primary">Save</button>
     <p id="uSaveMsg" class="msg"></p>
     ${d.simplesender_enabled ? `<h2>Credits (SimpleSender)</h2>
@@ -398,8 +404,9 @@ async function openUser(id) {
     <p class="muted small">🔒 Chats are private: you can't read this person's texts here.</p>`;
   $('#sheet').classList.remove('hidden'); document.body.classList.add('modal-open');
   $('#uKeyPolicy').value = u.key_policy || 'default';
+  $('#uGuestBrowser').value = u.guest_browser || 'default';
   $('#uSave').onclick = async () => {
-    try { await POST('/api/users/' + id, { daily_limit: $('#uLimit').value, paused: $('#uPaused').checked, key_policy: $('#uKeyPolicy').value });
+    try { await POST('/api/users/' + id, { daily_limit: $('#uLimit').value, paused: $('#uPaused').checked, key_policy: $('#uKeyPolicy').value, guest_browser: $('#uGuestBrowser').value });
       closeSheet(); loadPeople(); }
     catch (er) { $('#uSaveMsg').textContent = er.message; $('#uSaveMsg').className = 'msg err'; }
   };
@@ -1208,6 +1215,8 @@ async function loadMonitor() {
     `<div class="grid3">${monStat(t.brain.running, 'thinking now')}${monStat(t.brain.queued, 'queued')}${monStat(t.brain.waiting_for_ai, 'waiting for a free AI key')}</div>` +
     '<h3>Brain turns</h3>' + monRows(t.brain.jobs.map(jobLine), 'Nothing thinking or queued right now. ✓') +
     '<h3>Browser</h3>' + `<div class="kv"><span>Browser tasks running / limit</span><b>${t.browser.running} / ${t.browser.limit ?? '—'}</b><span>Browser tasks waiting</span><b>${t.browser.waiting}</b><span>People with browser open</span><b>${t.browser.open_users}</b></div>` +
+    '<h3>Guest browsers (users\' own)</h3>' + (t.guest_browser ? `<div class="kv"><span>Open now / limit</span><b>${t.guest_browser.open} / ${t.guest_browser.max ?? '—'}${t.guest_browser.enabled ? '' : ' · turned off'}</b></div>` +
+      monRows((t.guest_browser.people || []).map(p => `<div class="legendrow"><span><b>${esc(p.who)}</b> · ${esc(p.domain || 'blank tab')} · ${p.tabs} tab${p.tabs === 1 ? '' : 's'}${p.assistant_busy ? ' · 🤖 assistant helping' : ''}</span><b>idle ${fmtDur(p.idle_seconds)}</b></div>`), 'No guest browser open right now.') : '') +
     '<h3>Waiting for YES</h3>' + monRows(t.waiting_yes.map(w =>
       `<div class="legendrow"><span class="chip pending">${w.kind === 'google' ? 'Google' : 'order'}</span><span><b>${esc(w.who)}</b> · ${esc(w.summary)}${w.total ? ' · ' + esc(w.total) : ''}</span><b>${ago(w.created)}</b></div>`),
       'No order or Google change is waiting for a YES.') +

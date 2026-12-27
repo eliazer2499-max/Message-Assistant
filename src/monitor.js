@@ -140,6 +140,7 @@ function tasksNow(t, extras) {
     media_jobs: mediaJobs,
     browser: { ...(extras.browser || { open_users: 0, running: 0, waiting: 0 }),
       limit: Math.max(1, Math.min(5, parseInt(setting('browser_parallel'), 10) || 3)) },   // running/waiting vs the limit
+    guest_browser: extras.guest_browser || { enabled: false, open: 0, people: [] },   // 1.1.50 who has a guest browser open, domain, idle
     outbox: { pending: (outCounts.queued || 0) + (outCounts.sending || 0) + (outCounts.unconfirmed || 0),
       failed_total: outCounts.failed || 0, items: outbox },
     reminders_due: reminders,

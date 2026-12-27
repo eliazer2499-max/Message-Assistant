@@ -99,6 +99,8 @@ export function openDb(file) {
   add('users', 'juliet_last_poll_at', 'INTEGER'); add('users', 'juliet_last_message_at', 'INTEGER');
   add('users', 'juliet_last_sent_at', 'INTEGER'); add('users', 'juliet_disabled', 'INTEGER DEFAULT 0');
   add('users', 'juliet_webhook_token_hash', 'TEXT'); add('users', 'juliet_hi_sent_at', 'INTEGER');
+  // 1.1.50: guest browser per-person override (NULL = follow admin switch)
+  add('users', 'guest_browser_allowed', 'INTEGER');
   add('jobs', 'juliet_reply_to', 'TEXT'); add('outbox', 'juliet_reply_to', 'TEXT');   // reply_to message id, where apt
   add('jobs', 'channel', "TEXT DEFAULT 'text'");       // where the answer goes: text | whatsapp | web
   add('outbox', 'channel', "TEXT DEFAULT 'text'");     // whatsapp rows are sent by whatsapp.js, never gmweb
@@ -271,6 +273,10 @@ export const DEFAULTS = {
   whatsapp_connect_enabled: '1',
   juliet_enabled: '1',                          // 1.1.48: people may connect Juliet (their own jul_ agent key) — admin switch
   juliet_otp_enabled: '1',                      // 1.1.49: sign-in PIN may go to a connected Juliet chat (admin switch, default on)
+  guest_browser_enabled: '1',                   // 1.1.50: users may use their own guest browser (admin switch, default on — FLS asked for it)
+  guest_browser_assistant_help: '1',            // 1.1.50: assistant may see/help in the guest browser when asked
+  guest_browser_max: '3',                       // 1.1.50: guest browsers open at the same time (1-10)
+  guest_browser_idle_minutes: '15',             // 1.1.50: idle guest browser closes after this many minutes
   simplesender_show_main_number: '1',           // 1.1.49: admin may hide the general SimpleSender number from users (default show = as before)
   whatsapp_contact_icon: '1',                  // 1.1.40: offer contact icon on first WhatsApp message (default on)                // 1.1.24: people may connect WhatsApp (their own agent token) — admin switch, like Google connect
   brain_key_policy: 'both',                     // 1.1.25: whose AI keys answer by default: system | own | both (own first, system backup = today's behavior)

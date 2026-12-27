@@ -25,13 +25,17 @@ async function playwright() {
 // ---------- private addresses are never opened (the dashboard and other services live on this machine) ----------
 const PRIVATE = (a) => /^(127\.|10\.|192\.168\.|169\.254\.|0\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(a) || /^172\.(1[6-9]|2\d|3[01])\./.test(a) ||
   a === '::1' || a === '::' || /^f[cd]/i.test(a) || /^fe80/i.test(a) || /^::ffff:(127|10|192\.168)\./i.test(a);
+const dnsCache = new Map();   // 1.1.50: guest-browser route guard checks every request
 export async function assertPublicUrl(u) {
   const url = new URL(u);
   if (!/^https?:$/.test(url.protocol)) throw new Refused('Only http(s) web addresses can be opened.');
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (/^localhost$|\.local$|\.internal$/i.test(host)) throw new Refused('That address is private; not opened.');
   if (cfg.testMode && process.env.MSA_ALLOW_LOCAL === '1') return url;
+  const cached = dnsCache.get(host);
+  if (cached && Date.now() - cached.at < 60000) { if (cached.bad) throw new Refused('That address is private/internal; not opened.'); return url; }
   const addrs = net.isIP(host) ? [host] : (await dns.lookup(host, { all: true })).map(a => a.address);
+  dnsCache.set(host, { at: Date.now(), bad: addrs.some(PRIVATE) });
   if (addrs.some(PRIVATE)) throw new Refused('That address is private/internal; not opened.');
   return url;
 }
@@ -62,6 +66,23 @@ async function getBrowser() {
     return browser;
   })();
   try { return await launching; } finally { launching = null; }
+}
+// 1.1.50: the guest browser (guestbrowser.js) shares this Chromium process
+// but never these contexts — its own per-person profile/cookies.
+export const sharedBrowser = () => getBrowser();
+/** Block private/localhost/metadata requests in a context, every request
+ *  (redirects and subresources included). Test mode may allow local pages. */
+export async function guardContext(ctx) {
+  if (cfg.testMode && process.env.MSA_ALLOW_LOCAL === '1') return;
+  try {
+    await ctx.route('**/*', async (r) => {
+      const u = r.request().url();
+      if (/^(data|blob|about):/i.test(u)) return r.continue();
+      if (!/^https?:/i.test(u)) return r.abort();
+      try { await assertPublicUrl(u); } catch { return r.abort(); }
+      return r.continue();
+    });
+  } catch {}
 }
 export async function userPage(userId) {
   let u = users.get(userId);

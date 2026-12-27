@@ -36,6 +36,7 @@ import * as SS from './simplesender.js';   // 1.1.31: SimpleSender texting + cre
 import * as MAIL from './mail.js';         // 1.1.31: outgoing email
 import * as CREDITS from './credits.js';
 import * as GEN from './generate.js';   // 1.1.45 image + video generator   // 1.1.31: per-person credits
+import * as GB from './guestbrowser.js';   // 1.1.50: user's own guest browser
 
 let CH = null;
 const PUBLIC = path.join(APP_DIR, 'public');
@@ -45,6 +46,7 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'expired_text', 'tool_rounds', 'fast_chat', 'google_client_id', 'connection_texts', 'google_connect_enabled', 'allow_own_ai_keys', 'reactions', 'new_accounts_approval', 'whatsapp_connect_enabled', 'whatsapp_contact_icon', 'juliet_enabled',
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
   'vault_enabled', 'vault_card_enabled', 'juliet_otp_enabled', 'simplesender_show_main_number', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
+  'guest_browser_enabled', 'guest_browser_assistant_help', 'guest_browser_max', 'guest_browser_idle_minutes',   // 1.1.50
   'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order',
   'gen_video_scenes', 'gen_canvas_fallback', 'gen_real_video_order', 'gen_real_max_clips', 'gen_real_confirm', 'gen_real_clip_seconds', 'gen_real_resolution', 'gen_real_scene_image',
   'gen_video_free_only', 'gen_free_video_order', 'gen_free_hfwan', 'gen_free_browser_flow', 'gen_free_browser_kling', 'gen_free_browser_pixverse', 'gen_free_canvas_fallback', 'gen_local_video_enabled']; // 1.1.47 free real scenes   // 1.1.46 real motion scenes (provider keys/models save via the tested keys endpoint)   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
@@ -143,7 +145,7 @@ on('GET', /^\/api\/users\/(\d+)$/, async (req, { m }) => {
 });
 on('POST', /^\/api\/users\/(\d+)\/approve$/, async (req, { m }) => ({ user: users.publicUser(approveAndWelcome(Number(m[1]))) }));
 on('POST', /^\/api\/users\/(\d+)\/block$/, async (req, { m }) => ({ user: users.publicUser(users.block(Number(m[1]))) }));
-on('POST', /^\/api\/users\/(\d+)\/remove$/, async (req, { m }) => { B.forgetUser(Number(m[1])); return users.remove(Number(m[1])); });
+on('POST', /^\/api\/users\/(\d+)\/remove$/, async (req, { m }) => { B.forgetUser(Number(m[1])); GB.forgetUser(Number(m[1])); return users.remove(Number(m[1])); });
 on('POST', /^\/api\/users\/(\d+)$/, async (req, { m, b }) => ({ user: users.publicUser(users.updateUser(Number(m[1]), b)) }));
 // 1.0.8: access until a date: { months: 1 } | { until: 'YYYY-MM-DD' } | { until: null } (no end)
 on('POST', /^\/api\/users\/(\d+)\/access$/, async (req, { m, b }) => ({ user: users.publicUser(users.setAccessUntil(Number(m[1]), b || {})) }));
@@ -210,6 +212,10 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
   if (b.gen_free_video_order !== undefined && !String(b.gen_free_video_order).split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
       .every(x => ['agnes', 'bigmodel', 'hfspace', 'hfwan', 'flow', 'kling', 'pixverse', 'local'].includes(x)))
     throw Object.assign(new Error('Free-scene order may only name: agnes, bigmodel, hfspace, hfwan, flow, kling, pixverse, local.'), { status: 400 });
+  if (b.guest_browser_max !== undefined && !(Number(b.guest_browser_max) >= 1 && Number(b.guest_browser_max) <= 10))
+    throw Object.assign(new Error('Guest browsers at the same time must be between 1 and 10.'), { status: 400 });
+  if (b.guest_browser_idle_minutes !== undefined && !(Number(b.guest_browser_idle_minutes) >= 1 && Number(b.guest_browser_idle_minutes) <= 240))
+    throw Object.assign(new Error('Guest browser idle close must be between 1 and 240 minutes.'), { status: 400 });
   if (b.otp_source !== undefined && !['google', 'simplesender'].includes(String(b.otp_source)))
     throw Object.assign(new Error('Pick where login PINs are sent: Google Messages or SimpleSender.'), { status: 400 });
   if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled', 'email_login_enabled'].some(k => b[k] !== undefined)) {
@@ -228,6 +234,7 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
     if (k === 'portal_enabled') { portal.setEnabled(v === '1', 'admin'); continue; }
     if (k === 'whatsapp_connect_enabled') { WA.setEnabled(v === '1', 'admin'); continue; }   // 1.1.24: stops/starts the poll loops too
     if (k === 'juliet_enabled') { JULIET.setEnabled(v === '1', 'admin'); continue; }   // 1.1.48: stops/starts Juliet poll loops too
+    if (k === 'guest_browser_enabled') { await GB.setEnabled(v === '1', 'admin'); continue; }   // 1.1.50: off closes open guest sessions
     if (k === 'connection_texts' && !['once', 'off', 'every'].includes(v)) throw Object.assign(new Error('Unknown choice for the connection texts'), { status: 400 });
     setSetting(k, v);
   }
@@ -418,6 +425,27 @@ U('POST', /^\/api\/u\/vault$/, async (req, { usession, b }) => { VAULT.assertVau
 U('POST', /^\/api\/u\/vault\/(\d+)\/remove$/, async (req, { usession, m }) => { VAULT.assertVaultEnabled(); return VAULT.removeEntry(usession.user_id, m[1]); });
 U('POST', /^\/api\/u\/vault\/(\d+)\/update$/, async (req, { usession, m, b }) => { VAULT.assertVaultEnabled(); return { entry: VAULT.updateEntry(usession.user_id, m[1], b || {}) }; });   // 1.1.49 edit in the Secure Vault section
 U('POST', /^\/api\/u\/vault\/(\d+)\/test$/, async (req, { usession, m }) => { VAULT.assertVaultEnabled(); return { test: VAULT.testEntry(usession.user_id, m[1]) }; });   // 1.1.49 sealed/usable check, never shows the secret
+// 1.1.50: the person's own guest browser (own session only, admin switch +
+// per-person override). Frame = live screenshot stream; act = their input.
+U('GET', /^\/api\/u\/browser$/, async (req, { usession, url }) => ({ browser: await GB.status(usession.user_id, { open: url.searchParams.get('open') === '1' }) }));
+U('GET', /^\/api\/u\/browser\/frame$/, async (req, { usession }) => {
+  const jpg = await GB.frame(usession.user_id);
+  return { __raw: jpg, __type: 'image/jpeg', __headers: { 'Cache-Control': 'no-store' } };
+});
+U('POST', /^\/api\/u\/browser\/act$/, async (req, { usession, b }) => ({ browser: await GB.act(usession.user_id, b || {}) }));
+U('POST', /^\/api\/u\/browser\/upload$/, async (req, { usession, b }) => ({ browser: await GB.upload(usession.user_id, b || {}) }));
+U('POST', /^\/api\/u\/browser\/ask$/, async (req, { usession, b }) => {
+  GB.assertAllowed(usession.user_id);
+  if (!GB.assistantHelp()) throw Object.assign(new Error('Assistant help in the guest browser is turned off by the admin.'), { status: 403 });
+  const text = String(b.text || '').trim().slice(0, 2000);
+  if (!text) throw Object.assign(new Error('Ask something about this page first.'), { status: 400 });
+  if (!portal.canSend(usession.user_id)) throw Object.assign(new Error('Too many messages in a minute. Wait a moment.'), { status: 429 });
+  await GB.openSession(usession.user_id);
+  const r = await handleWebText(users.userById(usession.user_id),
+    `[Guest browser help — I am looking at my own guest browser tab and asking you to see/help with the page open there. Use guest_browser_see first, then guest_browser_act only as I ask. My request:] ${text}`,
+    b.chat_id ? Number(b.chat_id) : null, null);
+  return { ok: true, action: r.action, note: 'Asked. The answer comes in Chat — you can watch the page here while the assistant works.' };
+});
 // 1.1.26: the one-time secure entry link (open: the token IS the proof; it signs nobody in)
 // 1.1.26: bulk message (preview + explicit confirm), analytics, terms/privacy.
 on('POST', /^\/api\/bulk\/preview$/, async (req, { b }) => BULK.preview(b || {}));
@@ -425,7 +453,7 @@ on('POST', /^\/api\/bulk\/send$/, async (req, { b }) => BULK.send(b || {}, 'admi
 on('GET', /^\/api\/bulk$/, async () => ({ recent: BULK.recent(10) }));
 on('GET', /^\/api\/analytics$/, async (req, { url }) => ANALYTICS.analytics(url.searchParams.get('range') || '7'));
 // 1.1.44: live monitor — accounts, tasks now, CPU/server, global brain, usage today
-on('GET', /^\/api\/monitor$/, async () => MONITOR.monitor({ messages: messagesStatus(), browser: B.stats() }));
+on('GET', /^\/api\/monitor$/, async () => MONITOR.monitor({ messages: messagesStatus(), browser: B.stats(), guest_browser: GB.stats() }));
 // 1.1.45: Image & Video generator — provider status, external voice/video keys (tested on entry), route test
 on('GET', /^\/api\/generate$/, async () => ({ generate: GEN.genAdminStatus() }));
 on('POST', /^\/api\/generate\/keys$/, async (req, { b }) => { const r = await GEN.saveGenKeys(b || {}, 'admin'); return { generate: r.status, results: r.results }; });
@@ -710,7 +738,7 @@ export function handler() {
         if (origin === 'null') return send(res, 403, { error: 'Wrong origin' });
         if (!r.open && req.headers['x-csrf-token'] !== who.csrf) return send(res, 403, { error: 'Please reload the page' });
       }
-      const b = req.method === 'POST' ? await body(req, url.pathname === '/api/u/send' ? 22 * 1024 * 1024 : 64 * 1024) : {};   // 1.1.41: attachments ride base64 in the send body
+      const b = req.method === 'POST' ? await body(req, url.pathname === '/api/u/send' ? 22 * 1024 * 1024 : url.pathname === '/api/u/browser/upload' ? 12 * 1024 * 1024 : 64 * 1024) : {};   // 1.1.41 attachments; 1.1.50 guest upload (8 MB cap inside)
       reqBody = b;
       const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid, ck, rawBody: req.__rawBody || '' });
       // 1.1.44: a good sign-in clears the wrong-try count; admin sign-in from a new IP is noted
@@ -753,7 +781,7 @@ export async function main({ channel = null, port = cfg.port, host = cfg.host } 
   CH = app.channel; BOOTED = true;
   log('http', `${PRODUCT} ${VERSION} listening on ${host}:${srv.address().port}`);
   const stop = async () => { srv.close(); srv.closeAllConnections?.();
-    await Promise.race([Promise.allSettled([app.stop(), B.shutdown()]), new Promise(r => setTimeout(r, 8000))]); };   // 1.1.44: shutdown never hangs
+    await Promise.race([Promise.allSettled([app.stop(), GB.shutdown().then(() => B.shutdown())]), new Promise(r => setTimeout(r, 8000))]); };   // 1.1.44: shutdown never hangs
   return { server: srv, port: srv.address().port, channel: CH, stop };
 }
 

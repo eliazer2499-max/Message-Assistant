@@ -91,6 +91,7 @@ export function publicUser(u) {
       agent_label: u.whatsapp_agent_id ? 'agent …' + String(u.whatsapp_agent_id).slice(-4) : null } : null,
     email: u.email || '', email_verified: !!u.email_verified_at, credits: (u.credits === null || u.credits === undefined) ? null : u.credits, last_channel: u.last_channel || null,   // 1.1.31
     key_policy: ['system', 'own', 'both'].includes(u.key_policy) ? u.key_policy : 'default',   // 1.1.25: Brain override
+    guest_browser: (u.guest_browser_allowed === null || u.guest_browser_allowed === undefined) ? 'default' : (u.guest_browser_allowed ? 'on' : 'off'),   // 1.1.50 per-person override
     google_linked: !!u.google_sub,   // 1.1.25: status only — never the Google id itself
     terms: { agreed_version: Number(u.terms_version_agreed) || 0, agreed_at: u.terms_agreed_at || null } };   // 1.1.26: agreement status for People
 }
@@ -155,6 +156,12 @@ export function updateUser(id, b = {}) {
     if (!['default', 'system', 'own', 'both'].includes(v)) throw Object.assign(new Error('Unknown choice for whose AI keys answer'), { status: 400 });
     run('UPDATE users SET key_policy=? WHERE id=?', v === 'default' ? null : v, u.id);
     audit('admin', 'user.key_policy', `${u.phone}: ${v === 'default' ? 'follow the admin default' : v}`);
+  }
+  if (b.guest_browser !== undefined) {   // 1.1.50: per-person guest browser override
+    const v = String(b.guest_browser);
+    if (!['default', 'on', 'off'].includes(v)) throw Object.assign(new Error('Unknown choice for guest browser'), { status: 400 });
+    run('UPDATE users SET guest_browser_allowed=? WHERE id=?', v === 'default' ? null : v === 'on' ? 1 : 0, u.id);
+    audit('admin', 'user.guest_browser', `${u.phone}: ${v}`);
   }
   if (b.settings && typeof b.settings === 'object') setUserSettings(u.id, b.settings);
   return userById(u.id);

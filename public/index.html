@@ -633,6 +633,12 @@
         <label class="check"><input type="checkbox" data-s="browser_enabled"> Web browser for the assistant</label>
         <label>Browser time per message (seconds)<input data-s="browser_job_seconds" inputmode="numeric"></label>
         <label>People browsing at the same time (1–5, default 3 — each person keeps their own cookies; higher uses more CPU/memory)<input data-s="browser_parallel" inputmode="numeric"></label>
+        <h3>User guest browser</h3>
+        <p class="muted small">A Browser tab on each person's page: their own guest browser (own cookies/sign-ins, apart from the assistant's task browser above). They drive it themselves; the assistant can see the page and help when asked. Turning it off hides the tab and closes open guest browsers. Per person: People → person → Guest browser.</p>
+        <label class="check"><input type="checkbox" data-s="guest_browser_enabled"> User browser: people may use their own guest browser</label>
+        <label class="check"><input type="checkbox" data-s="guest_browser_assistant_help"> Assistant may see + help in the guest browser when asked</label>
+        <label>Guest browsers open at the same time (1–10, default 3)<input data-s="guest_browser_max" inputmode="numeric"></label>
+        <label>Close an idle guest browser after (minutes, default 15)<input data-s="guest_browser_idle_minutes" inputmode="numeric"></label>
         <label class="check"><input type="checkbox" data-s="portal_enabled"> People can sign in to their own web chat with their phone number (<span id="portalUrl">/me</span>)</label>
         <label class="check"><input type="checkbox" data-s="update_notify"> Text me when a new version is out (once a day check; it never installs by itself)</label>
         <label>Alert address (optional, free: https://ntfy.sh/your-secret-topic)<input data-s="alert_webhook" placeholder="https://ntfy.sh/…"></label>

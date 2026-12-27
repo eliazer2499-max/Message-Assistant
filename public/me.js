@@ -15,7 +15,7 @@ async function api(method, path, body) {
   return data;
 }
 function showLogin(text) { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(timer); timer = null; if (text) msg($('#loginMsg'), text); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff', '#vault': 'vault' }[location.hash] || 'chats'); }
+function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff', '#vault': 'vault', '#browser': 'browser' }[location.hash] || 'chats'); }
 // 1.0.8: who is signed in, access end, Manage system (admin), Connected accounts
 const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 function fillMe() {
@@ -34,6 +34,8 @@ function fillMe() {
   if (ME.credits && !ME.credits.exempt) { mc.textContent = ME.credits.balance + ' credits'; mc.classList.remove('hidden'); }
   else mc.classList.add('hidden');
   $('#vaultNav').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.49 vault is its own section; admin switch still controls
+  $('#browserNav').classList.toggle('hidden', ME.guest_browser_enabled === false);   // 1.1.50 guest browser only when admin allows
+  $('#gbAskCard').classList.toggle('hidden', ME.guest_browser_assistant_help === false);
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
   if (ME.juliet) showJuliet(ME.juliet);   // 1.1.48
@@ -41,10 +43,12 @@ function fillMe() {
 }
 function view(v) {
   for (const b of document.querySelectorAll('#meNav button')) b.classList.toggle('on', b.dataset.v === v);
-  for (const x of ['chats', 'stuff', 'brain', 'accounts', 'vault', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
+  for (const x of ['chats', 'stuff', 'brain', 'accounts', 'vault', 'browser', 'login']) $('#v-' + x).classList.toggle('hidden', x !== v);
   document.body.dataset.view = v;
+  if (v !== 'browser') stopGuestFrames();
   if (v === 'accounts') { history.replaceState(null, '', '#accounts'); api('GET', '/api/u/connections').then(accounts).catch(() => {}); loadWhatsapp(); loadJuliet(); loadSimplesenderUser(); }
   else if (v === 'vault') { history.replaceState(null, '', '#vault'); loadVault(); }
+  else if (v === 'browser') { history.replaceState(null, '', '#browser'); openGuestBrowser(); }
   else if (v === 'stuff') { history.replaceState(null, '', '#stuff'); loadStuff(); }
   else if (v === 'brain') { history.replaceState(null, '', '#brain'); loadAiKeys(); loadMemory(); }
   else if (v === 'login') { history.replaceState(null, '', '#login'); fillLoginPage(); }
@@ -153,6 +157,96 @@ $('#vAdd').onclick = (e) => busy(e.currentTarget, 'Saving…', async () => {
     $('#vSecret').value = ''; $('#vLabel').value = ''; msg($('#vaultMsg'), 'Saved in your vault, sealed. The assistant can use it, but will never show it.', true); showResult('Saved in your vault ✓', 'Sealed on the server. The assistant can use it, but will never show it.', true); loadVault();
   } catch (er) { msg($('#vaultMsg'), er.message); showResult('Could not save', er.message, false); }
 });
+// 1.1.50: your own guest browser — live picture + tap/type forwarding. Frames
+// poll only while this tab is visible; coordinates scale to the real viewport.
+let gbTimer = null, gbView = { width: 1100, height: 800 }, gbZoomW = 1100, gbBusy = false;
+function stopGuestFrames() { if (gbTimer) { clearInterval(gbTimer); gbTimer = null; } }
+function showGuest(b) {
+  if (!b) return;
+  if (b.viewport) gbView = b.viewport;
+  $('#gbAddr').value = b.url && b.url !== 'about:blank' ? b.url : '';
+  $('#gbTitle').textContent = b.title ? b.title + (b.assistant_busy ? ' · 🤖 assistant is working…' : '') : (b.assistant_busy ? '🤖 assistant is working…' : '');
+  $('#gbTabs').innerHTML = (b.tabs || []).map(t => `<span class="gbtab ${t.active ? 'on' : ''}"><button type="button" data-gbtab="${t.id}">${escapeText(t.title || t.url || 'New tab')}</button><button type="button" data-gbclose="${t.id}" aria-label="Close tab">✕</button></span>`).join('');
+  for (const el of document.querySelectorAll('[data-gbtab]')) el.onclick = () => guestAct({ type: 'tab', id: Number(el.dataset.gbtab) });
+  for (const el of document.querySelectorAll('[data-gbclose]')) el.onclick = () => guestAct({ type: 'close_tab', id: Number(el.dataset.gbclose) });
+  $('#gbDownloads').innerHTML = (b.downloads || []).length
+    ? 'Downloads (also in My stuff): ' + b.downloads.map(d => `<a href="${d.url}" target="_blank" rel="noopener">${escapeText(d.name)}</a>`).join(' · ') : '';
+  if (b.last_error) msg($('#gbMsg'), b.last_error);
+  if (b.file_waiting) msg($('#gbMsg'), 'The page is asking for a file — press Upload file and choose it.', true);
+}
+async function guestFrame() {
+  if (document.hidden || document.body.dataset.view !== 'browser') return;
+  try {
+    const r = await fetch('/api/u/browser/frame?t=' + Date.now(), { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const blob = await r.blob();
+    const img = $('#gbScreen'); const old = img.dataset.blob;
+    img.src = URL.createObjectURL(blob); img.dataset.blob = img.src;
+    if (old) URL.revokeObjectURL(old);
+  } catch {}
+}
+async function openGuestBrowser() {
+  try {
+    const r = await api('GET', '/api/u/browser?open=1');
+    showGuest(r.browser); msg($('#gbMsg'), 'Your guest browser is open. Type an address above, or tap the page.', true);
+    stopGuestFrames(); guestFrame(); gbTimer = setInterval(guestFrame, 700);
+  } catch (er) { msg($('#gbMsg'), er.message); }
+}
+async function guestAct(a) {
+  if (gbBusy && a.type === 'click') return;
+  gbBusy = true;
+  try { const r = await api('POST', '/api/u/browser/act', a); showGuest(r.browser); if (r.browser && r.browser.closed) msg($('#gbMsg'), 'Browser closed. Open the Browser tab again any time — your sign-ins are kept.', true); }
+  catch (er) { msg($('#gbMsg'), er.message); showResult('Browser', er.message, false); }
+  finally { gbBusy = false; guestFrame(); }
+}
+$('#gbAddrForm').onsubmit = (e) => { e.preventDefault(); const btn = $('#gbGo'); busy(btn, 'Opening…', async () => { await guestAct({ type: 'open', url: $('#gbAddr').value }); }); };
+$('#gbBack').onclick = () => guestAct({ type: 'back' });
+$('#gbForward').onclick = () => guestAct({ type: 'forward' });
+$('#gbReload').onclick = () => guestAct({ type: 'reload' });
+$('#gbNewTab').onclick = () => guestAct({ type: 'new_tab' });
+$('#gbScrollUp').onclick = () => guestAct({ type: 'scroll', direction: 'up' });
+$('#gbScrollDown').onclick = () => guestAct({ type: 'scroll', direction: 'down' });
+$('#gbZoomIn').onclick = () => { gbZoomW = Math.max(600, gbZoomW - 200); guestAct({ type: 'zoom', width: gbZoomW }); };
+$('#gbZoomOut').onclick = () => { gbZoomW = Math.min(1600, gbZoomW + 200); guestAct({ type: 'zoom', width: gbZoomW }); };
+$('#gbClear').onclick = () => { if (confirm('Clear cookies and sign out of every site in your guest browser?')) guestAct({ type: 'clear_cookies' }).then(() => showResult('Cookies cleared ✓', 'You are signed out of sites in your guest browser.', true)); };
+$('#gbClose').onclick = () => guestAct({ type: 'close' });
+$('#gbScreen').onclick = (e) => {
+  const img = e.currentTarget, r = img.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * gbView.width, y = (e.clientY - r.top) / r.height * gbView.height;
+  guestAct({ type: 'click', x: Math.round(x), y: Math.round(y) });
+};
+let gbTouchY = null;
+$('#gbScreen').addEventListener('touchstart', (e) => { gbTouchY = e.touches[0].clientY; }, { passive: true });
+$('#gbScreen').addEventListener('touchend', (e) => {
+  if (gbTouchY === null) return;
+  const dy = gbTouchY - e.changedTouches[0].clientY; gbTouchY = null;
+  if (Math.abs(dy) > 60) guestAct({ type: 'scroll', dy: Math.round(dy * 2) });
+}, { passive: true });
+$('#gbTypeForm').onsubmit = (e) => { e.preventDefault(); const t = $('#gbTypeText').value; $('#gbTypeText').value = ''; guestAct({ type: 'type', text: t }); };
+$('#gbEnter').onclick = () => guestAct({ type: 'key', key: 'Enter' });
+$('#gbBackspace').onclick = () => guestAct({ type: 'key', key: 'Backspace' });
+$('#gbUpload').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  if (file.size > 8 * 1024 * 1024) { msg($('#gbMsg'), 'That file is too big (8 MB max).'); return; }
+  const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = rej; fr.readAsDataURL(file); });
+  try { const r = await api('POST', '/api/u/browser/upload', { name: file.name, mime: file.type, data }); showGuest(r.browser); msg($('#gbMsg'), 'File uploaded to the page ✓', true); showResult('Uploaded ✓', file.name + ' was given to the page.', true); }
+  catch (er) { msg($('#gbMsg'), er.message); showResult('Upload failed', er.message, false); }
+  guestFrame();
+};
+$('#gbAskForm').onsubmit = (e) => {
+  e.preventDefault();
+  const btn = $('#gbAskBtn');
+  busy(btn, 'Asking…', async () => {
+    try {
+      const r = await api('POST', '/api/u/browser/ask', { text: $('#gbAskText').value, chat_id: currentChat });
+      $('#gbAskText').value = '';
+      msg($('#gbMsg'), r.note || 'Asked — answer in Chat.', true);
+      showResult('Asked ✓', 'Watch the page above while the assistant works. The answer comes in Chat.', true);
+    } catch (er) { msg($('#gbMsg'), er.message); showResult('Could not ask', er.message, false); }
+  });
+};
+$('#gbStop').onclick = () => guestAct({ type: 'stop_assistant' }).then(() => showResult('Stopped', 'The assistant will not act in your browser again this turn.', true));
 // 1.1.28: the Admin option is shown, but clicking it goes to /admin — you sign in there
 // with the admin code (or username + password). A people's sign-in never opens admin.
 $('#manage').onclick = () => { location.href = '/admin'; };
