@@ -115,7 +115,7 @@ export function remove(id, actor = 'admin') {
   const u = userById(id); if (!u) throw notFound();
   for (const fn of onRemoving) { try { fn(u); } catch {} }   // 1.1.46: e.g. private SimpleSender guests/secrets
   tx(() => {
-    for (const t of ['messages', 'memory', 'reminders', 'usage', 'jobs', 'outbox', 'chats', 'credit_ledger']) run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
+    for (const t of ['messages', 'memory', 'reminders', 'usage', 'jobs', 'outbox', 'chats', 'credit_ledger', 'user_temp_pins']) run(`DELETE FROM ${t} WHERE user_id=?`, u.id);
     try { run('DELETE FROM ss_private_allowlist WHERE owner_id=?', u.id); run('DELETE FROM ss_private_accounts WHERE user_id=?', u.id); run('DELETE FROM ss_unknown_notices WHERE owner_id=?', u.id); run('UPDATE ss_private_allowlist SET guest_user_id=NULL WHERE guest_user_id=?', u.id); } catch {}
     run('DELETE FROM users WHERE id=?', u.id);
   });

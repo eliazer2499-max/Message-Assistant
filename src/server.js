@@ -84,6 +84,8 @@ async function body(req, limit = 64 * 1024) {
 const cookieFlags = () => `Path=/; HttpOnly; SameSite=Strict${isHttps() ? '; Secure' : ''}`;
 function setSession(res, s) { return { 'Set-Cookie': `msa_sid=${s.id}; Max-Age=${Math.floor(auth.SESSION_TTL / 1000)}; ${cookieFlags()}` }; }
 
+// 1.1.52: the login addresses, from the configured public base (never hardcoded)
+const loginUrls = () => ({ main: cfg.publicUrl + '/', me: cfg.publicUrl + '/me', admin: cfg.publicUrl + '/admin' });
 function messagesStatus() {
   const s = CH ? CH.status() : { state: 'not_started' };
   return { ...s, words: STATE_WORDS[s.state] || s.state, outbox_waiting: outboxPending() };
@@ -126,6 +128,7 @@ on('GET', /^\/api\/overview$/, async () => ({
   email: { enabled: portal.emailAllowed(), configured: MAIL.configured(), method: MAIL.method() },
   terms: { version: TERMS.current().version },
   temp: portal.tempStatus(),
+  urls: loginUrls(),   // 1.1.52: Help page + Home login addresses (configured public base)
   monitor: { running: queueStats().running, queued: queueStats().queued,
     active_now: get('SELECT COUNT(*) AS n FROM users WHERE last_seen>=?', now() - 5 * 60000).n },   // 1.1.44 tile
 }));
@@ -140,6 +143,7 @@ on('GET', /^\/api\/users\/(\d+)$/, async (req, { m }) => {
   const u = users.userById(m[1]); if (!u) throw Object.assign(new Error('Not found'), { status: 404 });
   return { user: hideFirst(users.publicUser(u)), brain: aikeys.brainStatus(u.id), today: users.usageOf(u.id), total: users.usageTotals(u.id), limit: users.dailyLimit(u),
     credits: CREDITS.statusFor(u), simplesender_enabled: SS.enabled() && SS.modeAllowsSystem(),
+    temp_pin: portal.userTempPinStatus(u.id),   // 1.1.52: status only, never the PIN
     notes: all('SELECT id, fact, ts FROM memory WHERE user_id=? ORDER BY id DESC', u.id),
     reminders: all('SELECT id, text, due, every_minutes FROM reminders WHERE user_id=? AND active=1 ORDER BY due', u.id) };     // 1.1.0: a person's chat is private: the admin does not read it here
 });
@@ -156,6 +160,12 @@ on('POST', /^\/api\/users\/(\d+)\/credits$/, async (req, { m, b }) => {
     : CREDITS.addCredits(Number(m[1]), b.add, 'admin');
   return { credits: CREDITS.statusFor(users.userById(Number(m[1]))), balance: bal };
 });
+// 1.1.52: admin-set temporary sign-in PIN for ONE person (regular sign-in, no
+// sent OTP). A generated PIN is returned once here; a typed PIN never is.
+on('POST', /^\/api\/users\/(\d+)\/temp-pin$/, async (req, { m, b }) =>
+  portal.setUserTempPin(Number(m[1]), { pin: b.pin || '', generate: !!b.generate, expiry: b.expiry || '24h', one_time: !!b.one_time }, 'admin'));
+on('POST', /^\/api\/users\/(\d+)\/temp-pin\/remove$/, async (req, { m }) =>
+  portal.removeUserTempPin(Number(m[1]), 'admin'));
 on('GET', /^\/api\/integrations$/, async () => ({ google: INTEG.googleSetup(), google_enabled: INTEG.googleEnabled(),
   google_login_enabled: INTEG.googleLoginEnabled(), google_login_ready: INTEG.googleLoginReady(),
   google_login_shown: portal.loginMethods().google, email_allowed: portal.emailAllowed() }));   // 1.1.25; 1.1.31 shown = email on + mail + key
@@ -184,7 +194,7 @@ on('POST', /^\/api\/keys\/(\d+)\/test$/, async (req, { m }) => testKeyById(Numbe
 on('POST', /^\/api\/keys\/(\d+)\/wake$/, async (req, { m }) => ({ key: aikeys.wakeKey(Number(m[1])) }));
 
 // ---------- settings ----------
-on('GET', /^\/api\/settings$/, async () => { const s = allSettings(); const o = {}; for (const k of EDITABLE) o[k] = s[k]; return { settings: o, portal_url: cfg.publicUrl + '/me', admin_phones: users.adminPhones(), admin_username: setting('admin_username') }; });
+on('GET', /^\/api\/settings$/, async () => { const s = allSettings(); const o = {}; for (const k of EDITABLE) o[k] = s[k]; return { settings: o, portal_url: cfg.publicUrl + '/me', urls: loginUrls(), admin_phones: users.adminPhones(), admin_username: setting('admin_username') }; });
 on('POST', /^\/api\/settings$/, async (req, { b }) => {
   // 1.1.8: the on/off toggles (Google connect, own AI keys) post { settings: { … } } — the shape GET returns.
   // This handler only ever read flat keys, so a toggle showed "on/off" in green and saved NOTHING; on the
@@ -343,6 +353,12 @@ U('POST', /^\/api\/u\/email\/remove$/, async (req, { usession }) => portal.remov
 U('POST', /^\/api\/u\/login\/temp$/, async (req, { b }) => {
   const s = portal.loginWithTemp(b.phone, b.password, clientIp(req), req.headers['user-agent']);
   return userLoginReply(req, s, 'temporary password');   // 1.1.28: people's sign-in only, never admin
+}, { open: true });
+// 1.1.52: regular sign-in with the admin-set per-person temporary PIN (no OTP
+// sent). People's session only, never admin — even for the admin's own number.
+U('POST', /^\/api\/u\/login\/user-temp-pin$/, async (req, { b }) => {
+  const s = portal.loginWithUserTempPin(b.phone, b.pin, clientIp(req), req.headers['user-agent']);
+  return userLoginReply(req, s, 'temporary PIN (admin-set)');
 }, { open: true });
 // 1.1.24: connect WhatsApp with the person's own agent token (sealed, never shown back)
 U('GET', /^\/api\/u\/whatsapp$/, async (req, { usession }) => ({ whatsapp: WA.status(usession.user_id) }));
@@ -742,7 +758,7 @@ export function handler() {
       reqBody = b;
       const out = await r.fn(req, { m: url.pathname.match(r.re), b, url, session, sid, usession, usid, ck, rawBody: req.__rawBody || '' });
       // 1.1.44: a good sign-in clears the wrong-try count; admin sign-in from a new IP is noted
-      if (/^\/api\/(login\/(verify|password)|u\/login\/(verify|password|temp|email-password|email-code\/verify))$/.test(url.pathname)) {
+      if (/^\/api\/(login\/(verify|password)|u\/login\/(verify|password|temp|user-temp-pin|email-password|email-code\/verify))$/.test(url.pathname)) {
         SECURITY.clearFails(clientIp(req));
         if (url.pathname.startsWith('/api/login/')) SECURITY.noteAdminSession(clientIp(req), req.headers['user-agent']);
       }
@@ -754,8 +770,8 @@ export function handler() {
     } catch (e) {
       const status = e.status || (e instanceof auth.AuthError ? e.status : 500);
       // 1.1.44: wrong login/PIN/code tries count toward the IP block (default 10 -> 1 hour)
-      if ((status === 401 || status === 403 || status === 429) && /^\/api\/(login\/(verify|password)|u\/login\/(verify|password|temp|email-password|email-code\/verify)|u\/password-reset\/confirm)$/.test(url.pathname)) {
-        try { SECURITY.recordFail(clientIp(req), url.pathname.includes('verify') || url.pathname.includes('confirm') ? 'pin/code' : 'login',
+      if ((status === 401 || status === 403 || status === 429) && /^\/api\/(login\/(verify|password)|u\/login\/(verify|password|temp|user-temp-pin|email-password|email-code\/verify)|u\/password-reset\/confirm)$/.test(url.pathname)) {
+        try { SECURITY.recordFail(clientIp(req), url.pathname.includes('verify') || url.pathname.includes('confirm') || url.pathname.includes('pin') ? 'pin/code' : 'login',
           (reqBody && (reqBody.phone || reqBody.email || reqBody.username)) || ''); } catch {}
       }
       if (status >= 500) log('http', req.method, url.pathname, 'failed:', e.stack || e.message);

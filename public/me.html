@@ -28,6 +28,10 @@
         <p class="muted small" id="pinChooseWords">Receive one-time PIN where?</p>
         <div class="row wrap" id="pinChooseBtns"></div>
       </div>
+      <div id="tmpPinOffer" class="hidden">
+        <p class="muted small">The admin set a temporary PIN for your account — no one-time PIN needs to be sent.</p>
+        <button type="button" id="showUserTempPin">I have a temporary PIN</button>
+      </div>
     </form>
     <div id="loginAlt">
       <button type="button" class="link hidden" id="showPassword">Sign in with my password</button>
@@ -39,6 +43,7 @@
       <label>Your phone number<input id="pPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
       <label>Your password<input id="pPass" type="password" autocomplete="current-password" placeholder="the password you set under Login" required></label>
       <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link hidden" id="showUserTempPinPw">I have a temporary PIN</button>
       <button type="button" class="link" id="passwordBack">Back to sign in</button>
     </form>
     <form id="fEmail" class="hidden">
@@ -89,7 +94,15 @@
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
       <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link hidden" id="showUserTempPinCode">Use my temporary PIN instead</button>
       <button type="button" class="link" id="codeBack">Use another number</button>
+    </form>
+    <form id="fUserTempPin" class="hidden">
+      <p class="muted small"><b>Temporary PIN sign-in.</b> Type the temporary PIN the admin gave you. No one-time PIN is sent.</p>
+      <label>Your phone number<input id="utPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <label>Temporary PIN<input id="utPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="the PIN from the admin" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link" id="userTempPinBack">Back to sign in</button>
     </form>
     <p id="loginMsg" class="msg"></p>
     <p class="adminword"><a class="link small" href="/about">About</a> · <a class="link small" href="/privacy">Privacy Policy</a> · <a class="link small" href="/terms">Terms of Use</a> · <a class="link small" href="/admin">Admin</a></p>
@@ -160,6 +173,7 @@
           <div id="memoryList"><p class="muted small">Loading…</p></div>
         </div>
         <div class="card acc" id="aiCard">
+          <div class="help-slot" data-help="aikeys"></div>
           <div class="acchead"><span class="gmark other" aria-hidden="true">AI</span><div><b>Your AI keys</b><div class="muted small">Your own AI tokens, for your account only</div></div></div>
           <p class="state" id="brainWords" style="font-size:16px"></p>
           <div id="aiList"></div>
@@ -183,12 +197,14 @@
         <p class="muted">Connect your own accounts so the assistant can use them for you — only for you.</p>
         <p id="accMsg" class="msg"></p>
         <div class="card acc" id="accGoogle">
+          <div class="help-slot" data-help="google"></div>
           <div class="acchead"><span class="gmark" aria-hidden="true">G</span><div><b>Google</b><div class="muted small">Calendar, Drive, Contacts, Tasks, YouTube, Sheets and Docs — managed for you</div></div></div>
           <div id="gList"></div>
           <p class="muted small" id="gHelp">Ask things like “what’s on my calendar tomorrow?”, “add a dentist appointment Tuesday 10am”, “find my lease in Drive and send it to me”, or “upload this video to my YouTube”. Every change waits for your YES first. Gmail is not included.</p>
           <button class="primary" id="gConnect" type="button">Connect Google</button>
         </div>
         <div class="card acc" id="waCard">
+          <div class="help-slot" data-help="whatsapp"></div>
           <div class="acchead"><span class="gmark other" aria-hidden="true">WA</span><div><b>WhatsApp</b><div class="muted small">Chat with the assistant on WhatsApp</div></div></div>
           <div id="waState"></div>
           <p class="muted small">In WhatsApp on your phone: <b>Settings → Agents → Create</b> (give it a name). WhatsApp opens a chat with your agent and gives you an API key. Tap <b>View API key</b>, copy the token, and paste it here. Then just talk in that WhatsApp chat — same assistant, same history as your texts and this page. Only you can talk to your agent. WhatsApp Agents is new and still rolling out country by country, so if you don't see <b>Agents</b> in WhatsApp settings yet, it hasn't reached your account yet — try again in a few weeks.</p>
@@ -198,6 +214,7 @@
           <p class="muted small">Your token is stored sealed on the server, used only for your WhatsApp chat, and never shown again — not even to you. Disconnect removes it from this server.</p>
         </div>
         <div class="card acc hidden" id="julietCard">
+          <div class="help-slot" data-help="juliet"></div>
           <div class="acchead"><span class="gmark other" aria-hidden="true">Ju</span><div><b>Juliet</b><div class="muted small">Chat with the assistant inside the Juliet app</div></div></div>
           <div id="julietState"></div>
           <p class="muted small">In the Juliet app: <b>Settings → Agents → Connect your own agent</b>. Juliet gives you an agent key (starts with <b>jul_</b>) for one private chat. Copy it and paste it here — it is <b>tested right away</b>, and a dead key is refused and not saved. Then just talk in that Juliet chat — same assistant, same default chat and history as your texts, WhatsApp and this page. Pictures, voice notes, videos and files go as the files themselves. Only you can talk to your agent.</p>
@@ -214,6 +231,7 @@
           <p class="muted small">Your key and webhook secret are stored sealed on the server, used only for your Juliet chat, and never shown again (only the last 4 characters). Disconnect removes them from this server and stops checking Juliet.</p>
         </div>
         <div class="card acc hidden" id="ssCard">
+          <div class="help-slot" data-help="simplesender"></div>
           <div class="acchead"><span class="gmark other" aria-hidden="true">SS</span><div><b>SimpleSender</b><div class="muted small" id="ssCardSub">Text the assistant on a SimpleSender number</div></div></div>
           <div id="ssGeneralBox" class="hidden">
             <h3>General number</h3>
@@ -280,6 +298,7 @@
         <p class="muted">Your own vault — connect, disconnect and manage your logins, API keys/tokens and payment card here, in one place. Everything is stored <b>sealed</b> on the server; the assistant can use it for you but never shows a secret — not even to you.</p>
         <p id="vaultMsg" class="msg"></p>
         <div class="card acc" id="vaultCard">
+          <div class="help-slot" data-help="vault"></div>
           <div class="acchead"><span class="gmark other" aria-hidden="true">🔒</span><div><b>Secure vault</b><div class="muted small">Your logins &amp; tokens, for any account</div></div></div>
           <p class="muted small">Save a login, an API token or any secret here — Cloudflare, a bank, anything. It is stored <b>sealed</b> on the server. The assistant can use it to sign in and do tasks for you, but it <b>never</b> shows it in a chat — not even to you. Ask things like “sign into my Cloudflare and check my domains”.</p>
           <div id="vList"></div>
@@ -311,6 +330,7 @@
         <div class="gbhead"><h1 class="h1">🌐 Browser</h1><span class="muted small">Your own guest browser · assistant can see + help when you ask</span></div>
         <p id="gbMsg" class="msg"></p>
         <div class="card acc gbcard">
+          <div class="help-slot" data-help="guestbrowser"></div>
           <div id="gbTabs" class="gbtabs" role="tablist" aria-label="Browser tabs"></div>
           <form id="gbAddrForm" class="gbaddr">
             <button type="button" id="gbBack" title="Back" aria-label="Back">←</button>
@@ -376,6 +396,7 @@
           <div id="creditsRecent" class="muted small"></div>
         </div>
         <div class="card acc hidden" id="emailCard">
+          <div class="help-slot" data-help="email"></div>
           <div class="acchead"><span class="gmark other" aria-hidden="true">@</span><div><b>Email</b><div class="muted small">Sign in with email, linked to your number</div></div></div>
           <p class="muted small" id="emailState"></p>
           <label>Your email<input id="myEmail" type="email" autocomplete="email" placeholder="you@example.com"></label>
@@ -426,6 +447,7 @@
   </div>
 </div>
 <script src="/dropdown.js?v=__V__"></script>
+<script src="/help.js?v=__V__"></script>
 <script type="module" src="/me.js?v=__V__"></script>
 </body>
 </html>

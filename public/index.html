@@ -28,6 +28,10 @@
         <p class="muted small" id="pinChooseWords">Receive one-time PIN where?</p>
         <div class="row wrap" id="pinChooseBtns"></div>
       </div>
+      <div id="tmpPinOffer" class="hidden">
+        <p class="muted small">The admin set a temporary PIN for your account — no one-time PIN needs to be sent.</p>
+        <button type="button" id="showUserTempPin">I have a temporary PIN</button>
+      </div>
     </form>
     <div id="loginAlt">
       <button type="button" class="link hidden" id="showUserPassword">Sign in with my password</button>
@@ -39,6 +43,7 @@
       <label>Your phone number<input id="pPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
       <label>Your password<input id="pPass" type="password" autocomplete="current-password" placeholder="the password you set under Login" required></label>
       <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link hidden" id="showUserTempPinPw">I have a temporary PIN</button>
       <button type="button" class="link" id="userPasswordBack">Back to sign in</button>
     </form>
     <form id="fEmail" class="hidden">
@@ -89,7 +94,15 @@
     <form id="fCode" class="hidden">
       <label>6-digit code<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required></label>
       <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link hidden" id="showUserTempPinCode">Use my temporary PIN instead</button>
       <button type="button" class="link" id="codeBack">Use another number</button>
+    </form>
+    <form id="fUserTempPin" class="hidden">
+      <p class="muted small"><b>Temporary PIN sign-in.</b> Type the temporary PIN the admin gave you. No one-time PIN is sent.</p>
+      <label>Your phone number<input id="utPhone" type="tel" autocomplete="tel" placeholder="+1 646 555 0100" required></label>
+      <label>Temporary PIN<input id="utPin" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="the PIN from the admin" required></label>
+      <button class="primary" type="submit">Sign in</button>
+      <button type="button" class="link" id="userTempPinBack">Back to sign in</button>
     </form>
     <div id="adminLogin" class="hidden">
       <!-- 1.1.30 (FLS): choose first — Admin OR User, one form at a time, not both as one -->
@@ -149,8 +162,10 @@
         <button type="button" class="tile" data-tile="terms"><span class="tileicon" aria-hidden="true">📜</span><span class="tiletext"><b>Terms &amp; privacy</b><span class="tiledesc">What everyone must agree to</span></span><i class="tilecount" id="tileTerms"></i></button>
         <button type="button" class="tile" data-tile="updates"><span class="tileicon" aria-hidden="true">⬆️</span><span class="tiletext"><b>Updates</b><span class="tiledesc">Check and install new versions</span></span><i class="tilecount" id="tileUpdates"></i></button>
         <button type="button" class="tile" data-tile="activity"><span class="tileicon" aria-hidden="true">🕘</span><span class="tiletext"><b>Activity</b><span class="tiledesc">What happened, and any problems</span></span><i class="tilecount" id="tileActivity"></i></button>
+        <button type="button" class="tile" data-tile="help"><span class="tileicon" aria-hidden="true">❓</span><span class="tiletext"><b>Help / Integrations</b><span class="tiledesc">Juliet, WhatsApp, SimpleSender, Google… setup steps + login addresses</span></span><i class="tilecount" id="tileHelp"></i></button>
         <button type="button" class="tile" data-tile="settings"><span class="tileicon" aria-hidden="true">⚙️</span><span class="tiletext"><b>Settings</b><span class="tiledesc">All admin settings in one place</span></span><i class="tilecount" id="tileSettings"></i></button>
       </div>
+      <div class="card" id="homeUrls"><h2>Login addresses</h2><p class="muted small">Give people the main sign-in or their user page. Admin is for you only.</p><div class="copyrows" id="homeUrlRows"><p class="muted small">Loading…</p></div></div>
       <div class="card" id="homeConn"></div>
       <div class="card" id="alertsCard"><h2>Alerts <button class="link small" id="clearAlerts">Clear all</button></h2><div id="alerts"></div></div>
       <div class="grid3" id="homeCounts"></div>
@@ -272,6 +287,7 @@
         <div><h2>Settings</h2><p class="muted small">Tap a section — it opens on its own page, with only its own settings. Changes save when you press Save.</p></div>
         </div>
       <p id="setMsg" class="msg"></p>
+      <div class="card" id="setUrls"><h2>Login addresses</h2><div class="copyrows" id="setUrlRows"><p class="muted small">Loading…</p></div></div>
       <p id="setDirty" class="muted small warnline hidden">You have unsaved changes — open any section and press Save.</p>
       <div id="setMenu" class="setmenu" role="navigation" aria-label="Settings menu">
         <button type="button" class="setmenuitem" data-setpage="accountsCard"><span class="tileicon" aria-hidden="true">👥</span><span class="setmenutext"><b>People &amp; accounts</b><span>Who can join, how people sign in, temporary PIN</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
@@ -320,7 +336,7 @@
         <label class="check"><input type="checkbox" data-s="new_accounts_approval"> New accounts need approval</label>
         <p class="muted small">On: a new account (or a first text from a new number) waits until you approve it in People. Off: new people are in right away. People already approved stay approved either way. Saved with the Save button.</p>
         <h3>How people sign in</h3>
-        <p class="muted small">People only see the ways you turn on. At least one must stay on — the page will not let you turn off the last one. The temporary PIN (below) is not on the people's sign-in page: it sits with the admin login at <b>/admin</b>, under <b>Sign in as user</b> — and it only ever signs that person in as themselves. <b>Sign in as admin</b> there is username + password, or the admin code texted to your number above.</p>
+        <p class="muted small">People only see the ways you turn on. At least one must stay on — the page will not let you turn off the last one. The temporary PIN below (any number, a few minutes) is not on the people's sign-in page: it sits with the admin login at <b>/admin</b>, under <b>Sign in as user</b> — and it only ever signs that person in as themselves. To give ONE person a temporary PIN for the regular sign-in page (no one-time PIN sent), set it in <b>People → person → Temporary sign-in PIN</b>. <b>Sign in as admin</b> there is username + password, or the admin code texted to your number above.</p>
         <label class="check"><input type="checkbox" data-s="login_otp_enabled"> One-time PIN — a 6-digit code by text (or on WhatsApp if they connected it)</label>
         <label class="check"><input type="checkbox" data-s="login_password_enabled"> Their own password — each person creates one under Login on their page, then signs in with phone + password</label>
         <label class="check"><input type="checkbox" data-s="login_google_enabled" id="loginGoogle"> Sign in with Google — Google proves who they are; the account stays their phone number (first time, they prove the number once)</label>
@@ -780,6 +796,11 @@
             <p class="muted small center" id="ver"></p>
       <p class="muted small center" id="diagBrowser"></p>
     </section>
+    <section id="v-help" class="view hidden">
+      <div class="pagehead"><div><h2>Help / Integrations</h2><p class="muted small">What each integration is, where its admin switch lives, the exact steps for a user, what working looks like, and what to check when it fails.</p></div></div>
+      <div class="card" id="helpUrls"><h2>Login addresses</h2><p class="muted small">Main sign-in and the user page are for people. Admin is for you only — username + password, or the texted admin code.</p><div class="copyrows" id="helpUrlRows"><p class="muted small">Loading…</p></div></div>
+      <div id="helpList"></div>
+    </section>
   </main>
   <nav id="nav">
     <button data-v="home" class="on"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
@@ -788,6 +809,7 @@
     <button data-v="connect"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><span>Connect</span></button>
     <button data-v="sites"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/></svg><span>Sites</span><b id="sitesBadge" class="badge hidden"></b></button>
     <button data-v="keys"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.3 11.7 8.7-8.7M16.5 6.5l2.5 2.5M14 9l2 2"/></svg><span>AI keys</span></button>
+    <button data-v="help"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.7"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg><span>Help</span></button>
     <button data-v="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
   </nav>
 </div>
@@ -868,6 +890,7 @@
   </div>
 </div>
 <script src="dropdown.js?v=__V__"></script>
+<script src="help.js?v=__V__"></script>
 <script src="app.js?v=__V__"></script>
 </body>
 </html>

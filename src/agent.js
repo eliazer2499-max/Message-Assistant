@@ -140,6 +140,40 @@ export function plainText(s) {
     .replace(/\n{3,}/g, '\n\n').trim();
 }
 
+// 1.1.52 (FLS live screenshot 2026-12-27: "what time is shabbos this week" in
+// web chat answered only "Done ✓ — that is taken care of."). Root cause: the
+// retry guard knew it was a question (starts with "what"), but the final
+// fallback guard only checked for a literal "?" — the message had none, a
+// search tool had run, the retry answer was still empty/bare, so "acted"
+// was true and the completed-action fallback answered a QUESTION. One shared
+// question test now, bare-Done includes the fallback sentence itself (the
+// model can also copy it), and "Done ✓" is only for a turn where an ACTION
+// tool actually completed — searching/reading is not an action taken care of.
+export function isQuestionTurn(text) {
+  const t = String(text || '').trim();
+  return /\?/.test(t)
+    || /^(till when|until when|when|what|where|why|how|who|whom|whose|which|is|are|was|were|do|does|did|can|could|should|would|have|has|will)\b/i.test(t)
+    || /^(please\s+)?(tell|give|show)\s+me\s+(what|when|where|why|how|who|which)\b/i.test(t);
+}
+export function bareDoneReply(text) {
+  const t = plainText(text);
+  return !t || /^done[\s✓✔!.—-]*((that is|it is)\s+taken care of\.?)?$/i.test(t);
+}
+const ACTION_TOOLS = new Set([
+  'reminder_add', 'reminder_cancel', 'memory_save', 'memory_forget',
+  'chat_create', 'chat_rename', 'chat_set_default',
+  'file_write', 'file_delete', 'publish_site', 'unpublish_site',
+  'image_generate', 'video_make', 'send_file', 'send_web_file', 'youtube_audio', 'extract_audio',
+  'order_placed', 'order_cancel', 'checkout_fill_card', 'vault_api',
+  'google_calendar_create', 'google_calendar_update', 'google_calendar_delete',
+  'contacts_add', 'contacts_update', 'docs_create', 'docs_append',
+  'sheets_append', 'sheets_update', 'drive_create_folder', 'drive_delete', 'drive_upload',
+  'tasks_add', 'tasks_complete', 'tasks_delete', 'youtube_upload',
+  'guest_browser_act', 'guest_browser_login', 'guest_browser_fill_card',
+  'browser_click', 'browser_type', 'browser_key', 'browser_select', 'browser_login', 'browser_login_google',
+]);
+export const isActionTool = (name) => ACTION_TOOLS.has(name);
+
 export function systemPrompt(user) {
   const s = userSettings(user.id);
   const tz = s.timezone || setting('timezone') || 'America/New_York';
@@ -207,7 +241,7 @@ export async function runJob(j) {
   const T = { queued_ms: now() - j.created, calls: [], tools: [], start: now() };
   const maxSteps = Math.max(2, Math.min(30, parseInt(setting('max_steps'), 10) || 12));
   const deadline = now() + Math.max(1, Math.min(30, parseInt(setting('job_minutes'), 10) || 6)) * 60000;
-  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel, chatId, ss, julietReplyTo, toolsUsed: [] };   // 1.1.26: tools that message the person (secure vault link) use the same channel
+  const ctx = { userId: u.id, jobId: j.id, browserMs: 0, pics: [], asks: [], files: [], channel, chatId, ss, julietReplyTo, toolsUsed: [], actionsCompleted: [] };   // 1.1.26 channel; 1.1.52 action tools finished without error
   const items = toItems(history(u.id, Math.min(40, Math.max(24, parseInt(setting('history_messages'), 10) || 24)), null, chatId));   // 1.1.37: enough recent conversation to resolve follow-ups in context
   if (!items.length || items[items.length - 1].role !== 'user') items.push({ role: 'user', text: j.text });
   // the job's text is this turn's full wording (history holds the short shown form, e.g. "[Photo]" — the
@@ -261,6 +295,7 @@ export async function runJob(j) {
         for (const c of resp.calls.slice(0, 6)) {
           const t0 = now();
           const result = await execTool(c.name, c.args, ctx); ctx.toolsUsed.push(c.name);
+          if (isActionTool(c.name) && !(result && result.error)) ctx.actionsCompleted.push(c.name);
           T.tools.push({ name: c.name, ms: now() - t0 });
           const see = result && result._see;
           items.push({ role: 'tool', id: c.id, name: c.name, result, ...(see ? { media: see } : {}) });
@@ -272,12 +307,12 @@ export async function runJob(j) {
       // an empty/bare-Done model answer to a real question never reaches the person.
       // Root cause: final was empty (tool round ended with no text) and the fallback
       // below turned empty into 'Done.'. Retry once, tools allowed, then guard below.
-      const bare = !plainText(final) || /^done\.?$/i.test(plainText(final));
-      const isQuestion = /\?/.test(j.text) || /^(till when|until when|when|what|where|why|how|who|which|is|are|can|could|do|does|did)\b/i.test(String(j.text).trim()) || NEEDS_TOOLS.test(j.text);
-      if (bare && isQuestion && !ctx.pics.length && !ctx.files.length && !ctx.asks.length && emptyRetries < 1 && steps < maxSteps - 1 && now() < deadline - 20000) {
+      const bare = bareDoneReply(final);
+      const isQuestion = isQuestionTurn(j.text) || NEEDS_TOOLS.test(j.text);
+      if (bare && !ctx.actionsCompleted.length && !ctx.pics.length && !ctx.files.length && !ctx.asks.length && emptyRetries < 1 && steps < maxSteps - 1 && now() < deadline - 20000) {
         emptyRetries++;
-        audit('assistant', 'brain.empty_reply_retry', `user ${u.id}: empty/bare reply to a question — asking the brain again for a full answer`);
-        items.push({ role: 'user', text: '[Your last answer was empty. Answer my question above in full now, in plain words. Use the tool results already gathered; search first if you still need facts (times, hours, prices). Never reply with just "Done."]' });
+        audit('assistant', 'brain.empty_reply_retry', `user ${u.id}: empty/bare reply${isQuestion ? ' to a question' : ''} — asking the brain again for a full answer`);
+        items.push({ role: 'user', text: '[Your last answer was empty. Answer my message above in full now, in plain words. Use the tool results already gathered; search first if you still need facts (times, hours, prices). Never reply with just "Done."]' });
         fast = false;
         continue;
       }
@@ -337,12 +372,13 @@ export async function runJob(j) {
   if (ctx.confirmationSent) final = '';
   const extras = ctx.pics.length || ctx.asks.length || ctx.files.length || ctx.confirmationSent;
   final = plainText(final);
-  if (!extras && (!final || /^done\.?$/i.test(final))) {
-    // 1.1.40: bare Done/empty only ever fits a completed action with tools; a
-    // question (or no action taken) gets a plain honest answer instead.
-    const acted = ctx.toolsUsed.length > 0 && !/\?/.test(j.text);
-    if (!acted) {
-      audit('assistant', 'brain.empty_reply_replaced', `user ${u.id}: bare/empty reply replaced — a question must get a real answer`);
+  if (!extras && bareDoneReply(final)) {
+    // 1.1.40 + 1.1.52: "Done ✓ — that is taken care of." ONLY when an action
+    // tool actually completed in this turn. A question — with or without a
+    // "?" — whose turn only searched/read (or did nothing) gets a plain
+    // honest answer instead, never the completed-action fallback.
+    if (!ctx.actionsCompleted.length) {
+      audit('assistant', 'brain.empty_reply_replaced', `user ${u.id}: bare/empty reply replaced — ${isQuestionTurn(j.text) ? 'a question must get a real answer' : 'no action was completed'} (tools: ${ctx.toolsUsed.join(',') || 'none'})`);
       final = 'Sorry, I did not get a proper answer to that. Please ask me again and I will answer in full.';
     } else final = 'Done \u2713 — that is taken care of.';
   }

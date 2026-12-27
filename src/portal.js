@@ -124,35 +124,58 @@ async function pickAndSendPin(u, via, gmState, purpose = 'login') {
 }
 export async function requestCode(rawPhone, ip, via = null, gmState = null) {
   if (!enabled()) throw off();
-  if (!otpAllowed()) throw otpOff();
   const phone = normalizePhone(rawPhone);
   if (!phone) throw new AuthError(400, 'Type your phone number with area code, e.g. +1 646 555 0100');
   const t = now();
+  // 1.1.52: does this account have an admin-set temporary PIN? Checked when the
+  // person types their number, so the "I have a temporary PIN" option can show
+  // WITHOUT sending any OTP. Sends nothing; unknown numbers answer tmp_pin:false.
+  if (via === 'tmp-check') {
+    if (count('utmpcheck_ip', ip, t - 3600000) >= 30) throw new AuthError(429, 'Too many tries from here. Try again in an hour.');
+    note('utmpcheck_ip', ip);
+    const u0 = userByPhone(phone);
+    return { tmp_pin: !!(u0 && u0.status === 'approved' && hasActiveUserTempPin(u0.id)), message: '' };
+  }
   if (count('ucode_ip', ip, t - 3600000) >= LIMITS.perIpHour) throw new AuthError(429, 'Too many codes asked from here. Try again in an hour.');
   note('ucode_ip', ip);
   // 1.0.8: the admin signs in here too (his own chats + Manage system), even before he ever texted the assistant
   if (isAdminPhone(phone)) adminUser(phone);
   const u = userByPhone(phone);
-  if (!u || u.status !== 'approved') { audit('anonymous', 'portal.code_unknown', `${phone.slice(0, 4)}… from ${ip}`); return { message: SAME }; }
+  if (!u || u.status !== 'approved') {
+    if (!otpAllowed()) throw otpOff();
+    audit('anonymous', 'portal.code_unknown', `${phone.slice(0, 4)}… from ${ip}`); return { message: SAME };
+  }
+  // 1.1.52: an active per-person temporary PIN is offered alongside the OTP
+  // channels (and instead of them when PIN sign-in is off) — regular sign-in,
+  // no OTP sent. Only ever shown for an account that really has one active.
+  const tmpPin = hasActiveUserTempPin(u.id);
+  if (!otpAllowed()) {
+    if (tmpPin) return { tmp_pin: true, no_channel: true,
+      message: 'PIN sign-in is turned off, but the admin set a temporary PIN for your account — use "I have a temporary PIN" below.' };
+    throw otpOff();
+  }
   const last = get('SELECT created FROM user_codes WHERE user_id=? ORDER BY id DESC LIMIT 1', u.id);
-  if (last && t - last.created < LIMITS.gap) return { message: SAME };                    // same answer; no second code
-  if (count('ucode_phone', phone, t - 3600000) >= LIMITS.perPhoneHour) return { message: SAME };
+  if (last && t - last.created < LIMITS.gap) return { message: SAME, tmp_pin: tmpPin };                    // same answer; no second code
+  if (count('ucode_phone', phone, t - 3600000) >= LIMITS.perPhoneHour) return { message: SAME, tmp_pin: tmpPin };
   // 1.1.49 (FLS): picker shows ONLY connected channels — text only if a text
   // route is connected, WhatsApp/Juliet only if connected, email only if
   // linked. One connected channel = no picker. (As before, the choice itself
   // tells the caller this number is approved; FLS asked for the choice.)
   const channels = otpChannels(u, gmState);
   if (channels.length > 1 && !channels.includes(via))
-    return { message: 'Receive one-time PIN on ' + channels.map(c => OTP_LABELS[c]).join(' or ') + '?', choose: channels };
+    return { message: 'Receive one-time PIN on ' + channels.map(c => OTP_LABELS[c]).join(' or ') + '?', choose: channels, tmp_pin: tmpPin };
   if (!channels.length) {
     audit('system', 'portal.code_no_channel', `#${u.id}: no connected OTP channel (text route down, no WhatsApp/Juliet/email)`);
-    return { message: 'No connected way to send you a PIN right now. Use your password below, or ask the admin to check the connections.', no_channel: true };
+    return { message: tmpPin
+        ? 'No connected way to send you a PIN right now — but the admin set a temporary PIN for your account. Use "I have a temporary PIN" below.'
+        : 'No connected way to send you a PIN right now. Use your password below, or ask the admin to check the connections.',
+      no_channel: true, tmp_pin: tmpPin };
   }
   note('ucode_phone', phone);
   const sent = await pickAndSendPin(u, via, gmState);
   audit('system', 'portal.code_sent', `#${u.id} by ${sent.channel}`);
   // single text channel, no pick made: SAME answer as for an unknown number
-  return { message: sent.channel === 'text' && !via ? SAME : sent.message, channel: sent.channel };
+  return { message: sent.channel === 'text' && !via ? SAME : sent.message, channel: sent.channel, tmp_pin: tmpPin };
 }
 /** 1.0.8: the admin's own person row (approved), made the same way as when he first texts the assistant. */
 export function adminUser(phone) {
@@ -415,6 +438,120 @@ export function loginWithTemp(rawPhone, pw, ip, ua = '') {
   note('temp_ip', ip, 1);
   audit('user#' + u.id, 'login.temp_used', `${phone} from ${ip}`);
   return { ...makeSession(u, ip, ua, 'temporary password'), user: u };
+}
+
+// ---------- 1.1.52: admin-set temporary PIN for ONE person (FLS) ----------
+// "Allow admin to set a tmp pin for a user where he can login regular without
+// the real sent otp." Distinct from the global temporary PIN above (any number,
+// a few minutes, at /admin Sign in as user — unchanged). This one is per
+// person: admin sets it in People → person, the person signs in on the REGULAR
+// sign-in page with phone + this PIN, no OTP is sent, and it opens only their
+// own page — never admin, even for the admin's own number. Only a scrypt hash
+// is stored (constant-time verify, like passwords); the PIN itself is never
+// shown again, logged, or audited. Expiry: 1 hour / 24 hours (default) /
+// 7 days / until removed. Optional one-time use. Wrong tries count toward the
+// IP block in server.js (this path is NOT exempt like the global temp PIN)
+// and 10 wrong tries lock this PIN until the admin sets a new one.
+export const USER_TEMP_PIN_EXPIRIES = { '1h': 3600000, '24h': 24 * 3600000, '7d': 7 * 24 * 3600000, never: null };
+export const USER_TEMP_PIN_MAX_TRIES = 10;
+const userTempPinRow = (userId) => get('SELECT * FROM user_temp_pins WHERE user_id=?', Number(userId)) || null;
+const userTempPinActive = (row) => !!(row && !row.locked && (!row.expires || row.expires > now()));
+export function hasActiveUserTempPin(userId) { return userTempPinActive(userTempPinRow(userId)); }
+/** Admin-facing status: active/expired/locked, expiry, last used — never the PIN. */
+export function userTempPinStatus(userId) {
+  const row = userTempPinRow(userId);
+  if (!row) return { set: false, active: false, expires: null, one_time: false, last_used_at: null, locked: false, failed_tries: 0 };
+  const expired = !!(row.expires && row.expires <= now());
+  return { set: true, active: userTempPinActive(row), expired, locked: !!row.locked,
+    expires: row.expires || null, one_time: !!row.one_time,
+    created: row.created || null, last_used_at: row.last_used_at || null,
+    failed_tries: row.failed_tries || 0 };
+}
+function validateUserTempPin(pin) {
+  const p = String(pin ?? '').trim();
+  if (!/^\d{4,8}$/.test(p)) throw new AuthError(400, 'The temporary PIN must be 4 to 8 digits.');
+  if (/^(\d)\1+$/.test(p)) throw new AuthError(400, 'That PIN is too easy to guess (all the same digit). Pick a different one.');
+  if ('0123456789'.includes(p) || '9876543210'.includes(p))
+    throw new AuthError(400, 'That PIN is too easy to guess (digits in a row). Pick a different one.');
+  return p;
+}
+/** Admin sets/changes one person's temporary PIN. generate=true makes a random
+ *  6-digit PIN and returns it ONCE (to give to the person); a typed PIN is
+ *  never returned or shown again. Setting a new PIN clears any lockout. */
+export function setUserTempPin(userId, { pin = '', generate = false, expiry = '24h', one_time = false } = {}, actor = 'admin') {
+  const u = userById(Number(userId));
+  if (!u) throw new AuthError(404, 'That person was not found.');
+  if (!(expiry in USER_TEMP_PIN_EXPIRIES))
+    throw new AuthError(400, 'Pick how long the temporary PIN works: 1 hour, 24 hours, 7 days, or until removed.');
+  let generated = null;
+  let p;
+  if (generate) {
+    do { p = String(crypto.randomInt(0, 1000000)).padStart(6, '0'); }
+    while (/^(\d)\1+$/.test(p) || '0123456789'.includes(p) || '9876543210'.includes(p));
+    generated = p;
+  } else p = validateUserTempPin(pin);
+  const t = now();
+  const expires = USER_TEMP_PIN_EXPIRIES[expiry] ? t + USER_TEMP_PIN_EXPIRIES[expiry] : null;
+  const had = !!userTempPinRow(u.id);
+  run(`INSERT INTO user_temp_pins(user_id, pin_hash, expires, one_time, created, updated, last_used_at, failed_tries, locked)
+       VALUES(?,?,?,?,?,?,NULL,0,0)
+       ON CONFLICT(user_id) DO UPDATE SET pin_hash=excluded.pin_hash, expires=excluded.expires,
+         one_time=excluded.one_time, updated=excluded.updated, last_used_at=NULL, failed_tries=0, locked=0`,
+    u.id, hashPassword(p), expires, one_time ? 1 : 0, t, t);
+  rememberSecret(p);
+  audit(actor, 'login.user_temp_pin_set',
+    `#${u.id} temporary sign-in PIN ${had ? 'changed' : 'set'} (${expiry === 'never' ? 'until removed' : 'expires in ' + expiry}${one_time ? ', one-time use' : ''})`);
+  return { temp_pin: userTempPinStatus(u.id), ...(generated ? { generated_pin: generated } : {}) };
+}
+export function removeUserTempPin(userId, actor = 'admin') {
+  const u = userById(Number(userId));
+  if (!u) throw new AuthError(404, 'That person was not found.');
+  const r = run('DELETE FROM user_temp_pins WHERE user_id=?', u.id);
+  if (Number(r.changes || 0)) audit(actor, 'login.user_temp_pin_removed', `#${u.id} temporary sign-in PIN removed`);
+  return { temp_pin: userTempPinStatus(u.id) };
+}
+whenRemoved((uid) => { try { run('DELETE FROM user_temp_pins WHERE user_id=?', Number(uid)); } catch {} });
+/** Regular sign-in with phone + the admin-set temporary PIN. No OTP sent.
+ *  Normal user session only — never admin, even for the admin's own number. */
+export function loginWithUserTempPin(rawPhone, pin, ip, ua = '') {
+  if (!enabled()) throw off();
+  const phone = normalizePhone(rawPhone);
+  if (!phone) throw new AuthError(400, 'Type your phone number with area code, e.g. +1 646 555 0100');
+  if (count('utemppin_ip', ip, now() - LIMITS.failsWindow, false) >= LIMITS.failsMax ||
+      count('utemppin_phone', phone, now() - LIMITS.failsWindow, false) >= LIMITS.failsMax)
+    throw new AuthError(429, 'Too many wrong tries. Wait 15 minutes.');
+  const u = userByPhone(phone);
+  const row = u ? userTempPinRow(u.id) : null;
+  const fail = (why, message) => {
+    note('utemppin_ip', ip, 0); note('utemppin_phone', phone, 0);
+    audit('anonymous', 'login.user_temp_pin_failed', `${phone} from ${ip} (${why})`);
+    throw new AuthError(401, message);
+  };
+  if (!u || u.status !== 'approved' || !row)
+    fail('no temporary PIN for this account', 'That temporary PIN is not right, or it expired — try again, or sign in with a one-time PIN.');
+  if (row.locked)
+    fail('locked after too many wrong tries', 'This temporary PIN is locked after too many wrong tries. Ask the admin to set a new one, or sign in with a one-time PIN.');
+  if (row.expires && row.expires <= now())
+    fail('expired', 'That temporary PIN expired. Ask the admin to set a new one, or sign in with a one-time PIN.');
+  const p = String(pin ?? '').trim();
+  if (!/^\d{4,8}$/.test(p) || !verifyPassword(p, row.pin_hash)) {
+    const tries = (row.failed_tries || 0) + 1;
+    const lock = tries >= USER_TEMP_PIN_MAX_TRIES;
+    run('UPDATE user_temp_pins SET failed_tries=?, locked=? WHERE user_id=?', tries, lock ? 1 : 0, u.id);
+    if (lock) audit('system', 'login.user_temp_pin_locked', `#${u.id} temporary sign-in PIN locked after ${tries} wrong tries`);
+    fail(lock ? 'wrong PIN, now locked' : 'wrong PIN',
+      lock ? 'That temporary PIN is not right, and it is now locked after too many wrong tries. Ask the admin to set a new one.'
+           : 'That temporary PIN is not right — try again.');
+  }
+  note('utemppin_ip', ip, 1);
+  if (row.one_time) {
+    run('DELETE FROM user_temp_pins WHERE user_id=?', u.id);
+    audit('user#' + u.id, 'login.user_temp_pin_used', `${phone} from ${ip} (one-time PIN, now removed)`);
+  } else {
+    run('UPDATE user_temp_pins SET last_used_at=?, failed_tries=0 WHERE user_id=?', now(), u.id);
+    audit('user#' + u.id, 'login.user_temp_pin_used', `${phone} from ${ip}`);
+  }
+  return { ...makeSession(u, ip, ua, 'temporary PIN (admin-set)'), user: u };
 }
 
 // ---------- 1.1.25: the person's own login password ----------

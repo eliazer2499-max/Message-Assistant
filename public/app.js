@@ -123,16 +123,54 @@ function showPinChoose(boxId, wordsId, btnsId, channels, message, onPick) {
 }
 async function askPin(via) {
   const r = await POST('/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
+  showTmpPinOffer(!!r.tmp_pin);   // 1.1.52: alongside the OTP channels, only when active for this account
   if (r.choose) { showPinChoose('#pinChoose', '#pinChooseWords', '#pinChooseBtns', r.choose, r.message, askPin); msg($('#loginMsg'), r.message, true); return; }
   $('#pinChoose').classList.add('hidden');
   msg($('#loginMsg'), r.hint || r.message, !r.hint && !r.no_channel);
   if (r.no_channel) return;
   $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
 }
+// 1.1.52: admin-set temporary PIN for one person — regular sign-in, no OTP sent.
+// The option appears ONLY when that account has one active (checked when the
+// number is typed, and again from the PIN request answer). Unknown numbers and
+// accounts without one see exactly the sign-in page as before.
+function showTmpPinOffer(on) {
+  for (const id of ['#tmpPinOffer', '#showUserTempPinPw', '#showUserTempPinCode']) {
+    const n = $(id); if (n) n.classList.toggle('hidden', !on);
+  }
+}
+let tmpPinCheckTimer = null;
+function checkTmpPin(phone) {
+  clearTimeout(tmpPinCheckTimer);
+  if (String(phone || '').replace(/\D/g, '').length < 7) { showTmpPinOffer(false); return; }
+  tmpPinCheckTimer = setTimeout(async () => {
+    try { const r = await POST('/api/u/login/code', { phone, via: 'tmp-check' }); showTmpPinOffer(!!r.tmp_pin); }
+    catch { showTmpPinOffer(false); }
+  }, 400);
+}
+for (const id of ['#lPhone', '#pPhone']) {
+  const n = $(id); if (!n) continue;
+  n.addEventListener('input', () => checkTmpPin(n.value));
+  n.addEventListener('change', () => checkTmpPin(n.value));
+}
+function openUserTempPin(fromSel) {
+  $('#utPhone').value = $(fromSel).value || $('#lPhone').value;
+  loginForm('#fUserTempPin'); $('#utPin').focus();
+}
+$('#showUserTempPin').onclick = () => openUserTempPin('#lPhone');
+$('#showUserTempPinPw').onclick = () => openUserTempPin('#pPhone');
+$('#showUserTempPinCode').onclick = () => openUserTempPin('#lPhone');
+$('#userTempPinBack').onclick = () => loginForm(mainLoginForm());
+$('#fUserTempPin').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await POST('/api/u/login/user-temp-pin', { phone: $('#utPhone').value, pin: $('#utPin').value }); $('#utPin').value = ''; location.href = '/me'; }
+  catch (er) { loginError(er, '#utPin'); }
+};
 $('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { loginError(er); } };
 // 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
-// 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
-const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fUserPassword', '#fGoogleLink', '#fEmail', '#fEmailCode'];   // 1.1.31: email forms
+// 1.1.28: the GLOBAL temporary PIN is not here — it sits with the admin login at /admin ("Sign in as user").
+// 1.1.52: a per-person admin-set temporary PIN IS offered here, only when active for that account.
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fUserPassword', '#fGoogleLink', '#fEmail', '#fEmailCode', '#fUserTempPin'];   // 1.1.31 email forms; 1.1.52 temporary PIN
 const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
   $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fUserPassword' || id === '#fEmail'));
   if ($('#showEmail')) $('#showEmail').classList.toggle('hidden', !(LOGIN && LOGIN.email) || id === '#fEmail');
@@ -308,6 +346,7 @@ function go(v) {
   if (v === 'home') { refreshOverview(); loadBulkRecent(); } if (v === 'analytics') loadAnalytics(); if (v === 'people') loadPeople(); if (v === 'keys') loadKeys(); if (v === 'settings') { showSettingsMenu(); loadSettings(); } if (v === 'sites') loadSites();
   if (v === 'monitor') { loadMonitor(); if (!monitorPaused) monitorTimer = setInterval(loadMonitor, 3000); }
   if (v === 'connect') { loadConnect(); screenTimer = setInterval(loadConnect, 1500); }
+  if (v === 'help') loadHelp();
 }
 const STATE_CLASS = { connected: 'ok', phone_offline: 'warn', pairing: 'warn', signed_out: 'warn', signin_blocked: 'bad', error: 'bad', other_tab: 'warn' };
 
@@ -322,6 +361,7 @@ async function refreshOverview() {
   if (down) $('#banner').textContent = `Google Messages: ${m.words}. Texts wait until it is fixed (Connect tab).${m.outbox_waiting ? ' ' + m.outbox_waiting + ' waiting.' : ''}`;
   sitesBadge(o.sites ? o.sites.waiting : 0);
   fillTiles(o);   // 1.1.28: dashboard tile counts
+  if (o.urls) renderLoginUrls(o.urls);   // 1.1.52 login addresses on Home/Help
   if (VIEW !== 'home') { badge(o.people.pending); return; }
   $('#homeConn').innerHTML = `<h2>Google Messages</h2><p class="state ${cls}">${esc(m.words)}</p><p class="muted small">since ${ago(m.since)}${m.detail ? ' · ' + esc(m.detail) : ''}${m.outbox_waiting ? ' · ' + m.outbox_waiting + ' text(s) waiting to go out' : ''}</p>${down ? '<button class="primary" id="toConnect">Open Connect</button>' : ''}`;
   const tc = $('#toConnect'); if (tc) tc.onclick = () => go('connect');
@@ -387,6 +427,20 @@ async function openUser(id) {
       </select></label>
     <button id="uSave" class="primary">Save</button>
     <p id="uSaveMsg" class="msg"></p>
+    <h2>Temporary sign-in PIN</h2>
+    <p class="muted small">Set a temporary PIN for ${esc(u.label)} only: they sign in on the regular sign-in page with their phone number + this PIN — no one-time PIN is sent. It opens only their own page, never admin. The PIN is never shown again after you set it.</p>
+    <p class="state" id="uTempPinState"></p>
+    <label>PIN (4–8 digits)<input id="uTempPin" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="type a PIN, or press Generate PIN"></label>
+    <label>Works for
+      <select id="uTempPinExpiry">
+        <option value="1h">1 hour</option>
+        <option value="24h" selected>24 hours</option>
+        <option value="7d">7 days</option>
+        <option value="never">Until removed</option>
+      </select></label>
+    <label class="check"><input type="checkbox" id="uTempPinOneTime"> One-time use — stops working after one sign-in</label>
+    <div class="row wrap"><button id="uTempPinSet" class="primary" type="button">Set PIN</button><button id="uTempPinGen" type="button">Generate PIN</button><button id="uTempPinRemove" type="button" class="hidden">Remove PIN</button></div>
+    <p id="uTempPinMsg" class="msg"></p>
     ${d.simplesender_enabled ? `<h2>Credits (SimpleSender)</h2>
     <p class="muted small" id="uCreditsWords"></p>
     <div class="row wrap"><label class="inline">Add credits<input id="uCreditAdd" inputmode="decimal" placeholder="e.g. 100"></label><button id="uCreditAddBtn" type="button">Add</button>
@@ -411,6 +465,44 @@ async function openUser(id) {
     catch (er) { $('#uSaveMsg').textContent = er.message; $('#uSaveMsg').className = 'msg err'; }
   };
   $$('[data-note]').forEach(b => b.onclick = async () => { await POST(`/api/users/${id}/notes/${b.dataset.note}/delete`); openUser(id); });
+  // 1.1.52: per-person temporary sign-in PIN (status only — PIN never shown again)
+  const showTempPin = (st) => {
+    const words = !st || !st.set ? 'No temporary PIN is set for this person.'
+      : st.locked ? 'Temporary PIN is LOCKED after too many wrong tries — set a new one below.'
+      : st.expired ? 'Temporary PIN expired' + (st.expires ? ' on ' + when(st.expires) : '') + ' — set a new one below.'
+      : 'Temporary PIN is ON' + (st.expires ? ' — expires ' + when(st.expires) : ' — until you remove it')
+        + (st.one_time ? ' · one-time use' : '')
+        + (st.last_used_at ? ' · last used ' + when(st.last_used_at) : ' · not used yet') + '.';
+    $('#uTempPinState').textContent = words;
+    $('#uTempPinRemove').classList.toggle('hidden', !(st && st.set));
+    $('#uTempPinSet').textContent = st && st.set ? 'Change PIN' : 'Set PIN';
+  };
+  showTempPin(d.temp_pin);
+  const tempPinGo = (btn, body, done) => busy(btn, 'Saving\u2026', async () => {
+    try {
+      const r = await POST(`/api/users/${id}/temp-pin`, body);
+      $('#uTempPin').value = ''; showTempPin(r.temp_pin); done(r);
+    } catch (er) { $('#uTempPinMsg').textContent = er.message; $('#uTempPinMsg').className = 'msg err'; showResult('Could not set the PIN', er.message, false); }
+  });
+  $('#uTempPinSet').onclick = (e) => tempPinGo(e.currentTarget,
+    { pin: $('#uTempPin').value, expiry: $('#uTempPinExpiry').value, one_time: $('#uTempPinOneTime').checked },
+    () => { $('#uTempPinMsg').textContent = 'Set \u2713 Give the PIN to ' + u.label + ' now — it will not be shown again.'; $('#uTempPinMsg').className = 'msg ok';
+      showResult('Temporary PIN set \u2713', u.label + ' can now sign in on the regular sign-in page with their phone number + this PIN. No one-time PIN will be sent. The PIN will not be shown again.', true); });
+  $('#uTempPinGen').onclick = (e) => tempPinGo(e.currentTarget,
+    { generate: true, expiry: $('#uTempPinExpiry').value, one_time: $('#uTempPinOneTime').checked },
+    (r) => { $('#uTempPinMsg').textContent = 'Generated \u2713 Give the PIN to ' + u.label + ' now — it will not be shown again.'; $('#uTempPinMsg').className = 'msg ok';
+      showResult('Temporary PIN: ' + r.generated_pin, 'Give this PIN to ' + u.label + ' now — it will not be shown again. They sign in on the regular sign-in page with their phone number + this PIN; no one-time PIN is sent.', true); });
+  $('#uTempPinRemove').onclick = (e) => {
+    if (!confirm('Remove the temporary PIN for ' + u.label + '? It stops working at once.')) return;
+    busy(e.currentTarget, 'Removing\u2026', async () => {
+      try {
+        const r = await POST(`/api/users/${id}/temp-pin/remove`);
+        showTempPin(r.temp_pin);
+        $('#uTempPinMsg').textContent = 'Removed. The temporary PIN no longer works.'; $('#uTempPinMsg').className = 'msg ok';
+        showResult('Temporary PIN removed', 'The temporary PIN for ' + u.label + ' no longer works.', true);
+      } catch (er) { $('#uTempPinMsg').textContent = er.message; $('#uTempPinMsg').className = 'msg err'; showResult('Could not remove the PIN', er.message, false); }
+    });
+  };
   // 1.1.31: credits in per-person Settings
   const showCredits = (c) => {
     if (!c || !$('#uCreditsWords')) return;
@@ -810,7 +902,7 @@ async function loadSettings() {
   try {
     const d = await GET('/api/settings');
     $$('#v-settings [data-s]').forEach(i => { const v = d.settings[i.dataset.s] ?? ''; if (i.type === 'checkbox') i.checked = v === '1'; else { i.value = v; if (i.tagName === 'SELECT' && !i.value) i.selectedIndex = 0; } });
-    $('#adminPhones').value = d.admin_phones.join(', '); if (d.portal_url) $('#portalUrl').textContent = d.portal_url; $('#pwUser').value = d.admin_username || 'admin';
+    $('#adminPhones').value = d.admin_phones.join(', '); if (d.portal_url) $('#portalUrl').textContent = d.portal_url; if (d.urls) renderLoginUrls(d.urls); $('#pwUser').value = d.admin_username || 'admin';
   } catch (er) { msg($('#setMsg'), er.message); }
   try {
     const a = await GET('/api/activity');
@@ -1383,6 +1475,32 @@ function openBulk() {
   loadBulkRecent();
   openModal('#bulkCard', '#bulkText');
 }
+// 1.1.52: Help / Integrations guide + login addresses with Copy buttons.
+let LOGIN_URLS = null;
+function renderLoginUrls(urls) {
+  LOGIN_URLS = urls;
+  const rows = [['Main sign-in (for people)', urls.main], ['User page /me', urls.me], ['Admin /admin (you only)', urls.admin]]
+    .map(([label, url]) => `<div class="copyrow"><span>${esc(label)}</span><code>${esc(url)}</code><button type="button" class="small" data-copy-url="${esc(url)}">Copy</button></div>`).join('');
+  for (const id of ['#homeUrlRows', '#setUrlRows', '#helpUrlRows']) { const n = $(id); if (n) n.innerHTML = rows; }
+}
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest && e.target.closest('[data-copy-url]');
+  if (!btn) return;
+  const text = btn.dataset.copyUrl; const was = btn.textContent;
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); if (!ok) throw new Error('copy refused'); }
+    btn.textContent = 'Copied \u2713';
+    showResult('Copied \u2713', text, true);
+  } catch { btn.textContent = 'Copy failed'; showResult('Could not copy', 'Copy this address by hand:\n' + text, false); }
+  setTimeout(() => { btn.textContent = was; }, 1800);
+});
+async function loadHelp() {
+  if (window.maRenderHelpPage) window.maRenderHelpPage($('#helpList'));
+  if (LOGIN_URLS) renderLoginUrls(LOGIN_URLS);
+  try { const o = await GET('/api/overview'); if (o.urls) renderLoginUrls(o.urls); } catch {}
+}
 const TILE_ACTIONS = {
   alert: openBulk,
   people: () => go('people'),
@@ -1399,6 +1517,7 @@ const TILE_ACTIONS = {
   terms: () => openSettingsSection('termsCard'),
   updates: () => openSettingsSection('updCard'),
   activity: () => openSettingsSection('activityCard'),
+  help: () => go('help'),
   settings: () => go('settings'),
 };
 $$('#dashTiles .tile').forEach(t => t.onclick = () => { const fn = TILE_ACTIONS[t.dataset.tile]; if (fn) fn(); });

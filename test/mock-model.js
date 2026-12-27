@@ -11,6 +11,11 @@ export default async function mock({ system, items, tools, noTools }) {
   if (last.role === 'tool') {
     // 1.0.2 sites: a well-behaved answer after publish_site / site_screenshot (or a chatty one that repeats the YES)
     const lu = [...items].reverse().find(i => i.role === 'user');
+    // 1.1.52 Done-guard regression: shabbos question reads a tool, then final is
+    // empty (plain) or bare Done (Jerusalem variant) — never a real answer.
+    if (last.name === 'current_time' && /what time is shabbos/i.test(lu?.text || ''))
+      return { text: /jerusalem/i.test(lu.text) ? 'Done.' : '', calls: [] };
+    if (last.name === 'memory_save' && /empty-done/i.test(lu?.text || '')) return { text: '', calls: [] };
     if (last.name === 'publish_site' && !last.result.error) return { text: /chatty/.test(lu?.text || '') ? 'Done! I sent you the request, reply YES to publish it.' : '', calls: [] };
     if (last.name === 'site_screenshot' && !last.result.error) return { text: 'Here is how it looks on a phone.', calls: [] };
     if (last.name === 'file_write' && /paste/.test(lu?.text || '')) return { text: 'Made it:\n```html\n<!doctype html><html><body><h1>Hi</h1></body></html>\n```', calls: [] };
@@ -21,6 +26,15 @@ export default async function mock({ system, items, tools, noTools }) {
   const lastUser = [...items].reverse().find(i => i.role === 'user');
   const id = 'call-' + (++n);
   let m;
+  // 1.1.52: shabbos question -> search first; on the empty-reply retry, answer
+  // with real times (plain) or bare Done again (Jerusalem variant).
+  if (/what time is shabbos/i.test(t) || (/last answer was empty/i.test(t) && /shabbos/i.test(JSON.stringify(items)))) {
+    if (/last answer was empty/i.test(t))
+      return { text: /jerusalem/i.test(JSON.stringify(items)) ? 'Done ✓ — that is taken care of.'
+        : 'Shabbos this week: candle lighting Friday 4:12 PM, Shabbos ends Saturday 5:28 PM.', calls: [] };
+    if (!noTools) return { text: '', calls: [{ id, name: 'current_time', args: {} }] };   // read-only tool (deterministic; real web_search is network-flaky in tests)
+    return { text: '', calls: [] };
+  }
   if (!noTools && (m = /^remember (.+)/i.exec(t))) return { text: '', calls: [{ id, name: 'memory_save', args: { fact: m[1] } }] };
   if (!noTools && /what do you remember/i.test(t)) return { text: '', calls: [{ id, name: 'memory_recall', args: {} }] };
   if (!noTools && (m = /^remind me (.+)/i.exec(t))) return { text: '', calls: [{ id, name: 'reminder_add', args: { text: m[1], when: new Date(Date.now() + 3600000).toISOString() } }] };

@@ -215,8 +215,15 @@ export function openDb(file) {
   db.exec(`CREATE TABLE IF NOT EXISTS ss_unknown_notices (owner_id INTEGER NOT NULL, phone TEXT NOT NULL,
     last_notice_at INTEGER DEFAULT 0, notices INTEGER DEFAULT 0, PRIMARY KEY(owner_id, phone))`);
   add('ss_private_accounts', 'who_can_text', "TEXT DEFAULT 'list'");   // 1.1.49: owner choice anyone | list (default list = as before)
+  // 1.1.52: admin-set temporary sign-in PIN per person (regular sign-in without
+  // a sent OTP). Only a scrypt hash is stored — never the PIN itself. expires
+  // NULL = until the admin removes it; locked = too many wrong tries.
+  db.exec(`CREATE TABLE IF NOT EXISTS user_temp_pins (user_id INTEGER PRIMARY KEY,
+    pin_hash TEXT NOT NULL, expires INTEGER, one_time INTEGER DEFAULT 0,
+    created INTEGER, updated INTEGER, last_used_at INTEGER,
+    failed_tries INTEGER DEFAULT 0, locked INTEGER DEFAULT 0)`);
   add('user_codes', 'purpose', "TEXT DEFAULT 'login'"); add('user_codes', 'email', 'TEXT');
-  if (get('PRAGMA user_version').user_version < 7) db.exec('PRAGMA user_version=7');
+  if (get('PRAGMA user_version').user_version < 8) db.exec('PRAGMA user_version=8');
   return db;
 }
 

@@ -37,12 +37,13 @@ async function rawPost(path, body) {
   return { status: r.status, data: await r.json().catch(() => null), cookies };
 }
 
-test('no temp PIN on main sign-in; /admin shows sign in as user or admin; /admin/ redirects', async () => {
+test('no global temp PIN on main sign-in; /admin shows sign in as user or admin; /admin/ redirects', async () => {
   for (const path of ['/', '/me']) {
     const html = await (await fetch(base + path)).text();
     assert.match(html, /href="\/admin"/, path + ': Admin word links to /admin');
     const mainPart = html.slice(html.indexOf('id="login"'), html.indexOf('id="adminLogin"') > 0 ? html.indexOf('id="adminLogin"') : html.indexOf('id="loginMsg"'));
-    assert.doesNotMatch(mainPart, /[Tt]emporary/, path + ': main sign-in has no temporary PIN option');
+    assert.doesNotMatch(mainPart, /id="fUserTemp"/, path + ': global temporary PIN not on main sign-in');
+    assert.match(mainPart, /id="tmpPinOffer" class="hidden"/, path + ': 1.1.52 per-person offer hidden until active for that account');
   }
   const r = await fetch(base + '/admin');
   assert.equal(r.status, 200);
@@ -208,7 +209,7 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p2.waitForSelector('#v-home:not(.hidden)');
       // dashboard tiles render with counts; Alert tile opens the send-alert screen
       await p2.waitForFunction(() => document.querySelector('#tilePeople').textContent.length > 0);
-      assert.equal(await p2.locator('#dashTiles .tile').count(), 16, '1.1.44: + Usage monitor tile');
+      assert.equal(await p2.locator('#dashTiles .tile').count(), 17, '1.1.52: + Help / Integrations tile');
       assert.equal(await p2.evaluate(() => document.querySelector('#bulkCard').classList.contains('hidden')), true, 'bulk starts closed');
       await p2.evaluate(() => document.querySelector('[data-tile="alert"]').scrollIntoView({ block: 'center' }));
       await sleep(300);

@@ -40,14 +40,15 @@ async function rawPost(path, body) {
   return { status: r.status, data: await r.json().catch(() => null), cookies };
 }
 
-test('home page: small Admin word, no Admin tab; main sign-in has no temp PIN; /admin shows sign in as user or admin', async () => {
+test('home page: small Admin word, no Admin tab; main sign-in has no global temp PIN; /admin shows sign in as user or admin', async () => {
   const html = await (await fetch(base + '/')).text();
   assert.match(html, /class="adminword">.*<a class="link small" id="adminWord" href="\/admin">Admin<\/a>/);   // 1.1.28 (1.1.41: Privacy/Terms links beside it)
   assert.doesNotMatch(html, /id="loginTabs"/);
   assert.ok(html.indexOf('id="adminWord"') > html.indexOf('id="loginHelp"'), 'Admin word is at the bottom of the card');
   assert.match(html, /id="adminLogin" class="hidden"/);
   const mainPart = html.slice(html.indexOf('id="login"'), html.indexOf('id="adminLogin"'));
-  assert.doesNotMatch(mainPart, /[Tt]emporary/, 'main sign-in has no temporary PIN option');
+  assert.doesNotMatch(mainPart, /id="fUserTemp"/, 'global temporary PIN is not on main sign-in (only at /admin)');
+  assert.match(mainPart, /id="tmpPinOffer" class="hidden"/, '1.1.52 per-person temporary PIN offer starts hidden, shown only for accounts that have one');
   const adminPart = html.slice(html.indexOf('id="adminLogin"'), html.indexOf('id="loginMsg"'));
   assert.match(adminPart, /Sign in as user/);
   assert.match(adminPart, /id="fUserTemp"/, 'temp PIN under Sign in as user');

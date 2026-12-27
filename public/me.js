@@ -15,7 +15,8 @@ async function api(method, path, body) {
   return data;
 }
 function showLogin(text) { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(timer); timer = null; if (text) msg($('#loginMsg'), text); }
-function showApp() { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff', '#vault': 'vault', '#browser': 'browser' }[location.hash] || 'chats'); }
+function showApp() {
+  if (window.maFillHelpSlots) window.maFillHelpSlots(false); $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff', '#vault': 'vault', '#browser': 'browser' }[location.hash] || 'chats'); }
 // 1.0.8: who is signed in, access end, Manage system (admin), Connected accounts
 const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 function fillMe() {
@@ -483,16 +484,53 @@ function showPinChoose(boxId, wordsId, btnsId, channels, message, onPick) {
 }
 async function askPin(via) {
   const r = await api('POST', '/api/u/login/code', { phone: $('#lPhone').value, ...(via ? { via } : {}) });
+  showTmpPinOffer(!!r.tmp_pin);   // 1.1.52: alongside the OTP channels, only when active for this account
   if (r.choose) { showPinChoose('#pinChoose', '#pinChooseWords', '#pinChooseBtns', r.choose, r.message, askPin); msg($('#loginMsg'), r.message, true); return; }
   $('#pinChoose').classList.add('hidden');
   msg($('#loginMsg'), r.message, !r.no_channel);
   if (r.no_channel) return;
   $('#fPhone').classList.add('hidden'); $('#loginAlt').classList.add('hidden'); $('#fCode').classList.remove('hidden'); $('#lCode').focus();
 }
+// 1.1.52: admin-set temporary PIN for one person — regular sign-in, no OTP sent.
+// Shown ONLY when that account has one active (checked when the number is
+// typed, and again from the PIN request answer); otherwise unchanged.
+function showTmpPinOffer(on) {
+  for (const id of ['#tmpPinOffer', '#showUserTempPinPw', '#showUserTempPinCode']) {
+    const n = $(id); if (n) n.classList.toggle('hidden', !on);
+  }
+}
+let tmpPinCheckTimer = null;
+function checkTmpPin(phone) {
+  clearTimeout(tmpPinCheckTimer);
+  if (String(phone || '').replace(/\D/g, '').length < 7) { showTmpPinOffer(false); return; }
+  tmpPinCheckTimer = setTimeout(async () => {
+    try { const r = await api('POST', '/api/u/login/code', { phone, via: 'tmp-check' }); showTmpPinOffer(!!r.tmp_pin); }
+    catch { showTmpPinOffer(false); }
+  }, 400);
+}
+for (const id of ['#lPhone', '#pPhone']) {
+  const n = $(id); if (!n) continue;
+  n.addEventListener('input', () => checkTmpPin(n.value));
+  n.addEventListener('change', () => checkTmpPin(n.value));
+}
+function openUserTempPin(fromSel) {
+  $('#utPhone').value = $(fromSel).value || $('#lPhone').value;
+  loginForm('#fUserTempPin'); $('#utPin').focus();
+}
+$('#showUserTempPin').onclick = () => openUserTempPin('#lPhone');
+$('#showUserTempPinPw').onclick = () => openUserTempPin('#pPhone');
+$('#showUserTempPinCode').onclick = () => openUserTempPin('#lPhone');
+$('#userTempPinBack').onclick = () => loginForm(mainLoginForm());
+$('#fUserTempPin').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api('POST', '/api/u/login/user-temp-pin', { phone: $('#utPhone').value, pin: $('#utPin').value }); $('#utPin').value = '';
+    ME = await api('GET', '/api/u/me'); showApp(); }
+  catch (er) { loginError(er, '#utPin'); }
+};
 $('#fPhone').onsubmit = async (e) => { e.preventDefault(); try { await askPin(); } catch (er) { loginError(er); } };
 // 1.1.25: only the sign-in ways the admin allows are shown (PIN / own password / Google).
-// 1.1.28: no temporary PIN here — it sits with the admin login at /admin ("Sign in as user").
-const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fPassword', '#fGoogleLink', '#fEmail', '#fEmailCode'];   // 1.1.31
+// 1.1.28: the GLOBAL temporary PIN is not here — it sits at /admin ("Sign in as user"). 1.1.52: a per-person one is, when active.
+const LOGIN_FORMS = ['#fPhone', '#fCode', '#fCreate', '#fCreateVerify', '#fPassword', '#fGoogleLink', '#fEmail', '#fEmailCode', '#fUserTempPin'];   // 1.1.31; 1.1.52 temporary PIN
 const loginForm = (id) => { for (const f of LOGIN_FORMS) $(f).classList.toggle('hidden', f !== id);
   $('#loginAlt').classList.toggle('hidden', !(id === '#fPhone' || id === '#fPassword' || id === '#fEmail'));
   $('#showEmail').classList.toggle('hidden', !LOGIN.email || id === '#fEmail');   // 1.1.31: no link to the form already open
