@@ -7,6 +7,7 @@ import { userById, addMessage } from '../users.js';
 import { enqueueText } from '../outbox.js';
 import { sendPicture } from '../siteflow.js';
 import { generateImage, imageEnabled, videoEnabled, startJob, jobStage, finishJob } from '../generate.js';
+import { yiddishEnabled, speakYiddish } from '../yiddishvoice.js'; // 1.1.53 Avremi Yiddish voice
 import { makeVideo } from '../canvas.js';
 import { scenesMode, readyProviders, estimatePlan, maxClips, confirmBeforeSpend, money, noKeyWords, freeOnly,
   requestSpendConfirmation, spendQuestion } from '../realvideo.js';   // 1.1.46 real motion scenes
@@ -54,6 +55,29 @@ const S = (description, extra = {}) => ({ type: 'string', description, ...extra 
 const slug = (s) => String(s || 'made').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'made';
 
 export const GEN_TOOLS = [
+  { name: 'yiddish_speak', gen: 'yiddish',
+    description: 'READ YIDDISH ALOUD as a voice-note recording (free/local Avremi Yiddish voice on this server, no key, $0). Use when they ask for a Yiddish recording / "read this in Yiddish" / a Yiddish voice note, or they write in Yiddish and ask for the answer as a voice note (or their saved preference is voice replies and the answer is Yiddish). CRITICAL pronunciation prep, done by YOU before calling: rewrite the text with full nekudos/vowels on every word and spell loshn-koydesh (Hebrew/Aramaic-origin) words and abbreviations phonetically as they are pronounced, expanding abbreviations — e.g. מעמד -> מאַאַמאַד, תורה ותפילה -> טוירע אוטפֿילע, כ"ק מרן אדמו"ר שליט"א -> קוואָד קדושאַס מאַרן אַדמויר שליטאַ, תפילות השל"ה -> טפֿילויס האַשלאַ, ער"ח סיון -> ערעוו רויש חוידעש סיוון, הרה"ג ר\' -> האַראַוו האַגאָען רעב, ארה"ק -> ערעץ האַקוידעש, פרשת במדבר -> פּאַרשאַס בּעמידבּאַר. Unpointed Hasidic spelling drops vowels and the voice mangles it. Keep the meaning and words EXACTLY — only spelling-for-pronunciation changes. Numbers/dates written as spoken Yiddish words. The recording is sent as the file itself and saved in My Stuff; in your message name the route: Yiddish voice (Avremi, free/local). If the tool says it is downloading for the first time, tell them plainly to ask again in a few minutes and offer the text meanwhile — never fake a recording.',
+    params: {
+      text: S('The Yiddish text to read, REWRITTEN by you with full nekudos/vowels and phonetic loshn-koydesh/abbreviations (see tool description). Same words/meaning exactly.'),
+      speed: { type: 'number', description: 'Speaking speed: 1 normal (default), 0.8 slower, 1.2 faster. Only if they asked.' },
+      name: S('Short file name, e.g. "yiddish-recording".'),
+    }, required: ['text'],
+    run: async (a, ctx) => {
+      if (!yiddishEnabled()) return { error: 'The Yiddish voice is turned off by the admin right now. Tell them plainly and offer the text in Yiddish instead.' };
+      const job = startJob(ctx.userId, 'voice');
+      try {
+        const out = await speakYiddish(a.text, { speed: a.speed });
+        const media = saveMedia(out.buf, { userId: ctx.userId, ext: out.ext, name: slug(a.name || 'yiddish-recording') + '.' + out.ext, kind: 'audio', mime: out.ext === 'mp3' ? 'audio/mpeg' : 'audio/wav', direction: 'out' });
+        ctx.files = [...(ctx.files || []), { media, type: out.ext === 'mp3' ? 'audio/mpeg' : 'audio/wav' }];
+        finishJob(job, true, out.provider + ' ' + Math.round(out.seconds) + 's', out.provider);
+        return { ok: true, sent_as_file: true, provider: out.provider, seconds: Math.round(out.seconds),
+          note: 'The Yiddish recording is attached to your reply as the file itself (about ' + Math.round(out.seconds) + ' seconds) and saved in My Stuff. In the message with it, name the route plainly: Yiddish voice (Avremi, free/local). Offer: if any word sounds off, or they want it slower/faster, say which and you will re-record that word.' };
+      } catch (e) {
+        finishJob(job, false, e.message);
+        return { error: e.message, yiddish_not_ready: !!e.yiddishNotReady };
+      }
+    } },
+
   { name: 'image_generate', gen: 'image',
     description: 'MAKE a picture for the person ("make/draw/generate a picture of…", a poster, logo, illustration, or edit/variation of a picture they sent). First THINK like a person: what do they really want, what style fits, what must be in it. Then write the full expanded prompt yourself (subject, style, composition, lighting, mood; exact words in quotes if they asked for text). The picture is sent as the file itself and saved in My Stuff. Never say you cannot make pictures — call this. If it fails, the error says why plainly; tell them that and offer another try/style.',
     params: {

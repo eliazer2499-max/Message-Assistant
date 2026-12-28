@@ -726,6 +726,19 @@
         <label class="check"><input type="checkbox" data-s="gen_music"> Generated background music (lowered under the voice)</label>
         <label>Gemini voice name<input data-s="gen_tts_voice" placeholder="Kore"></label>
         <p class="muted small">Voice order: your external voice keys below first, then the regular Gemini voice (free tier, best Hebrew/Yiddish), Cloudflare Aura (English), then a local voice on this server. If no voice answers, the video still comes with captions + music, and the person is told plainly.</p>
+        <h3>Yiddish voice — Avremi (free/local, no key)</h3>
+        <p class="muted small">People can ask <b>“read this in Yiddish”</b> / for a <b>Yiddish recording</b> and get a voice note read by <b>Avremi</b>, the open-source Yiddish voice, running <b>on this server — free, no API key, $0</b>. A video with Yiddish narration uses this voice too. The voice model (about <b>63 MB</b>) is not in the update: it <b>downloads once</b> — press Download now, or it starts by itself the first time someone asks (that first person is told plainly to ask again in a few minutes). Pronunciation: the assistant adds nekudos and spells loshn-koydesh phonetically before reading, so abbreviations like כ"ק מרן אדמו"ר שליט"א come out right; a word can still sound off — the person can name it and get a re-recording.</p>
+        <label class="check"><input type="checkbox" data-s="gen_yiddish_voice"> Yiddish voice on</label>
+        <div id="genYiddish" class="kv"></div>
+        <label>Yiddish voice speed (1 = normal, 0.8 slower, 1.2 faster)<input data-s="gen_yiddish_speed" inputmode="decimal" placeholder="1"></label>
+        <div class="row wrap">
+          <button type="button" id="genYiddishDownload">Download Yiddish voice (about 63 MB, once)</button>
+          <button type="button" id="genYiddishTest">Test Yiddish voice</button>
+          <button type="button" id="genYiddishRemove">Remove model</button>
+        </div>
+        <p id="genYiddishMsg" class="msg"></p>
+        <audio id="genYiddishAudio" controls class="hidden" style="width:100%"></audio>
+        <div class="help-slot" data-help="yiddishvoice"></div>
         <h3>External voice keys (optional, tested on entry, saved sealed)</h3>
         <div id="genTts" class="kv"></div>
         <label>ElevenLabs API key<input id="genElevenKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>

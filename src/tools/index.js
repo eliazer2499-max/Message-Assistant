@@ -10,6 +10,7 @@ import { SITE_TOOLS } from './sites.js';
 import { MEDIA_TOOLS } from './media.js';
 import { GEN_TOOLS } from './generate.js';   // 1.1.45 image + video generator
 import { imageEnabled, videoEnabled } from '../generate.js';
+import { yiddishEnabled } from '../yiddishvoice.js'; // 1.1.53
 import * as VAULT from '../vault.js';
 import { allowed as sitesAllowed, saveMedia } from '../sites.js';
 import { userById } from '../users.js';
@@ -681,7 +682,7 @@ export function declarations(list = TOOLS, user = null) {
   const googleLogin = user ? INTEG.googleLoginForSites(user) : false;
   const guest = user ? GB.allowedFor(user.id) && GB.assistantHelp() : false;   // 1.1.50
   return list.filter(t => (!t.browser || setting('browser_enabled') === '1') && (!t.guest || guest) && (!t.site || sites) && (!t.google || google)
-    && (t.gen !== 'image' || imageEnabled()) && (t.gen !== 'video' || videoEnabled())
+    && (t.gen !== 'image' || imageEnabled()) && (t.gen !== 'video' || videoEnabled()) && (t.gen !== 'yiddish' || yiddishEnabled())
     && (!t.vault || vault) && (!t.googleLogin || googleLogin)).map(t => ({ name: t.name, description: t.description, parameters: { type: 'object', properties: t.params || {}, required: t.required || [] } }));
 }
 export async function execTool(name, args, ctx) {

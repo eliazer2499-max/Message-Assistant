@@ -23,6 +23,7 @@ import * as aikeys from './aikeys.js';
 import { cfGenerate, cfPlan, cfModelsFor, cfAddUsage, cfCost, cfBase, CF_AUTO } from './cloudflare.js';
 import { realProviderStatus, testRealKey, scenesMode, realOrder, maxClips, clipSeconds, confirmBeforeSpend, money, freeOnly, freeProviderStatus } from './realvideo.js';
 import { testFreeKey, testFreeRoutes, freeOrder } from './freevideo.js';
+import { yiddishEnabled, yiddishReady, yiddishStatus, speakYiddish, looksYiddish } from './yiddishvoice.js'; // 1.1.53 Avremi Yiddish voice
 export { testFreeRoutes };   // 1.1.46 real motion scenes
 
 export const imageEnabled = () => setting('gen_image_enabled') !== '0';
@@ -30,7 +31,7 @@ export const videoEnabled = () => setting('gen_video_enabled') !== '0';
 export const providerOrder = () => String(setting('gen_provider_order') || 'cloudflare,gemini,openai,pollinations')
   .split(',').map(x => x.trim().toLowerCase()).filter(x => ['cloudflare', 'gemini', 'openai', 'pollinations'].includes(x));
 export const ttsOrder = () => String(setting('gen_tts_order') || 'elevenlabs,openai,gemini,cloudflare,groq,local')
-  .split(',').map(x => x.trim().toLowerCase()).filter(x => ['elevenlabs', 'openai', 'gemini', 'cloudflare', 'groq', 'local'].includes(x));
+  .split(',').map(x => x.trim().toLowerCase()).filter(x => ['yiddish', 'elevenlabs', 'openai', 'gemini', 'cloudflare', 'groq', 'local'].includes(x));
 
 // ---------- generation jobs (monitor + counts) ----------
 let jobsReady = false;
@@ -101,7 +102,9 @@ export function providerStatus(userId = 0) {
   ];
 }
 export function ttsStatus() {
+  const yv = yiddishStatus();
   return [
+    { id: 'yiddish', label: 'Yiddish voice — Avremi (free/local, this server)', ready: yv.state === 'ready' && yv.enabled, note: yv.words + ' Used for Yiddish narration/recordings.' },
     { id: 'elevenlabs', label: 'ElevenLabs (external key)', ready: !!secret('gen_elevenlabs_key'), note: secret('gen_elevenlabs_key') ? 'Key saved (sealed).' : 'No key saved.' },
     { id: 'openai', label: 'OpenAI TTS (external key)', ready: !!secret('gen_openai_tts_key'), note: secret('gen_openai_tts_key') ? 'Key saved (sealed).' : 'No key saved.' },
     { id: 'gemini', label: 'Gemini voice (regular Gemini key, free tier)', ready: aikeys.geminiKeys().length > 0, note: 'gemini-3.8-flash-tts, voice ' + (setting('gen_tts_voice') || 'Kore') + '. Best for Hebrew/Yiddish.' },
@@ -356,10 +359,22 @@ export async function voiceover(text, userId = 0, onStage = null, freeOnlyVideo 
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return null;
   const tries = [];
-  for (const id of ttsOrder().filter(x => !freeOnlyVideo || ['gemini', 'cloudflare', 'groq', 'local'].includes(x))) { // 1.1.47: no paid ElevenLabs/OpenAI voice inside a free video
+  // 1.1.53: Yiddish narration goes to Avremi first (free/local, also inside a
+  // free-only video); other languages never touch it. Not ready = skipped
+  // plainly in tries (a video never waits on the 63 MB first download).
+  let order = ttsOrder().filter(x => !freeOnlyVideo || ['yiddish', 'gemini', 'cloudflare', 'groq', 'local'].includes(x)); // 1.1.47: no paid ElevenLabs/OpenAI voice inside a free video
+  if (looksYiddish(clean) && yiddishEnabled()) order = ['yiddish', ...order.filter(x => x !== 'yiddish')];
+  else order = order.filter(x => x !== 'yiddish');
+  for (const id of order) {
     if (id === 'local') continue;   // local flite is rendered by canvas.js (needs ffmpeg anyway)
     if (onStage) onStage('recording voiceover (' + id + ')', id);
     try {
+      if (id === 'yiddish') {
+        if (!yiddishReady()) throw new Error('Yiddish voice not downloaded yet (Settings → Image & video → Yiddish voice → Download)');
+        const out = await speakYiddish(clean);
+        audit('gen', 'voice.done', out.provider + ' ' + clean.length + ' chars');
+        return { ...out, tries };
+      }
       const fn = { elevenlabs: ttsElevenLabs, openai: ttsOpenAi, gemini: ttsGemini, cloudflare: ttsCloudflare, groq: ttsGroq }[id];
       const out = await fn(clean, userId);
       audit('gen', 'voice.done', out.provider + ' ' + clean.length + ' chars');
@@ -428,6 +443,7 @@ export function genAdminStatus() {
     elevenlabs_voice: setting('gen_elevenlabs_voice'), elevenlabs_model: setting('gen_elevenlabs_model'),
     openai_tts_model: setting('gen_openai_tts_model'), openai_tts_voice: setting('gen_openai_tts_voice'),
     last_test: Number(setting('gen_last_test')) || 0, last_error: setting('gen_last_error'),
+    yiddish: yiddishStatus(),   // 1.1.53
     summary: genSummary(),
   };
 }

@@ -123,7 +123,7 @@ test('external voice key: tested on entry, sealed, bad key refused plainly', asy
   assert.equal(r.data.generate.keys.elevenlabs, true);
   assert.ok(!JSON.stringify(r.data).includes('fake-eleven-key'), 'key never echoed back');
   const st = await adm.get('/api/generate');
-  assert.equal(st.data.generate.tts[0].ready, true);
+  assert.equal(st.data.generate.tts.find(t => t.id === 'elevenlabs').ready, true);   // 1.1.53: tts[0] is the Yiddish voice now
   assert.ok(st.data.generate.providers.length === 4);
 });
 

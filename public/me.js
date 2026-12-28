@@ -37,6 +37,7 @@ function fillMe() {
   $('#vaultNav').classList.toggle('hidden', ME.vault_enabled === false);   // 1.1.49 vault is its own section; admin switch still controls
   $('#browserNav').classList.toggle('hidden', ME.guest_browser_enabled === false);   // 1.1.50 guest browser only when admin allows
   $('#gbAskCard').classList.toggle('hidden', ME.guest_browser_assistant_help === false);
+  const yvc = $('#yiddishVoiceCard'); if (yvc) yvc.classList.toggle('hidden', ME.yiddish_voice_enabled === false);   // 1.1.53
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
   if (ME.juliet) showJuliet(ME.juliet);   // 1.1.48

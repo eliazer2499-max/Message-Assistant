@@ -897,6 +897,7 @@ async function loadSpeed() {
   } catch {}
 }
 async function loadSettings() {
+  if (window.maFillHelpSlots) window.maFillHelpSlots(true);   // 1.1.53 Yiddish voice help in Settings
   loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadJuliet(); loadTerms(); loadSimplesender(); loadMail(); loadGenerate();
   checkUpdates(false);   // 1.0.3: first and on its own (before, a slow or failed part above it left "Checking…" forever)
   try {
@@ -918,6 +919,11 @@ async function loadGenerate() {
     const rows = (list) => list.map(p => `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} — ${esc(p.note)}</b>`).join('');
     $('#genProviders').innerHTML = rows(g.providers || []);
     $('#genTts').innerHTML = rows(g.tts || []);
+    if (g.yiddish) { const y = g.yiddish;
+      $('#genYiddish').innerHTML = `<span>Yiddish voice (Avremi)</span><b>${esc(y.words)}</b>` +
+        (y.state === 'downloading' || y.state === 'installing' ? `<span>Progress</span><b>${y.progress || 0}% — this page refreshes itself</b>` : '');
+      if (y.state === 'downloading' || y.state === 'installing') setTimeout(loadGenerate, 4000);
+    }
     $('#genFreeProviders').innerHTML = (g.free_providers || []).map(p =>
       `<span>${esc(p.label)}</span><b>${p.ready ? 'ready ✓' : 'not set'} · $0.00/clip — ${esc(p.note)}</b>`).join('') +
       `<span>Free-only mode</span><b>${g.free_only ? 'ON — paid video never offered/spent' : 'OFF — paid routes may be offered with YES VIDEO cost confirm'}</b>`;
@@ -949,6 +955,33 @@ $('#genFreeTestBtn').onclick = (ev) => busy(ev.currentTarget, 'Checking free rou
     showResult(r.test.ok ? 'Free routes checked ✓' : 'No free route connected yet', r.test.words, r.test.ok);
     loadGenerate();
   } catch (er) { msg($('#genFreeTestMsg'), er.message); showResult('Test failed', er.message, false); }
+});
+// 1.1.53: Yiddish voice download/test/remove — busy + result popup, never silent
+$('#genYiddishDownload').onclick = (ev) => busy(ev.currentTarget, 'Starting download…', async () => {
+  try {
+    const r = await api('POST', '/api/generate/yiddish/download', {}, 30000);
+    msg($('#genYiddishMsg'), r.yiddish.words, true);
+    showResult('Yiddish voice', r.yiddish.words, true);
+    loadGenerate();
+  } catch (er) { msg($('#genYiddishMsg'), er.message); showResult('Could not start download', er.message, false); }
+});
+$('#genYiddishTest').onclick = (ev) => busy(ev.currentTarget, 'Reading sample…', async () => {
+  try {
+    const r = await api('POST', '/api/generate/yiddish/test', {}, 180000);
+    msg($('#genYiddishMsg'), r.test.words, r.test.ok);
+    if (r.test.sample) { const a = $('#genYiddishAudio'); a.src = r.test.sample; a.classList.remove('hidden'); }
+    showResult(r.test.ok ? 'Yiddish voice works ✓' : 'Yiddish voice not ready yet', r.test.words, r.test.ok);
+    loadGenerate();
+  } catch (er) { msg($('#genYiddishMsg'), er.message); showResult('Test failed', er.message, false); }
+});
+$('#genYiddishRemove').onclick = (ev) => busy(ev.currentTarget, 'Removing…', async () => {
+  try {
+    const r = await api('POST', '/api/generate/yiddish/remove', {}, 30000);
+    $('#genYiddishAudio').classList.add('hidden');
+    msg($('#genYiddishMsg'), 'Removed. ' + r.yiddish.words, true);
+    showResult('Yiddish voice removed', 'The model and engine are deleted from this server. ' + r.yiddish.words, true);
+    loadGenerate();
+  } catch (er) { msg($('#genYiddishMsg'), er.message); showResult('Could not remove', er.message, false); }
 });
 $('#genKeysSave').onclick = (ev) => busy(ev.currentTarget, 'Testing keys…', async () => {
   const b = { gen_video_provider_url: $('#genVideoUrl').value, gen_video_provider_model: $('#genVideoModel').value,

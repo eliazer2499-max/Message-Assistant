@@ -35,7 +35,9 @@ import * as CHATS from './chats.js';   // 1.1.27: multiple chats per person
 import * as SS from './simplesender.js';   // 1.1.31: SimpleSender texting + credits
 import * as MAIL from './mail.js';         // 1.1.31: outgoing email
 import * as CREDITS from './credits.js';
-import * as GEN from './generate.js';   // 1.1.45 image + video generator   // 1.1.31: per-person credits
+import * as GEN from './generate.js';   // 1.1.45 image + video generator
+import * as YV from './yiddishvoice.js';   // 1.1.53 Avremi Yiddish voice
+import { saveMedia } from './sites.js';   // 1.1.31: per-person credits
 import * as GB from './guestbrowser.js';   // 1.1.50: user's own guest browser
 
 let CH = null;
@@ -47,7 +49,7 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'brain_key_policy', 'login_otp_enabled', 'login_password_enabled', 'login_google_enabled',
   'vault_enabled', 'vault_card_enabled', 'juliet_otp_enabled', 'simplesender_show_main_number', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
   'guest_browser_enabled', 'guest_browser_assistant_help', 'guest_browser_max', 'guest_browser_idle_minutes',   // 1.1.50
-  'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order',
+  'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order', 'gen_yiddish_voice', 'gen_yiddish_speed',
   'gen_video_scenes', 'gen_canvas_fallback', 'gen_real_video_order', 'gen_real_max_clips', 'gen_real_confirm', 'gen_real_clip_seconds', 'gen_real_resolution', 'gen_real_scene_image',
   'gen_video_free_only', 'gen_free_video_order', 'gen_free_hfwan', 'gen_free_browser_flow', 'gen_free_browser_kling', 'gen_free_browser_pixverse', 'gen_free_canvas_fallback', 'gen_local_video_enabled']; // 1.1.47 free real scenes   // 1.1.46 real motion scenes (provider keys/models save via the tested keys endpoint)   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
@@ -226,6 +228,8 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
     throw Object.assign(new Error('Guest browsers at the same time must be between 1 and 10.'), { status: 400 });
   if (b.guest_browser_idle_minutes !== undefined && !(Number(b.guest_browser_idle_minutes) >= 1 && Number(b.guest_browser_idle_minutes) <= 240))
     throw Object.assign(new Error('Guest browser idle close must be between 1 and 240 minutes.'), { status: 400 });
+  if (b.gen_yiddish_speed !== undefined && !(Number(b.gen_yiddish_speed) >= 0.6 && Number(b.gen_yiddish_speed) <= 1.6))
+    throw Object.assign(new Error('Yiddish voice speed must be between 0.6 and 1.6 (1 is normal).'), { status: 400 });
   if (b.otp_source !== undefined && !['google', 'simplesender'].includes(String(b.otp_source)))
     throw Object.assign(new Error('Pick where login PINs are sent: Google Messages or SimpleSender.'), { status: 400 });
   if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled', 'email_login_enabled'].some(k => b[k] !== undefined)) {
@@ -475,6 +479,15 @@ on('GET', /^\/api\/generate$/, async () => ({ generate: GEN.genAdminStatus() }))
 on('POST', /^\/api\/generate\/keys$/, async (req, { b }) => { const r = await GEN.saveGenKeys(b || {}, 'admin'); return { generate: r.status, results: r.results }; });
 on('POST', /^\/api\/generate\/test$/, async () => ({ test: await GEN.testPictureRoutes('admin'), generate: GEN.genAdminStatus() }));
 on('POST', /^\/api\/generate\/free-test$/, async () => ({ test: await GEN.testFreeRoutes(), generate: GEN.genAdminStatus() }));
+// 1.1.53: Yiddish voice (Avremi, local/free) — download once in background, test sample, remove
+on('POST', /^\/api\/generate\/yiddish\/download$/, async () => { YV.ensureYiddish('admin'); return { yiddish: YV.yiddishStatus(), generate: GEN.genAdminStatus() }; });
+on('POST', /^\/api\/generate\/yiddish\/test$/, async () => {
+  const t = await YV.testYiddish('admin');
+  let sample = null;
+  if (t.ok) { const m = saveMedia(t.buf, { userId: null, ext: t.ext, name: 'yiddish-voice-sample.' + t.ext, kind: 'audio', mime: t.ext === 'mp3' ? 'audio/mpeg' : 'audio/wav', direction: 'out' }); sample = m.url; }
+  return { test: { ok: t.ok, words: t.words, seconds: Math.round(t.seconds || 0), sample }, yiddish: YV.yiddishStatus(), generate: GEN.genAdminStatus() };
+});
+on('POST', /^\/api\/generate\/yiddish\/remove$/, async () => ({ yiddish: YV.removeYiddish('admin'), generate: GEN.genAdminStatus() }));
 on('POST', /^\/api\/security\/unblock$/, async (req, { b }) => SECURITY.unblock(String(b.ip || ''), 'admin'));   // 1.1.44
 on('GET', /^\/api\/terms$/, async () => TERMS.current());
 on('POST', /^\/api\/terms$/, async (req, { b }) => TERMS.publish(b || {}, 'admin'));

@@ -286,13 +286,13 @@ test('UI in real Chromium: admin person PIN section + login offer on phone (scre
     await apage.click('#loginAlertOk');
     await apage.waitForTimeout(400);
     assert.match(await apage.locator('#uTempPinState').innerText(), /ON/);
-    // 1.1.52 Help / Integrations page: all 8, Juliet detail, login URLs + copy
+    // 1.1.52 Help / Integrations page: all 9 (1.1.53 +Yiddish voice), Juliet detail, login URLs + copy
     await apage.click('#sheetClose').catch(() => {});
     await apage.click('#nav button[data-v="help"]');
     await apage.waitForSelector('#v-help:not(.hidden)', { timeout: 15000 });
     await apage.waitForSelector('[data-help-card="juliet"]', { timeout: 15000 });
     const cards = await apage.$$eval('#helpList [data-help-card]', els => els.map(e => e.dataset.helpCard));
-    assert.deepEqual(cards, ['juliet', 'whatsapp', 'simplesender', 'google', 'vault', 'guestbrowser', 'email', 'aikeys']);
+    assert.deepEqual(cards, ['juliet', 'whatsapp', 'simplesender', 'google', 'vault', 'guestbrowser', 'yiddishvoice', 'email', 'aikeys']);
     const urlText = await apage.locator('#helpUrlRows').innerText();
     assert.ok(urlText.includes(cfg.publicUrl + '/'), 'main sign-in URL shown: ' + urlText);
     assert.ok(urlText.includes(cfg.publicUrl + '/me'), 'user page URL shown');

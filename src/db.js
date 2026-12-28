@@ -327,6 +327,8 @@ export const DEFAULTS = {
   gen_voiceover: '1', gen_music: '1',          // canvas video: narration + generated background music
   gen_tts_voice: 'Kore',                       // Gemini TTS voice name
   gen_tts_order: 'elevenlabs,openai,gemini,cloudflare,local',
+  gen_yiddish_voice: '1',                      // 1.1.53: Avremi Yiddish voice, local/free (63 MB model downloads once on first use)
+  gen_yiddish_speed: '1', gen_yiddish_error: '',
   gen_elevenlabs_voice: '', gen_elevenlabs_model: 'eleven_multilingual_v2',
   gen_openai_tts_model: 'gpt-4o-mini-tts', gen_openai_tts_voice: 'alloy',
   gen_video_provider_url: '', gen_video_provider_model: '',   // optional real AI-video provider slot (key sealed)
