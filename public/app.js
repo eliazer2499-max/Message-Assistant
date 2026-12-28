@@ -346,7 +346,6 @@ function go(v) {
   if (v === 'home') { refreshOverview(); loadBulkRecent(); } if (v === 'analytics') loadAnalytics(); if (v === 'people') loadPeople(); if (v === 'keys') loadKeys(); if (v === 'settings') { showSettingsMenu(); loadSettings(); } if (v === 'sites') loadSites();
   if (v === 'monitor') { loadMonitor(); if (!monitorPaused) monitorTimer = setInterval(loadMonitor, 3000); }
   if (v === 'connect') { loadConnect(); screenTimer = setInterval(loadConnect, 1500); }
-  if (v === 'help') loadHelp();
 }
 const STATE_CLASS = { connected: 'ok', phone_offline: 'warn', pairing: 'warn', signed_out: 'warn', signin_blocked: 'bad', error: 'bad', other_tab: 'warn' };
 
@@ -361,7 +360,6 @@ async function refreshOverview() {
   if (down) $('#banner').textContent = `Google Messages: ${m.words}. Texts wait until it is fixed (Connect tab).${m.outbox_waiting ? ' ' + m.outbox_waiting + ' waiting.' : ''}`;
   sitesBadge(o.sites ? o.sites.waiting : 0);
   fillTiles(o);   // 1.1.28: dashboard tile counts
-  if (o.urls) renderLoginUrls(o.urls);   // 1.1.52 login addresses on Home/Help
   if (VIEW !== 'home') { badge(o.people.pending); return; }
   $('#homeConn').innerHTML = `<h2>Google Messages</h2><p class="state ${cls}">${esc(m.words)}</p><p class="muted small">since ${ago(m.since)}${m.detail ? ' · ' + esc(m.detail) : ''}${m.outbox_waiting ? ' · ' + m.outbox_waiting + ' text(s) waiting to go out' : ''}</p>${down ? '<button class="primary" id="toConnect">Open Connect</button>' : ''}`;
   const tc = $('#toConnect'); if (tc) tc.onclick = () => go('connect');
@@ -897,13 +895,12 @@ async function loadSpeed() {
   } catch {}
 }
 async function loadSettings() {
-  if (window.maFillHelpSlots) window.maFillHelpSlots(true);   // 1.1.53 Yiddish voice help in Settings
-  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadJuliet(); loadTerms(); loadSimplesender(); loadMail(); loadGenerate();
+  loadGoogle(); loadSpeed(); loadTemp(); loadWhatsapp(); loadJuliet(); loadTerms(); loadSimplesender(); loadMail(); loadGenerate(); loadLocalBrain();
   checkUpdates(false);   // 1.0.3: first and on its own (before, a slow or failed part above it left "Checking…" forever)
   try {
     const d = await GET('/api/settings');
     $$('#v-settings [data-s]').forEach(i => { const v = d.settings[i.dataset.s] ?? ''; if (i.type === 'checkbox') i.checked = v === '1'; else { i.value = v; if (i.tagName === 'SELECT' && !i.value) i.selectedIndex = 0; } });
-    $('#adminPhones').value = d.admin_phones.join(', '); if (d.portal_url) $('#portalUrl').textContent = d.portal_url; if (d.urls) renderLoginUrls(d.urls); $('#pwUser').value = d.admin_username || 'admin';
+    $('#adminPhones').value = d.admin_phones.join(', '); if (d.portal_url) $('#portalUrl').textContent = d.portal_url; $('#pwUser').value = d.admin_username || 'admin';
   } catch (er) { msg($('#setMsg'), er.message); }
   try {
     const a = await GET('/api/activity');
@@ -912,6 +909,42 @@ async function loadSettings() {
   try { const me = await GET('/api/me'); $('#ver').textContent = 'Message Assistant ' + me.version; reloadIfNewVersion(me.version); } catch {}
   try { const m = await GET('/api/messages/status'); $('#diagBrowser').textContent = browserDiag(m.browserInfo); } catch {}
 }
+// ---------------- 1.1.54: small local brain (Settings → Brain) ----------------
+function renderLocalBrain(lb) {
+  const n = $('#localBrainStatus'); if (!n || !lb) return;
+  n.innerHTML = `<span>Local brain</span><b>${esc(lb.words)}</b>` +
+    `<span>Model / routing</span><b>${esc(lb.model_label)} · ${esc(lb.routing)} · ${lb.threads} thread(s) of ${lb.cores || '?'} cores, low priority · ${lb.concurrency} at a time · timeout ${lb.timeout_seconds}s</b>` +
+    ((lb.state === 'downloading' || lb.state === 'installing') ? `<span>Progress</span><b>${lb.progress || 0}% — this page refreshes itself</b>` : '') +
+    (lb.paused ? `<span>Auto-pause</span><b>${esc(lb.pause_reason || 'slow/failing')} — cloud answers meanwhile; turning the switch off/on clears it</b>` : '');
+  if (lb.state === 'downloading' || lb.state === 'installing') setTimeout(loadLocalBrain, 4000);
+}
+async function loadLocalBrain() {
+  try { const d = await GET('/api/localbrain'); renderLocalBrain(d.local_brain); } catch {}
+}
+$('#localBrainDownload').onclick = (ev) => busy(ev.currentTarget, 'Starting download…', async () => {
+  try {
+    const r = await api('POST', '/api/localbrain/download', {}, 30000);
+    renderLocalBrain(r.local_brain);
+    msg($('#localBrainMsg'), r.local_brain.words, true);
+    showResult('Local brain', r.local_brain.words, true);
+  } catch (er) { msg($('#localBrainMsg'), er.message); showResult('Could not start download', er.message, false); }
+});
+$('#localBrainTest').onclick = (ev) => busy(ev.currentTarget, 'Asking the local brain…', async () => {
+  try {
+    const r = await api('POST', '/api/localbrain/test', {}, 240000);
+    renderLocalBrain(r.local_brain);
+    msg($('#localBrainMsg'), r.test.words, r.test.ok);
+    showResult(r.test.ok ? 'Local brain works ✓' : 'Local brain not ready yet', r.test.words, r.test.ok);
+  } catch (er) { msg($('#localBrainMsg'), er.message); showResult('Test failed', er.message, false); }
+});
+$('#localBrainRemove').onclick = (ev) => busy(ev.currentTarget, 'Removing…', async () => {
+  try {
+    const r = await api('POST', '/api/localbrain/remove', {}, 30000);
+    renderLocalBrain(r.local_brain);
+    msg($('#localBrainMsg'), 'Removed. ' + r.local_brain.words, true);
+    showResult('Local brain removed', 'The model and engine are deleted from this server. ' + r.local_brain.words, true);
+  } catch (er) { msg($('#localBrainMsg'), er.message); showResult('Could not remove', er.message, false); }
+});
 // ---------------- 1.1.45: Image & Video generator settings ----------------
 async function loadGenerate() {
   try {
@@ -1361,6 +1394,13 @@ async function loadMonitor() {
       <span>Own vs system keys (24h)</span><b>${b.today.own_key_calls_24h} own · ${b.today.system_key_calls_24h} system</b>
       <span>Key switches today</span><b>${b.key_switches_today}</b></div>
       <p class="muted small">${esc(b.tokens_note || '')}</p>` +
+    (b.local ? `<h3>Local brain (small, on this server)</h3><div class="kv">
+      <span>Status</span><b>${esc(b.local.words)}</b>
+      <span>Local answers today / 7 days</span><b>${b.local.answers_today} / ${b.local.answers_7d}</b>
+      <span>Average local answer time</span><b>${b.local.avg_ms_today === null ? '—' : (b.local.avg_ms_today / 1000).toFixed(1) + 's today'} · ${b.local.avg_ms_7d === null ? '—' : (b.local.avg_ms_7d / 1000).toFixed(1) + 's (7d)'}</b>
+      <span>Escalated to big chain today / 7 days</span><b>${b.local.escalations_today} / ${b.local.escalations_7d}</b>
+      <span>Threads / at once / queue</span><b>${b.local.threads} of ${b.local.cores || '?'} cores, low priority · ${b.local.concurrency} at a time · ${b.local.stats.in_flight} answering, ${b.local.stats.waiting} waiting</b>
+      <span>Routing</span><b>${esc(b.local.routing)} · ${esc(b.local.model_label)} · timeout ${b.local.timeout_seconds}s</b></div>` : '') +
     '<h3>System keys — requests &amp; tokens (7 days)</h3>' + monRows(b.system_keys.map(keyLine), 'No system AI keys yet.') +
     '<h3>People\'s own keys — requests &amp; tokens (7 days)</h3>' + monRows(b.own_keys.map(keyLine), 'Nobody added their own AI key yet.') +
     '<h3>Top token users today</h3>' + monRows(b.top_token_users_today.map(x =>
@@ -1508,32 +1548,6 @@ function openBulk() {
   loadBulkRecent();
   openModal('#bulkCard', '#bulkText');
 }
-// 1.1.52: Help / Integrations guide + login addresses with Copy buttons.
-let LOGIN_URLS = null;
-function renderLoginUrls(urls) {
-  LOGIN_URLS = urls;
-  const rows = [['Main sign-in (for people)', urls.main], ['User page /me', urls.me], ['Admin /admin (you only)', urls.admin]]
-    .map(([label, url]) => `<div class="copyrow"><span>${esc(label)}</span><code>${esc(url)}</code><button type="button" class="small" data-copy-url="${esc(url)}">Copy</button></div>`).join('');
-  for (const id of ['#homeUrlRows', '#setUrlRows', '#helpUrlRows']) { const n = $(id); if (n) n.innerHTML = rows; }
-}
-document.addEventListener('click', async (e) => {
-  const btn = e.target.closest && e.target.closest('[data-copy-url]');
-  if (!btn) return;
-  const text = btn.dataset.copyUrl; const was = btn.textContent;
-  try {
-    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
-    else { const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-      document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); if (!ok) throw new Error('copy refused'); }
-    btn.textContent = 'Copied \u2713';
-    showResult('Copied \u2713', text, true);
-  } catch { btn.textContent = 'Copy failed'; showResult('Could not copy', 'Copy this address by hand:\n' + text, false); }
-  setTimeout(() => { btn.textContent = was; }, 1800);
-});
-async function loadHelp() {
-  if (window.maRenderHelpPage) window.maRenderHelpPage($('#helpList'));
-  if (LOGIN_URLS) renderLoginUrls(LOGIN_URLS);
-  try { const o = await GET('/api/overview'); if (o.urls) renderLoginUrls(o.urls); } catch {}
-}
 const TILE_ACTIONS = {
   alert: openBulk,
   people: () => go('people'),
@@ -1550,7 +1564,6 @@ const TILE_ACTIONS = {
   terms: () => openSettingsSection('termsCard'),
   updates: () => openSettingsSection('updCard'),
   activity: () => openSettingsSection('activityCard'),
-  help: () => go('help'),
   settings: () => go('settings'),
 };
 $$('#dashTiles .tile').forEach(t => t.onclick = () => { const fn = TILE_ACTIONS[t.dataset.tile]; if (fn) fn(); });

@@ -24,6 +24,7 @@ import * as MAIL from './mail.js';         // 1.1.31: outgoing email
 import * as CREDITS from './credits.js';   // 1.1.31: balance on the account page
 import * as GB from './guestbrowser.js';   // 1.1.50: user's own guest browser tab
 import { yiddishEnabled } from './yiddishvoice.js';   // 1.1.53
+import { localEnabled, localRouting } from './localbrain.js';   // 1.1.54
 
 export const CODE_TTL = 10 * 60000;
 export const SESSION_TTL = 30 * 24 * 3600000;
@@ -331,6 +332,7 @@ export function me(s) {
     vault_enabled: vaultAllowed(), vault_card_enabled: vaultAllowed() && setting('vault_card_enabled') !== '0', create_account: createAccountAllowed(),   // 1.1.26: only allowed options are shown
     guest_browser_enabled: GB.allowedFor(s.user.id), guest_browser_assistant_help: GB.assistantHelp(),   // 1.1.50 Browser tab only when allowed
     yiddish_voice_enabled: yiddishEnabled(),   // 1.1.53 Yiddish voice card only when allowed
+    local_brain_enabled: localEnabled() && localRouting() !== 'off',   // 1.1.54 local brain note only when allowed
     terms: terms.status(s.user),   // 1.1.26: popup until agreed
     whatsapp: WA.status(s.user.id),   // 1.1.24: status only, never the token
     juliet: JULIET.status(s.user.id),   // 1.1.48: status only, never the key/secret

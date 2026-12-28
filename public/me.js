@@ -16,7 +16,7 @@ async function api(method, path, body) {
 }
 function showLogin(text) { $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); clearInterval(timer); timer = null; if (text) msg($('#loginMsg'), text); }
 function showApp() {
-  if (window.maFillHelpSlots) window.maFillHelpSlots(false); $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff', '#vault': 'vault', '#browser': 'browser' }[location.hash] || 'chats'); }
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); fillMe(); maybeTermsPopup(); load(); timer = setInterval(load, 3000); view({ '#accounts': 'accounts', '#brain': 'brain', '#login': 'login', '#stuff': 'stuff', '#vault': 'vault', '#browser': 'browser' }[location.hash] || 'chats'); }
 // 1.0.8: who is signed in, access end, Manage system (admin), Connected accounts
 const day = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 function fillMe() {
@@ -38,6 +38,7 @@ function fillMe() {
   $('#browserNav').classList.toggle('hidden', ME.guest_browser_enabled === false);   // 1.1.50 guest browser only when admin allows
   $('#gbAskCard').classList.toggle('hidden', ME.guest_browser_assistant_help === false);
   const yvc = $('#yiddishVoiceCard'); if (yvc) yvc.classList.toggle('hidden', ME.yiddish_voice_enabled === false);   // 1.1.53
+  const lbc = $('#localBrainCard'); if (lbc) lbc.classList.toggle('hidden', ME.local_brain_enabled === false);   // 1.1.54
   accounts(ME);
   if (ME.whatsapp) showWhatsapp(ME.whatsapp);
   if (ME.juliet) showJuliet(ME.juliet);   // 1.1.48

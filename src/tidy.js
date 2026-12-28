@@ -25,7 +25,7 @@ export function withoutApprovalEcho(text, codes = []) {
 
 // 1.1.1: most people using this assistant by text have NO internet access (Abish). A link in a text is useless
 // to them, so links are taken out of answers by default; they stay only when the person asks for one.
-const ASKED_LINK = /\b(?:links?|urls?|web ?address|where (?:can|do) i (?:see|watch|read|find|open)|send (?:me )?(?:the )?link|give me the (?:link|address|site))\b/i;
+const ASKED_LINK = /\b(?:links?|urls?|web ?address|where (?:can|do) i (?:see|watch|read|find|open|sign ?in|log ?in)|send (?:me )?(?:the )?link|give me the (?:link|address|site)|sign ?in (?:address|page|link)|login (?:address|page|link)|where (?:is|do i find) (?:the )?(?:sign ?in|login|my page))\b/i;   // 1.1.54: asking where to sign in keeps the sign-in address
 export function wantsLinks(ownerText = '') { return ASKED_LINK.test(String(ownerText || '')); }
 /** Take the links out of an answer, keeping the words around them (and the link text of a Markdown link). */
 export function withoutLinks(text) {

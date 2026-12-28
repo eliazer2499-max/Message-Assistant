@@ -37,6 +37,7 @@ import * as MAIL from './mail.js';         // 1.1.31: outgoing email
 import * as CREDITS from './credits.js';
 import * as GEN from './generate.js';   // 1.1.45 image + video generator
 import * as YV from './yiddishvoice.js';   // 1.1.53 Avremi Yiddish voice
+import * as LB from './localbrain.js';   // 1.1.54 small local brain for simple tasks
 import { saveMedia } from './sites.js';   // 1.1.31: per-person credits
 import * as GB from './guestbrowser.js';   // 1.1.50: user's own guest browser
 
@@ -50,6 +51,7 @@ const EDITABLE = ['assistant_name', 'timezone', 'waiting_text', 'welcome_text', 
   'vault_enabled', 'vault_card_enabled', 'juliet_otp_enabled', 'simplesender_show_main_number', 'security_enabled', 'security_fail_limit', 'security_block_minutes', 'security_rate_per_min', 'create_account_enabled', 'admin_code_enabled', 'email_login_enabled', 'email_phone_verify_required', 'otp_source',
   'guest_browser_enabled', 'guest_browser_assistant_help', 'guest_browser_max', 'guest_browser_idle_minutes',   // 1.1.50
   'gen_image_enabled', 'gen_video_enabled', 'gen_provider_order', 'gen_pollinations', 'gen_image_model', 'gen_video_seconds', 'gen_video_aspect', 'gen_voiceover', 'gen_music', 'gen_tts_voice', 'gen_tts_order', 'gen_yiddish_voice', 'gen_yiddish_speed',
+  'local_brain_enabled', 'local_brain_routing', 'local_brain_model', 'local_brain_threads', 'local_brain_context', 'local_brain_max_tokens', 'local_brain_timeout_seconds', 'local_brain_concurrency', 'local_brain_exclude_own_keys',   // 1.1.54
   'gen_video_scenes', 'gen_canvas_fallback', 'gen_real_video_order', 'gen_real_max_clips', 'gen_real_confirm', 'gen_real_clip_seconds', 'gen_real_resolution', 'gen_real_scene_image',
   'gen_video_free_only', 'gen_free_video_order', 'gen_free_hfwan', 'gen_free_browser_flow', 'gen_free_browser_kling', 'gen_free_browser_pixverse', 'gen_free_canvas_fallback', 'gen_local_video_enabled']; // 1.1.47 free real scenes   // 1.1.46 real motion scenes (provider keys/models save via the tested keys endpoint)   // 1.1.45 Image & Video (external keys save via their own tested endpoint)   // 1.1.31: email + OTP source (SimpleSender/mail secrets save via their own tested endpoints)   // 1.1.25: Brain policy + login-method switches; 1.1.26: vault + create-account switches
 
@@ -86,8 +88,6 @@ async function body(req, limit = 64 * 1024) {
 const cookieFlags = () => `Path=/; HttpOnly; SameSite=Strict${isHttps() ? '; Secure' : ''}`;
 function setSession(res, s) { return { 'Set-Cookie': `msa_sid=${s.id}; Max-Age=${Math.floor(auth.SESSION_TTL / 1000)}; ${cookieFlags()}` }; }
 
-// 1.1.52: the login addresses, from the configured public base (never hardcoded)
-const loginUrls = () => ({ main: cfg.publicUrl + '/', me: cfg.publicUrl + '/me', admin: cfg.publicUrl + '/admin' });
 function messagesStatus() {
   const s = CH ? CH.status() : { state: 'not_started' };
   return { ...s, words: STATE_WORDS[s.state] || s.state, outbox_waiting: outboxPending() };
@@ -130,7 +130,6 @@ on('GET', /^\/api\/overview$/, async () => ({
   email: { enabled: portal.emailAllowed(), configured: MAIL.configured(), method: MAIL.method() },
   terms: { version: TERMS.current().version },
   temp: portal.tempStatus(),
-  urls: loginUrls(),   // 1.1.52: Help page + Home login addresses (configured public base)
   monitor: { running: queueStats().running, queued: queueStats().queued,
     active_now: get('SELECT COUNT(*) AS n FROM users WHERE last_seen>=?', now() - 5 * 60000).n },   // 1.1.44 tile
 }));
@@ -196,7 +195,12 @@ on('POST', /^\/api\/keys\/(\d+)\/test$/, async (req, { m }) => testKeyById(Numbe
 on('POST', /^\/api\/keys\/(\d+)\/wake$/, async (req, { m }) => ({ key: aikeys.wakeKey(Number(m[1])) }));
 
 // ---------- settings ----------
-on('GET', /^\/api\/settings$/, async () => { const s = allSettings(); const o = {}; for (const k of EDITABLE) o[k] = s[k]; return { settings: o, portal_url: cfg.publicUrl + '/me', urls: loginUrls(), admin_phones: users.adminPhones(), admin_username: setting('admin_username') }; });
+on('GET', /^\/api\/settings$/, async () => { const s = allSettings(); const o = {}; for (const k of EDITABLE) o[k] = s[k]; return { settings: o, portal_url: cfg.publicUrl + '/me', admin_phones: users.adminPhones(), admin_username: setting('admin_username'), local_brain: LB.localStatus() }; });   // 1.1.54
+// 1.1.54: small local brain — download once in background, test, remove
+on('GET', /^\/api\/localbrain$/, async () => ({ local_brain: LB.localStatus() }));
+on('POST', /^\/api\/localbrain\/download$/, async () => { LB.ensureLocalBrain('admin'); return { local_brain: LB.localStatus() }; });
+on('POST', /^\/api\/localbrain\/test$/, async () => { const t = await LB.testLocalBrain('admin'); return { test: { ok: t.ok, words: t.words, answer: t.answer || '', seconds: t.seconds || 0 }, local_brain: LB.localStatus() }; });
+on('POST', /^\/api\/localbrain\/remove$/, async () => ({ local_brain: await LB.removeLocalBrain('admin') }));
 on('POST', /^\/api\/settings$/, async (req, { b }) => {
   // 1.1.8: the on/off toggles (Google connect, own AI keys) post { settings: { … } } — the shape GET returns.
   // This handler only ever read flat keys, so a toggle showed "on/off" in green and saved NOTHING; on the
@@ -230,6 +234,21 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
     throw Object.assign(new Error('Guest browser idle close must be between 1 and 240 minutes.'), { status: 400 });
   if (b.gen_yiddish_speed !== undefined && !(Number(b.gen_yiddish_speed) >= 0.6 && Number(b.gen_yiddish_speed) <= 1.6))
     throw Object.assign(new Error('Yiddish voice speed must be between 0.6 and 1.6 (1 is normal).'), { status: 400 });
+  // 1.1.54: local brain settings, validated before anything saves
+  if (b.local_brain_routing !== undefined && !LB.ROUTINGS.includes(String(b.local_brain_routing)))
+    throw Object.assign(new Error('Local brain routing must be: simple, more, fallback or off.'), { status: 400 });
+  if (b.local_brain_model !== undefined && !LB.MODELS[String(b.local_brain_model)])
+    throw Object.assign(new Error('Local brain model must be Tiny (Qwen2.5 1.5B) or Better (Qwen2.5 3B).'), { status: 400 });
+  if (b.local_brain_threads !== undefined && !(Number(b.local_brain_threads) >= 0 && Number(b.local_brain_threads) <= 16))
+    throw Object.assign(new Error('Local brain threads must be 0 (auto) to 16. Auto leaves half the CPU for the app/browser/WhatsApp.'), { status: 400 });
+  if (b.local_brain_context !== undefined && !(Number(b.local_brain_context) >= 1024 && Number(b.local_brain_context) <= 16384))
+    throw Object.assign(new Error('Local brain context must be between 1024 and 16384 tokens.'), { status: 400 });
+  if (b.local_brain_max_tokens !== undefined && !(Number(b.local_brain_max_tokens) >= 50 && Number(b.local_brain_max_tokens) <= 1000))
+    throw Object.assign(new Error('Local brain answer length must be between 50 and 1000 tokens.'), { status: 400 });
+  if (b.local_brain_timeout_seconds !== undefined && !(Number(b.local_brain_timeout_seconds) >= 5 && Number(b.local_brain_timeout_seconds) <= 180))
+    throw Object.assign(new Error('Local brain timeout must be between 5 and 180 seconds (then it escalates to the big chain).'), { status: 400 });
+  if (b.local_brain_concurrency !== undefined && !(Number(b.local_brain_concurrency) >= 1 && Number(b.local_brain_concurrency) <= 2))
+    throw Object.assign(new Error('Local brain answers at the same time must be 1 or 2.'), { status: 400 });
   if (b.otp_source !== undefined && !['google', 'simplesender'].includes(String(b.otp_source)))
     throw Object.assign(new Error('Pick where login PINs are sent: Google Messages or SimpleSender.'), { status: 400 });
   if (['login_otp_enabled', 'login_password_enabled', 'login_google_enabled', 'email_login_enabled'].some(k => b[k] !== undefined)) {
@@ -249,6 +268,14 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
     if (k === 'whatsapp_connect_enabled') { WA.setEnabled(v === '1', 'admin'); continue; }   // 1.1.24: stops/starts the poll loops too
     if (k === 'juliet_enabled') { JULIET.setEnabled(v === '1', 'admin'); continue; }   // 1.1.48: stops/starts Juliet poll loops too
     if (k === 'guest_browser_enabled') { await GB.setEnabled(v === '1', 'admin'); continue; }   // 1.1.50: off closes open guest sessions
+    if (k.startsWith('local_brain_')) {   // 1.1.54: model/engine shape changed -> stop; it restarts lazily with the new settings
+      const changed = setting(k) !== v;
+      setSetting(k, v);
+      if (changed && ['local_brain_enabled', 'local_brain_model', 'local_brain_threads', 'local_brain_context', 'local_brain_concurrency'].includes(k))
+        await LB.stopLocalServer();
+      if (k === 'local_brain_enabled' && v === '1') setSetting('local_brain_paused_until', '0');   // turning it on clears an auto-pause
+      continue;
+    }
     if (k === 'connection_texts' && !['once', 'off', 'every'].includes(v)) throw Object.assign(new Error('Unknown choice for the connection texts'), { status: 400 });
     setSetting(k, v);
   }
@@ -808,9 +835,10 @@ export async function main({ channel = null, port = cfg.port, host = cfg.host } 
   let app;
   try { app = await startApp({ channel }); } catch (e) { srv.close(); throw e; }
   CH = app.channel; BOOTED = true;
+  LB.warmLocalBrain();   // 1.1.54: background model load, never blocks boot
   log('http', `${PRODUCT} ${VERSION} listening on ${host}:${srv.address().port}`);
   const stop = async () => { srv.close(); srv.closeAllConnections?.();
-    await Promise.race([Promise.allSettled([app.stop(), GB.shutdown().then(() => B.shutdown())]), new Promise(r => setTimeout(r, 8000))]); };   // 1.1.44: shutdown never hangs
+    await Promise.race([Promise.allSettled([app.stop(), LB.stopLocalServer(), GB.shutdown().then(() => B.shutdown())]), new Promise(r => setTimeout(r, 8000))]); };   // 1.1.44: shutdown never hangs
   return { server: srv, port: srv.address().port, channel: CH, stop };
 }
 

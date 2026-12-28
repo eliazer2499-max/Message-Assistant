@@ -21,6 +21,8 @@ import { vaultEnabled } from './vault.js';
 import { resolveChatId } from './chats.js';
 import { creativeIntent, CREATIVE_REFUSAL, imageEnabled, videoEnabled } from './generate.js';   // 1.1.45
 import { yiddishEnabled } from './yiddishvoice.js';   // 1.1.53 Avremi Yiddish voice
+import * as LB from './localbrain.js';   // 1.1.54 small local brain for simple tasks
+import { keyPolicyFor, brainStatus } from './aikeys.js';
 import * as GB from './guestbrowser.js';   // 1.1.50
 
 // 1.0.8: plain chat ("hi", "thanks!", "good night", "ok 👍") needs no tools: ONE AI call. Anything that may need the
@@ -195,6 +197,9 @@ export function systemPrompt(user) {
     s.style ? `How they like answers: ${s.style}.` : '',
     notes.length ? 'What you remember about them (long-term memory, saved across chats and channels; use it naturally, do not recite the list):\n'
       + notes.map(n => `- (${n.id}) [${new Date(n.ts).toISOString().slice(0, 10)}] ${n.fact}`).join('\n') : '',
+    // 1.1.54 correction (FLS): no admin Help page / login-address cards — the AI itself knows
+    // the user-facing info (connectors, user sign-in, commands) and answers in full in chat.
+    `About Message Assistant itself — you KNOW this; when they ask how to use it, how to connect something (Juliet, WhatsApp, SimpleSender, Google, Vault, Guest browser, Yiddish voice, email, AI keys), where/how to sign in, commands, credits, chats or My Stuff, answer in full in this chat from this (do not invent other steps, do not send them to a help page):\n${LB.userKnowledgeText(cfg.publicUrl)}\nSign-in addresses (give these when they ask where/how to sign in — that ask is the link exception): main sign-in ${cfg.publicUrl}/ and their own page ${cfg.publicUrl}/me. NEVER give an admin login, admin address or admin-only information to a user; if asked, say admin sign-in is separate and only for the admin, without the address.`,
     'Long-term memory: when they tell you something durable about themselves — name, family, preferences, work, projects, important dates, how they like things done — save it with memory_save right away, without being asked and without announcing it every time (a short "noted" only when they explicitly asked you to remember). One short fact per note. If a newer fact replaces an older one, save the new one and memory_forget the old id. Never save passwords, PINs, card numbers or other secrets as notes — those belong in the secure vault. If they ask what you remember, tell them plainly; if they ask to forget something, memory_forget it.',
     `What you do: answer questions, search the web, read pages, and do tasks on websites with your own browser (open, click, type, read, screenshot). Decide yourself when to look something up: for anything current (news, prices, hours, weather, scores, schedules, facts you are not sure about) search or browse first, then answer. For news and headlines use latest_news first. You can also work with media: youtube_audio finds a video on YouTube — or a song on YouTube Music. The rule: a VIDEO request goes to YouTube, a SONG request goes to YouTube Music (source "music"), unless the person says otherwise. It works in two steps: first it shows a preview (the thumbnail picture, title, who made it, release date, length) and you ask them if that is the one they want; only when they say yes do you call it again with confirm:true, and then the audio itself is sent in this chat like a voice note (in a few parts, one after another, when it is long — tell them that when it happens). Use it whenever they ask for a video, song, shiur or lecture from YouTube or YouTube Music; extract_audio does the same from a direct video file link (a YouTube link goes through the same preview first), and media_info tells how long a video/audio file is. And when they ask for a file — a PDF, a form, a document — that lives at a web address, use send_web_file: the file itself is attached to your answer, never a link. People can also send YOU things by text: a voice note, a picture, a video or a file arrives attached to their message and you hear/see it directly — treat a voice note as what the person said, and a picture as something they are showing you, then answer and act (search, reminders, notes) exactly as if they had typed it.`,
     'Answer in full, never send them elsewhere: for schedules, departure times, prices, opening hours and the like, look it up yourself (web_search, then read the best pages) and give the actual answer in this chat — for a bus/train: the next departures TODAY with times, line number, where it leaves from, journey time and price when you can find it. NEVER tell them to check a website, app, station board or phone number instead of answering. If live times truly cannot be found, say plainly what you did find (line, how often it runs, first/last departure, price) and that exact live times were not available — still in full, no links.',
@@ -273,8 +278,36 @@ export async function runJob(j) {
   const toolRounds = Math.max(1, Math.min(10, parseInt(setting('tool_rounds'), 10) || 3));
   ctx.searchBudget = Math.max(2, toolRounds);
   let final = '', steps = 0, rounds = 0, emptyRetries = 0;
+  // 1.1.54: small local brain for simple tasks. Deterministic router first;
+  // local only for basic things, hard timeout/queue/refusal escalates to the
+  // big chain automatically (one answer). Never for media, never after our
+  // own question ("yes" needs the tools), never for 'own keys only' accounts
+  // (local is a system brain), and admin may exclude own-key holders.
+  let localAnswered = false;
+  const tryLocal = async (mode) => {
+    if (!LB.localReady() || askedUs || items.some(it => it.media && it.media.length)) return false;
+    if (keyPolicyFor(u.id) === 'own') return false;
+    if (LB.excludeOwnKeyUsers() && brainStatus(u.id).own_keys > 0) return false;
+    const cls = LB.classifyLocal(j.text, { mode, hasMedia: !!(jobMedia && jobMedia.length) });
+    if (cls.route !== 'local') return false;
+    try {
+      const s = userSettings(u.id);
+      const notes = all('SELECT fact FROM memory WHERE user_id=? ORDER BY id DESC LIMIT 30', u.id);
+      const out = await LB.answerLocal({ user: u, text: j.text, items, memoryNotes: notes, kind: cls.kind,
+        language: s.language || '', style: s.style || '', name: s.name || '' });
+      final = out.text; steps = 1; localAnswered = true;
+      const tok = out.usage.tokens_total ? out.usage : { tokens_in: 0, tokens_out: 0, tokens_total: 0, estimated: true };
+      T.calls.push({ ms: out.ms, key: 'Local brain (' + out.model + ', free)', key_id: null, own: false, local: true, tools: 0,
+        tokens_in: tok.tokens_in, tokens_out: tok.tokens_out, tokens_total: tok.tokens_total, tokens_estimated: !!tok.estimated });
+      addUsage(u.id, 'model_calls'); addUsage(u.id, 'tokens', tok.tokens_total);
+      addUsage(u.id, 'tokens_in', tok.tokens_in); addUsage(u.id, 'tokens_out', tok.tokens_out);
+      run('UPDATE jobs SET steps=?, updated=? WHERE id=?', steps, now(), j.id);
+      return true;
+    } catch { return false; }   // escalated (audited in localbrain) — big chain answers
+  };
+  if (['simple', 'more'].includes(LB.localRouting())) await tryLocal(LB.localRouting());
   try {
-    for (;;) {
+    if (!localAnswered) for (;;) {
       const last = fast || rounds >= toolRounds || steps >= maxSteps - 1 || now() > deadline - 20000;
       const c0 = now();
       const resp = await callModel({ system: fast ? system + FAST_ESCAPE : system, items, tools: fast ? [] : tools, noTools: last }, { use: 'chat', deadline: now() + 5000, userId: u.id });
@@ -321,7 +354,13 @@ export async function runJob(j) {
       break;
     }
   } catch (e) {
-    if (e.allResting) {
+    // 1.1.54: cloud chain cannot answer (all keys resting / none usable) —
+    // the local brain answers basic things instead of a busy wait, when the
+    // admin routing allows it (fallback mode, or simple/more as a safety net).
+    if ((e.allResting || e.noKeys) && !e.ownKeysNeeded && LB.localRouting() !== 'off'
+        && await tryLocal('fallback')) {
+      // fall through: final holds the local answer, sent below as usual
+    } else if (e.allResting) {
       const age = now() - j.created;
       if (age > 30 * 60000) {
         run("UPDATE jobs SET status='failed', error=?, updated=? WHERE id=?", 'all AI keys busy for 30 min', now(), j.id);
@@ -390,7 +429,7 @@ export async function runJob(j) {
   for (const part of answerParts) addMessage(u.id, 'assistant', part, null, chatId);
   addUsage(u.id, 'replies');
   const total = now() - T.start, ai = T.calls.reduce((a, c) => a + c.ms, 0), tl = T.tools.reduce((a, c) => a + c.ms, 0);
-  const timing = { queued_ms: T.queued_ms, ai_calls: T.calls.length, ai_ms: ai, tools: T.tools.length, tools_ms: tl, total_ms: total, fast };
+  const timing = { queued_ms: T.queued_ms, ai_calls: T.calls.length, ai_ms: ai, tools: T.tools.length, tools_ms: tl, total_ms: total, fast, local: localAnswered };   // 1.1.54
   run('UPDATE jobs SET timing=? WHERE id=?', JSON.stringify({ ...timing, calls: T.calls, tool_list: T.tools.slice(0, 20) }), j.id);
   log('agent', `job ${j.id}: ${T.calls.length} AI call(s) ${ai} ms [${T.calls.map(c => c.ms).join(', ')}], ${T.tools.length} tool(s) ${tl} ms, waited ${T.queued_ms} ms in the queue, ${total} ms thinking${fast ? ' (plain chat: no tools)' : ''}`);
   run("UPDATE jobs SET status='done', result=?, updated=? WHERE id=?", (final || '(picture / question)').slice(0, 2000), now(), j.id);

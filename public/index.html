@@ -162,10 +162,8 @@
         <button type="button" class="tile" data-tile="terms"><span class="tileicon" aria-hidden="true">📜</span><span class="tiletext"><b>Terms &amp; privacy</b><span class="tiledesc">What everyone must agree to</span></span><i class="tilecount" id="tileTerms"></i></button>
         <button type="button" class="tile" data-tile="updates"><span class="tileicon" aria-hidden="true">⬆️</span><span class="tiletext"><b>Updates</b><span class="tiledesc">Check and install new versions</span></span><i class="tilecount" id="tileUpdates"></i></button>
         <button type="button" class="tile" data-tile="activity"><span class="tileicon" aria-hidden="true">🕘</span><span class="tiletext"><b>Activity</b><span class="tiledesc">What happened, and any problems</span></span><i class="tilecount" id="tileActivity"></i></button>
-        <button type="button" class="tile" data-tile="help"><span class="tileicon" aria-hidden="true">❓</span><span class="tiletext"><b>Help / Integrations</b><span class="tiledesc">Juliet, WhatsApp, SimpleSender, Google… setup steps + login addresses</span></span><i class="tilecount" id="tileHelp"></i></button>
         <button type="button" class="tile" data-tile="settings"><span class="tileicon" aria-hidden="true">⚙️</span><span class="tiletext"><b>Settings</b><span class="tiledesc">All admin settings in one place</span></span><i class="tilecount" id="tileSettings"></i></button>
       </div>
-      <div class="card" id="homeUrls"><h2>Login addresses</h2><p class="muted small">Give people the main sign-in or their user page. Admin is for you only.</p><div class="copyrows" id="homeUrlRows"><p class="muted small">Loading…</p></div></div>
       <div class="card" id="homeConn"></div>
       <div class="card" id="alertsCard"><h2>Alerts <button class="link small" id="clearAlerts">Clear all</button></h2><div id="alerts"></div></div>
       <div class="grid3" id="homeCounts"></div>
@@ -287,7 +285,6 @@
         <div><h2>Settings</h2><p class="muted small">Tap a section — it opens on its own page, with only its own settings. Changes save when you press Save.</p></div>
         </div>
       <p id="setMsg" class="msg"></p>
-      <div class="card" id="setUrls"><h2>Login addresses</h2><div class="copyrows" id="setUrlRows"><p class="muted small">Loading…</p></div></div>
       <p id="setDirty" class="muted small warnline hidden">You have unsaved changes — open any section and press Save.</p>
       <div id="setMenu" class="setmenu" role="navigation" aria-label="Settings menu">
         <button type="button" class="setmenuitem" data-setpage="accountsCard"><span class="tileicon" aria-hidden="true">👥</span><span class="setmenutext"><b>People &amp; accounts</b><span>Who can join, how people sign in, temporary PIN</span></span><span class="setmenuchev" aria-hidden="true">›</span></button>
@@ -379,6 +376,37 @@
         <p class="muted small">This is the default. For one person, change it in <b>People → that person → Settings</b> — the per-person choice wins over this default. People already here keep working as they do today until you change something.</p>
         <label class="check"><input type="checkbox" data-s="allow_own_ai_keys"> People may add their own AI keys</label>
         <p class="muted small">The master switch for own keys. Turn it off and nobody's own keys are used — everyone runs on the system keys (a person set to “their own keys only” then has no brain until you turn this back on or change their setting).</p>
+        <h3>Local brain — small brain on this server for simple tasks (free, no key)</h3>
+        <p class="muted small">A small AI model (llama.cpp + Qwen) that runs <b>on this server</b> and answers <b>simple/basic things itself</b> — greetings, short questions, short rewrite/translate/summarize, and how-to-use-Message-Assistant / integrations help (grounded with a knowledge pack + each person's own memory and conversation — it is <b>not fine-tuned/trained</b>). <b>Harder, tool, order, browser, Google, media or current-facts questions go to the big chain (Gemini → Groq → …) automatically</b>, and it is a fallback when cloud keys are resting. It runs at <b>low priority with a thread cap</b> (auto leaves half the CPU for the app/browser/WhatsApp), <b>1 answer at a time</b>, hard timeout then escalate — and if it gets slow or keeps failing it <b>pauses itself for 30 minutes</b> so nothing slows down. The model downloads <b>once</b> (not in the update) and needs RAM while running (Tiny about 1.5–2 GB free, Better about 2.5–4 GB).</p>
+        <label class="check"><input type="checkbox" data-s="local_brain_enabled" checked> Local brain on</label>
+        <div id="localBrainStatus" class="kv"></div>
+        <label>Model
+          <select data-s="local_brain_model">
+            <option value="qwen15">Tiny — Qwen2.5 1.5B (download 1.1 GB, fastest, about 1.5–2 GB RAM)</option>
+            <option value="qwen3">Better — Qwen2.5 3B (download 2.1 GB, smarter, about 2.5–4 GB RAM, slower)</option>
+          </select></label>
+        <label>Routing — what the local brain answers
+          <select data-s="local_brain_routing">
+            <option value="simple">Simple tasks local (recommended) — basic things local, everything else big chain</option>
+            <option value="more">Local first, try more — longer general questions local too</option>
+            <option value="fallback">Fallback only — local only when cloud keys are resting</option>
+            <option value="off">Off — every answer uses the cloud chain</option>
+          </select></label>
+        <div class="fieldgrid">
+          <label>Threads (0 = auto, half the cores max 4)<input data-s="local_brain_threads" inputmode="numeric" placeholder="0"></label>
+          <label>Context (tokens)<input data-s="local_brain_context" inputmode="numeric" placeholder="4096"></label>
+          <label>Answer length (max tokens)<input data-s="local_brain_max_tokens" inputmode="numeric" placeholder="350"></label>
+          <label>Timeout seconds (then big chain)<input data-s="local_brain_timeout_seconds" inputmode="numeric" placeholder="45"></label>
+          <label>Answers at the same time (1–2)<input data-s="local_brain_concurrency" inputmode="numeric" placeholder="1"></label>
+        </div>
+        <label class="check"><input type="checkbox" data-s="local_brain_exclude_own_keys"> People with their own AI keys never use the local brain (local is a system brain; “own keys only” accounts never use it either way)</label>
+        <div class="row wrap">
+          <button type="button" id="localBrainDownload">Download local brain (once)</button>
+          <button type="button" id="localBrainTest">Test local brain</button>
+          <button type="button" id="localBrainRemove">Remove model</button>
+        </div>
+        <p id="localBrainMsg" class="msg"></p>
+        <p class="muted small">Saved with the Save button. Download/Test/Remove act right away. Usage monitor → Brain shows local answers today/7 days, average time, escalations and CPU.</p>
       </div>
       <div class="card hidden" id="whatsappCard">
         <h2>WhatsApp — connect</h2>
@@ -738,7 +766,6 @@
         </div>
         <p id="genYiddishMsg" class="msg"></p>
         <audio id="genYiddishAudio" controls class="hidden" style="width:100%"></audio>
-        <div class="help-slot" data-help="yiddishvoice"></div>
         <h3>External voice keys (optional, tested on entry, saved sealed)</h3>
         <div id="genTts" class="kv"></div>
         <label>ElevenLabs API key<input id="genElevenKey" type="password" autocomplete="off" placeholder="paste key — blank keeps the saved one"></label>
@@ -809,11 +836,6 @@
             <p class="muted small center" id="ver"></p>
       <p class="muted small center" id="diagBrowser"></p>
     </section>
-    <section id="v-help" class="view hidden">
-      <div class="pagehead"><div><h2>Help / Integrations</h2><p class="muted small">What each integration is, where its admin switch lives, the exact steps for a user, what working looks like, and what to check when it fails.</p></div></div>
-      <div class="card" id="helpUrls"><h2>Login addresses</h2><p class="muted small">Main sign-in and the user page are for people. Admin is for you only — username + password, or the texted admin code.</p><div class="copyrows" id="helpUrlRows"><p class="muted small">Loading…</p></div></div>
-      <div id="helpList"></div>
-    </section>
   </main>
   <nav id="nav">
     <button data-v="home" class="on"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
@@ -822,7 +844,6 @@
     <button data-v="connect"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg><span>Connect</span></button>
     <button data-v="sites"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/></svg><span>Sites</span><b id="sitesBadge" class="badge hidden"></b></button>
     <button data-v="keys"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4.5"/><path d="m11.3 11.7 8.7-8.7M16.5 6.5l2.5 2.5M14 9l2 2"/></svg><span>AI keys</span></button>
-    <button data-v="help"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.7"/><circle cx="12" cy="17" r="0.5" fill="currentColor"/></svg><span>Help</span></button>
     <button data-v="settings"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
   </nav>
 </div>
@@ -903,7 +924,6 @@
   </div>
 </div>
 <script src="dropdown.js?v=__V__"></script>
-<script src="help.js?v=__V__"></script>
 <script src="app.js?v=__V__"></script>
 </body>
 </html>

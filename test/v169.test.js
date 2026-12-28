@@ -132,7 +132,7 @@ test('download failure is plain + status failed; not-ready speak kicks download,
   }
 });
 
-test('UI in real Chromium: admin Yiddish voice section + Help card (screenshots)', { skip: !canRun && 'no Chromium rig' }, async () => {
+test('UI in real Chromium: admin Yiddish voice section, no Help page (screenshots)', { skip: !canRun && 'no Chromium rig' }, async () => {
   const { chromium } = await import(process.env.MSA_PLAYWRIGHT_PATH);
   const browser = await chromium.launch({ executablePath: process.env.MSA_CHROMIUM, args: ['--no-sandbox'] });
   fs.mkdirSync(SHOTS, { recursive: true });
@@ -156,13 +156,8 @@ test('UI in real Chromium: admin Yiddish voice section + Help card (screenshots)
     await apage.evaluate(() => document.querySelector('#genYiddish').scrollIntoView({ block: 'center' }));
     await apage.waitForTimeout(400);
     await apage.screenshot({ path: path.join(SHOTS, 'admin-yiddish-voice-phone.png') });
-    await apage.click('#nav button[data-v="help"]');
-    await apage.waitForSelector('[data-help-card="yiddishvoice"]', { timeout: 15000 });
-    await apage.click('[data-help-card="yiddishvoice"] summary');
-    const helpText = await apage.locator('[data-help-card="yiddishvoice"]').innerText();
-    assert.match(helpText, /read this in Yiddish/i);
-    await apage.evaluate(() => document.querySelector('[data-help-card="yiddishvoice"]').scrollIntoView());
-    await apage.waitForTimeout(400);
-    await apage.screenshot({ path: path.join(SHOTS, 'help-yiddish-voice-phone.png') });
+    // 1.1.54 correction: no admin Help page / login-address cards anywhere
+    assert.equal(await apage.locator('#nav button[data-v="help"]').count(), 0, 'no Help nav');
+    assert.equal(await apage.locator('[data-tile="help"], #homeUrls, #setUrls, #v-help, .help-slot').count(), 0, 'no Help tile/cards/slots');
   } finally { await browser.close(); }
 });

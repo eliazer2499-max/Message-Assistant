@@ -209,7 +209,7 @@ test('browser: no temp on main, /admin user-or-admin choice, admin code, tiles, 
       await p2.waitForSelector('#v-home:not(.hidden)');
       // dashboard tiles render with counts; Alert tile opens the send-alert screen
       await p2.waitForFunction(() => document.querySelector('#tilePeople').textContent.length > 0);
-      assert.equal(await p2.locator('#dashTiles .tile').count(), 17, '1.1.52: + Help / Integrations tile');
+      assert.equal(await p2.locator('#dashTiles .tile').count(), 16, '1.1.54: Help / Integrations tile removed (FLS correction)');
       assert.equal(await p2.evaluate(() => document.querySelector('#bulkCard').classList.contains('hidden')), true, 'bulk starts closed');
       await p2.evaluate(() => document.querySelector('[data-tile="alert"]').scrollIntoView({ block: 'center' }));
       await sleep(300);

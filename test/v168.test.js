@@ -242,11 +242,22 @@ test('action actually completed + empty final still gets Done ✓', async () => 
   assert.match(t, /Done ✓ — that is taken care of\./);
 });
 
-test('login URLs come from the configured public base (overview + settings)', async () => {
+test('1.1.54 correction: no login-address cards / Help page; AI knows user info, never admin address', async () => {
   const ov = await adm.get('/api/overview');
-  assert.deepEqual(ov.data.urls, { main: cfg.publicUrl + '/', me: cfg.publicUrl + '/me', admin: cfg.publicUrl + '/admin' });
+  assert.equal(ov.data.urls, undefined, 'overview carries no login urls');
   const st = await adm.get('/api/settings');
-  assert.deepEqual(st.data.urls, ov.data.urls);
+  assert.equal(st.data.urls, undefined, 'settings carries no login urls');
+  const helpRes = await fetch(base + '/help.js');
+  assert.equal(helpRes.status, 404, 'help.js gone');
+  // cloud brain prompt: user sign-in + connectors, no admin address
+  const { systemPrompt } = await import('../src/agent.js');
+  const u = approved('+17185550688', 'Knower');
+  const prompt = systemPrompt(u);
+  assert.ok(prompt.includes(cfg.publicUrl + '/me'), 'prompt has user page address');
+  assert.ok(prompt.includes('Connect your own agent'), 'prompt knows Juliet steps');
+  assert.ok(prompt.includes('jul_'), 'prompt knows jul_ key');
+  assert.ok(!prompt.includes(cfg.publicUrl + '/admin'), 'prompt never states admin address');
+  assert.match(prompt, /NEVER give an admin login/);
 });
 
 test('UI in real Chromium: admin person PIN section + login offer on phone (screenshots)', { skip: !canRun && 'no Chromium rig' }, async () => {
@@ -286,36 +297,14 @@ test('UI in real Chromium: admin person PIN section + login offer on phone (scre
     await apage.click('#loginAlertOk');
     await apage.waitForTimeout(400);
     assert.match(await apage.locator('#uTempPinState').innerText(), /ON/);
-    // 1.1.52 Help / Integrations page: all 9 (1.1.53 +Yiddish voice), Juliet detail, login URLs + copy
+    // 1.1.54 correction: Help page + login-address cards removed, admin Home clean
     await apage.click('#sheetClose').catch(() => {});
-    await apage.click('#nav button[data-v="help"]');
-    await apage.waitForSelector('#v-help:not(.hidden)', { timeout: 15000 });
-    await apage.waitForSelector('[data-help-card="juliet"]', { timeout: 15000 });
-    const cards = await apage.$$eval('#helpList [data-help-card]', els => els.map(e => e.dataset.helpCard));
-    assert.deepEqual(cards, ['juliet', 'whatsapp', 'simplesender', 'google', 'vault', 'guestbrowser', 'yiddishvoice', 'email', 'aikeys']);
-    const urlText = await apage.locator('#helpUrlRows').innerText();
-    assert.ok(urlText.includes(cfg.publicUrl + '/'), 'main sign-in URL shown: ' + urlText);
-    assert.ok(urlText.includes(cfg.publicUrl + '/me'), 'user page URL shown');
-    assert.ok(urlText.includes(cfg.publicUrl + '/admin'), 'admin URL shown');
-    await apage.click('[data-help-card="juliet"] summary');
-    await apage.waitForTimeout(400);
-    const julText = await apage.locator('[data-help-card="juliet"]').innerText();
-    assert.match(julText, /Settings → Agents → Connect your own agent/);
-    assert.match(julText, /jul_/);
-    assert.match(julText, /Admin switch:/);
-    assert.match(julText, /juliet\.\* line in Activity/);
-    await apage.evaluate(() => document.querySelector('[data-help-card="juliet"]').scrollIntoView());
-    await apage.waitForTimeout(300);
-    await apage.screenshot({ path: path.join(SHOTS, 'help-juliet-phone.png') });
-    await apage.evaluate(() => document.querySelector('#helpUrls').scrollIntoView());
-    await apage.click('#helpUrlRows [data-copy-url$="/admin"]');
-    await apage.waitForSelector('#loginAlert:not(.hidden)', { timeout: 15000 });
-    assert.match(await apage.locator('#loginAlertText').innerText(), /\/admin/);
-    await apage.click('#loginAlertOk');
-    // Home login-address card too
+    assert.equal(await apage.locator('#nav button[data-v="help"]').count(), 0, 'no Help nav');
+    assert.equal(await apage.locator('[data-tile="help"], #homeUrls, #setUrls, #v-help, .help-slot, [data-copy-url]').count(), 0, 'no Help/login-address UI');
     await apage.click('#nav button[data-v="home"]');
-    await apage.waitForSelector('#homeUrlRows .copyrow', { timeout: 15000 });
-    assert.ok((await apage.locator('#homeUrlRows').innerText()).includes(cfg.publicUrl + '/me'));
+    await apage.waitForSelector('#v-home:not(.hidden)', { timeout: 15000 });
+    await apage.waitForTimeout(600);
+    assert.doesNotMatch(await apage.locator('#v-home').innerText(), /Login addresses|Help \/ Integrations/);
     await actx.close();
     // user: /me on phone — offer appears only for the account with a PIN
     const uctx = await browser.newContext({ viewport: { width: 420, height: 900 } });
@@ -335,23 +324,12 @@ test('UI in real Chromium: admin person PIN section + login offer on phone (scre
     clearAttempts();
     await upage.click('#fUserTempPin button[type=submit]');
     await upage.waitForSelector('#app:not(.hidden)', { timeout: 15000 });
-    // 1.1.52 user Connected accounts: How it works / setup steps expandables
+    // 1.1.54 correction: user cards clean, no help expandables
     await upage.click('#meNav button[data-v="accounts"]');
     await upage.waitForSelector('#v-accounts:not(.hidden)', { timeout: 15000 });
     await upage.waitForTimeout(800);
-    for (const id of ['google', 'whatsapp', 'juliet', 'simplesender']) {
-      const slot = upage.locator(`.help-slot[data-help="${id}"] details.help`);
-      assert.equal(await slot.count(), 1, id + ' help expandable present');
-    }
-    await upage.click('.help-slot[data-help="juliet"] summary');
-    await upage.waitForTimeout(300);
-    const uJul = await upage.locator('.help-slot[data-help="juliet"]').innerText();
-    assert.match(uJul, /Connect your own agent/);
-    assert.match(uJul, /one-time PIN to Juliet/);
-    assert.doesNotMatch(uJul, /Admin switch:/, 'user version has no admin switch line');
-    await upage.evaluate(() => document.querySelector('#julietCard').scrollIntoView());
-    await upage.waitForTimeout(300);
-    await upage.screenshot({ path: path.join(SHOTS, 'user-juliet-help-phone.png') });
+    assert.equal(await upage.locator('.help-slot').count(), 0, 'no help expandables on user cards');
+    assert.equal(await upage.locator('#julietCard').count(), 1, 'Juliet card itself still there');
     await uctx.close();
   } finally { await browser.close(); }
 });

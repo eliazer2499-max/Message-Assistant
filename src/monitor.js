@@ -12,6 +12,7 @@ import { all, get, now, setting } from './db.js';
 import { cfg, VERSION } from './config.js';
 import * as aikeys from './aikeys.js';
 import { genSummary } from './generate.js';   // 1.1.45 generation jobs
+import { localStatus } from './localbrain.js';   // 1.1.54 small local brain
 
 const DAY = 86400000;
 const dayStr = (t) => { try { return new Date(t).toLocaleDateString('en-CA', { timeZone: setting('timezone') || 'America/New_York' }); } catch { return new Date(t).toISOString().slice(0, 10); } };
@@ -161,12 +162,16 @@ function brain(t) {
     a.tokens_total += c.tokens_total || ((c.tokens_in || 0) + (c.tokens_out || 0));
     if (c.tokens_estimated) a.estimated_calls++; map.set(key, a); };
   let ownCalls = 0, systemCalls = 0;
+  // 1.1.54: local brain answers today/7d + average time, from the same timings
+  const localAgg = { today: 0, last7d: 0, ms_today: 0, ms_7d: 0 };
   for (const j of all("SELECT created, timing FROM jobs WHERE created>=? AND timing IS NOT NULL", t - 7 * DAY)) {
     let tm; try { tm = JSON.parse(j.timing || '{}'); } catch { continue; }
     for (const c of tm.calls || []) {
+      if (c.local) { localAgg.last7d++; localAgg.ms_7d += c.ms || 0;
+        if (j.created >= dayStart) { localAgg.today++; localAgg.ms_today += c.ms || 0; } }
       if (c.key_id) agg(byKeyId, Number(c.key_id), c);
       if (c.key) agg(byKeyName, c.key, c);
-      if (j.created >= dayStart) { if (c.own) ownCalls++; else systemCalls++; }
+      if (j.created >= dayStart) { if (c.own) ownCalls++; else if (!c.local) systemCalls++; }
     }
   }
   const shape = (k, owner) => ({ id: k.id, name: k.name, kind: k.kind, kind_label: k.kind_label, model: k.effective_model,
@@ -205,6 +210,11 @@ function brain(t) {
     top_token_users_7d: topTokens('x.day>=?', dayStr(t - 6 * DAY)),
     tokens_note: 'Real provider counts from 1.1.44; a call whose provider sent no count is estimated and labeled. Totals before 1.1.44 were estimates without in/out split.',
     key_switches_today: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='brain.switch'", dayStart).n,
+    local: { ...localStatus(), answers_today: localAgg.today, answers_7d: localAgg.last7d,
+      avg_ms_today: localAgg.today ? Math.round(localAgg.ms_today / localAgg.today) : null,
+      avg_ms_7d: localAgg.last7d ? Math.round(localAgg.ms_7d / localAgg.last7d) : null,
+      escalations_today: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='brain.local_escalated'", dayStart).n,
+      escalations_7d: get("SELECT COUNT(*) AS n FROM audit WHERE ts>=? AND action='brain.local_escalated'", t - 7 * DAY).n },
   };
 }
 

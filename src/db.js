@@ -329,6 +329,17 @@ export const DEFAULTS = {
   gen_tts_order: 'elevenlabs,openai,gemini,cloudflare,local',
   gen_yiddish_voice: '1',                      // 1.1.53: Avremi Yiddish voice, local/free (63 MB model downloads once on first use)
   gen_yiddish_speed: '1', gen_yiddish_error: '',
+  // 1.1.54: small local brain on the server for simple tasks (FLS "cell brain", confirmed).
+  // llama.cpp + Qwen GGUF, downloads once into the data dir (never in the package), CPU,
+  // low priority, concurrency 1; simple/basic only, everything else escalates to the big chain.
+  local_brain_enabled: '1',                    // switch (default on; inactive until admin downloads the model)
+  local_brain_routing: 'simple',               // simple (default) | more | fallback | off
+  local_brain_model: 'qwen15',                 // qwen15 Tiny 1.5B (default) | qwen3 Better 3B
+  local_brain_threads: '0',                    // 0 = auto (half the cores, max 4, leaving CPU for app/browser/WhatsApp)
+  local_brain_context: '4096', local_brain_max_tokens: '350', local_brain_timeout_seconds: '60',
+  local_brain_concurrency: '1',                // 1-2; a busy local queue escalates instead of blocking other users
+  local_brain_exclude_own_keys: '0',           // 1 = people with their own AI keys never use the local (system) brain
+  local_brain_error: '', local_brain_paused_until: '0', local_brain_pause_reason: '',
   gen_elevenlabs_voice: '', gen_elevenlabs_model: 'eleven_multilingual_v2',
   gen_openai_tts_model: 'gpt-4o-mini-tts', gen_openai_tts_voice: 'alloy',
   gen_video_provider_url: '', gen_video_provider_model: '',   // optional real AI-video provider slot (key sealed)
