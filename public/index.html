@@ -377,13 +377,16 @@
         <label class="check"><input type="checkbox" data-s="allow_own_ai_keys"> People may add their own AI keys</label>
         <p class="muted small">The master switch for own keys. Turn it off and nobody's own keys are used — everyone runs on the system keys (a person set to “their own keys only” then has no brain until you turn this back on or change their setting).</p>
         <h3>Local brain — small brain on this server for simple tasks (free, no key)</h3>
-        <p class="muted small">A small AI model (llama.cpp + Qwen) that runs <b>on this server</b> and answers <b>simple/basic things itself</b> — greetings, short questions, short rewrite/translate/summarize, and how-to-use-Message-Assistant / integrations help (grounded with a knowledge pack + each person's own memory and conversation — it is <b>not fine-tuned/trained</b>). <b>Harder, tool, order, browser, Google, media or current-facts questions go to the big chain (Gemini → Groq → …) automatically</b>, and it is a fallback when cloud keys are resting. It runs at <b>low priority with a thread cap</b> (auto leaves half the CPU for the app/browser/WhatsApp), <b>1 answer at a time</b>, hard timeout then escalate — and if it gets slow or keeps failing it <b>pauses itself for 30 minutes</b> so nothing slows down. The model downloads <b>once</b> (not in the update) and needs RAM while running (Tiny about 1.5–2 GB free, Better about 2.5–4 GB).</p>
+        <p class="muted small">A small AI model (llama.cpp + Qwen) that runs <b>on this server</b> and answers <b>simple/basic things itself</b> — greetings, short questions, short rewrite/translate/summarize, and how-to-use-Message-Assistant / integrations help (grounded with a knowledge pack + each person's own memory and conversation — it is <b>not fine-tuned/trained</b>). <b>Harder, tool, order, browser, Google, media or current-facts questions go to the big chain (Gemini → Groq → …) automatically</b>, and it is a fallback when cloud keys are resting. It runs at <b>low priority with a thread cap</b> (auto leaves half the CPU for the app/browser/WhatsApp), <b>1 answer at a time</b>, hard timeout then escalate — and if it gets slow or keeps failing it <b>pauses itself for 30 minutes</b> so nothing slows down. The model downloads <b>once</b> (not in the update). <b>RAM guard:</b> a model that does not fit this server's RAM (model + 700 MB reserve for the app/browsers) is <b>refused</b> — it would swap and slow everything — and under memory pressure the local brain pauses and the cloud answers. Feather ~450 MB RAM, Mini ~650 MB, Tiny ~1.5 GB, Better ~2.8 GB. Only one model runs at a time; switching stops the old one.</p>
         <label class="check"><input type="checkbox" data-s="local_brain_enabled" checked> Local brain on</label>
         <div id="localBrainStatus" class="kv"></div>
         <label>Model
           <select data-s="local_brain_model">
-            <option value="qwen15">Tiny — Qwen2.5 1.5B (download 1.1 GB, fastest, about 1.5–2 GB RAM)</option>
-            <option value="qwen3">Better — Qwen2.5 3B (download 2.1 GB, smarter, about 2.5–4 GB RAM, slower)</option>
+            <option value="">Auto by RAM (recommended — Feather under 2.5 GB, Mini under 4 GB, else Tiny)</option>
+            <option value="feather">Feather — SmolLM2 360M, lightest (download 271 MB, about 450 MB RAM, greetings/how-to/very short only)</option>
+            <option value="mini">Mini — Qwen2.5 0.5B (download 491 MB, about 650 MB RAM, better + multilingual)</option>
+            <option value="qwen15">Tiny — Qwen2.5 1.5B (download 1.1 GB, about 1.5 GB RAM, needs 2.5 GB+ server)</option>
+            <option value="qwen3">Better — Qwen2.5 3B (download 2.1 GB, about 2.8 GB RAM, smarter, slower)</option>
           </select></label>
         <label>Routing — what the local brain answers
           <select data-s="local_brain_routing">
@@ -403,7 +406,7 @@
         <div class="row wrap">
           <button type="button" id="localBrainDownload">Download local brain (once)</button>
           <button type="button" id="localBrainTest">Test local brain</button>
-          <button type="button" id="localBrainRemove">Remove model</button>
+          <button type="button" id="localBrainRemove">Remove selected model</button>
         </div>
         <p id="localBrainMsg" class="msg"></p>
         <p class="muted small">Saved with the Save button. Download/Test/Remove act right away. Usage monitor → Brain shows local answers today/7 days, average time, escalations and CPU.</p>

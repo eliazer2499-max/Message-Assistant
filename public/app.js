@@ -915,6 +915,8 @@ function renderLocalBrain(lb) {
   n.innerHTML = `<span>Local brain</span><b>${esc(lb.words)}</b>` +
     `<span>Model / routing</span><b>${esc(lb.model_label)} · ${esc(lb.routing)} · ${lb.threads} thread(s) of ${lb.cores || '?'} cores, low priority · ${lb.concurrency} at a time · timeout ${lb.timeout_seconds}s</b>` +
     ((lb.state === 'downloading' || lb.state === 'installing') ? `<span>Progress</span><b>${lb.progress || 0}% — this page refreshes itself</b>` : '') +
+    (lb.ram ? `<span>RAM guard</span><b>${lb.ram.total_mb} MB total, ${lb.ram.available_mb} MB available${lb.ram.swap_used_mb ? ', swap used ' + lb.ram.swap_used_mb + ' MB' : ''} · recommended for this server: ${esc(lb.recommended_label || '')}</b>` : '') +
+    ((lb.models || []).map(m => `<span>${esc(m.label)}</span><b>${m.downloaded ? 'downloaded ✓' : 'not downloaded'} · ${esc(m.download_gb)} · ${esc(m.ram)}${m.fits ? '' : ' · DOES NOT FIT this server — download refused'}</b>`).join('')) +
     (lb.paused ? `<span>Auto-pause</span><b>${esc(lb.pause_reason || 'slow/failing')} — cloud answers meanwhile; turning the switch off/on clears it</b>` : '');
   if (lb.state === 'downloading' || lb.state === 'installing') setTimeout(loadLocalBrain, 4000);
 }
@@ -925,8 +927,9 @@ $('#localBrainDownload').onclick = (ev) => busy(ev.currentTarget, 'Starting down
   try {
     const r = await api('POST', '/api/localbrain/download', {}, 30000);
     renderLocalBrain(r.local_brain);
-    msg($('#localBrainMsg'), r.local_brain.words, true);
-    showResult('Local brain', r.local_brain.words, true);
+    const refused = r.local_brain.ram_guard && !r.local_brain.ram_guard.fits_total;
+    msg($('#localBrainMsg'), r.local_brain.words, !refused);
+    showResult(refused ? 'RAM guard: too big for this server' : 'Local brain', r.local_brain.words, !refused);
   } catch (er) { msg($('#localBrainMsg'), er.message); showResult('Could not start download', er.message, false); }
 });
 $('#localBrainTest').onclick = (ev) => busy(ev.currentTarget, 'Asking the local brain…', async () => {
@@ -939,7 +942,7 @@ $('#localBrainTest').onclick = (ev) => busy(ev.currentTarget, 'Asking the local 
 });
 $('#localBrainRemove').onclick = (ev) => busy(ev.currentTarget, 'Removing…', async () => {
   try {
-    const r = await api('POST', '/api/localbrain/remove', {}, 30000);
+    const sel = document.querySelector('[data-s="local_brain_model"]'); const r = await api('POST', '/api/localbrain/remove', { model: sel && sel.value ? sel.value : undefined }, 30000);
     renderLocalBrain(r.local_brain);
     msg($('#localBrainMsg'), 'Removed. ' + r.local_brain.words, true);
     showResult('Local brain removed', 'The model and engine are deleted from this server. ' + r.local_brain.words, true);

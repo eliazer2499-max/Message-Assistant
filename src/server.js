@@ -200,7 +200,7 @@ on('GET', /^\/api\/settings$/, async () => { const s = allSettings(); const o = 
 on('GET', /^\/api\/localbrain$/, async () => ({ local_brain: LB.localStatus() }));
 on('POST', /^\/api\/localbrain\/download$/, async () => { LB.ensureLocalBrain('admin'); return { local_brain: LB.localStatus() }; });
 on('POST', /^\/api\/localbrain\/test$/, async () => { const t = await LB.testLocalBrain('admin'); return { test: { ok: t.ok, words: t.words, answer: t.answer || '', seconds: t.seconds || 0 }, local_brain: LB.localStatus() }; });
-on('POST', /^\/api\/localbrain\/remove$/, async () => ({ local_brain: await LB.removeLocalBrain('admin') }));
+on('POST', /^\/api\/localbrain\/remove$/, async (req, { b }) => ({ local_brain: b && b.model ? await LB.removeLocalModel(String(b.model), 'admin') : await LB.removeLocalBrain('admin') }));
 on('POST', /^\/api\/settings$/, async (req, { b }) => {
   // 1.1.8: the on/off toggles (Google connect, own AI keys) post { settings: { … } } — the shape GET returns.
   // This handler only ever read flat keys, so a toggle showed "on/off" in green and saved NOTHING; on the
@@ -237,8 +237,8 @@ on('POST', /^\/api\/settings$/, async (req, { b }) => {
   // 1.1.54: local brain settings, validated before anything saves
   if (b.local_brain_routing !== undefined && !LB.ROUTINGS.includes(String(b.local_brain_routing)))
     throw Object.assign(new Error('Local brain routing must be: simple, more, fallback or off.'), { status: 400 });
-  if (b.local_brain_model !== undefined && !LB.MODELS[String(b.local_brain_model)])
-    throw Object.assign(new Error('Local brain model must be Tiny (Qwen2.5 1.5B) or Better (Qwen2.5 3B).'), { status: 400 });
+  if (b.local_brain_model !== undefined && String(b.local_brain_model) !== '' && !LB.MODELS[String(b.local_brain_model)])
+    throw Object.assign(new Error('Local brain model must be Feather (SmolLM2 360M), Mini (Qwen2.5 0.5B), Tiny (1.5B) or Better (3B).'), { status: 400 });
   if (b.local_brain_threads !== undefined && !(Number(b.local_brain_threads) >= 0 && Number(b.local_brain_threads) <= 16))
     throw Object.assign(new Error('Local brain threads must be 0 (auto) to 16. Auto leaves half the CPU for the app/browser/WhatsApp.'), { status: 400 });
   if (b.local_brain_context !== undefined && !(Number(b.local_brain_context) >= 1024 && Number(b.local_brain_context) <= 16384))

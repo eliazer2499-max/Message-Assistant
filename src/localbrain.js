@@ -1,3 +1,8 @@
+// 1.1.55: Mini + Feather + RAM guard (FLS "Maybe can we add both", after
+// "Any lightwait"). Feather SmolLM2-360M (~419 MB RAM measured) and Mini
+// Qwen2.5-0.5B (~600 MB) join Tiny/Better; a RAM guard refuses a download/run
+// that does not fit total/free RAM (+ reserve for app/browsers) and pauses +
+// escalates to cloud under memory pressure, so it cannot slow the server.
 // 1.1.54: small local brain on the server for simple tasks (FLS "cell brain",
 // confirmed: "Yes — small local brain on the server for simple tasks", and it
 // must WORK and NOT SLOW EVERYTHING DOWN).
@@ -36,20 +41,80 @@ export const ENGINE = {
   sha256: 'dda15a9f84e1ce4931411e67c59cda3fd79e599b293f6414f4fe41cd4bae6c00',
 };
 export const MODELS = {
+  feather: { id: 'feather', label: 'Feather — SmolLM2 360M (lightest)', short: 'SmolLM2-360M', file: 'smollm2-360m-instruct-q4_k_m.gguf',
+    url: 'https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/7be6f65f1db715fe5dc5a4634c0d459b4eed42ec/SmolLM2-360M-Instruct-Q4_K_M.gguf',
+    size: 270590880, sha256: '2fa3f013dcdd7b99f9b237717fa0b12d75bbb89984cc1274be1471a465bac9c2',
+    download_gb: '271 MB', ram_mb: 450, context_cap: 2048, tier: 'feather',
+    ram: 'about 450 MB RAM while running (measured 419 MB) — for small servers; weakest answers, greetings/how-to/very short only' },
+  mini: { id: 'mini', label: 'Mini — Qwen2.5 0.5B', short: 'Qwen2.5-0.5B', file: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf',
+    size: 491400032, sha256: '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
+    download_gb: '491 MB', ram_mb: 650, context_cap: 2048, tier: 'mini',
+    ram: 'about 650 MB RAM while running (measured ~600 MB) — better + multilingual, normal simple tasks' },
   qwen15: { id: 'qwen15', label: 'Tiny — Qwen2.5 1.5B', short: 'Qwen2.5-1.5B', file: 'qwen2.5-1.5b-instruct-q4_k_m.gguf',
     url: 'https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf',
     size: 1117320736, sha256: '6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e',
-    download_gb: '1.1 GB', ram: 'about 1.5–2 GB free RAM while running' },
+    download_gb: '1.1 GB', ram_mb: 1500, context_cap: 4096, tier: 'tiny',
+    ram: 'about 1.5 GB RAM while running (measured 1.43 GB) — needs a 2.5 GB+ server' },
   qwen3: { id: 'qwen3', label: 'Better — Qwen2.5 3B', short: 'Qwen2.5-3B', file: 'qwen2.5-3b-instruct-q4_k_m.gguf',
     url: 'https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/7dabda4d13d513e3e842b20f0d435c732f172cbe/qwen2.5-3b-instruct-q4_k_m.gguf',
     size: 2104932768, sha256: '626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d',
-    download_gb: '2.1 GB', ram: 'about 2.5–4 GB free RAM while running' },
+    download_gb: '2.1 GB', ram_mb: 2800, context_cap: 4096, tier: 'better',
+    ram: 'about 2.8 GB RAM while running — smarter, needs a 4 GB+ server, slower' },
 };
 export const ROUTINGS = ['simple', 'more', 'fallback', 'off'];
 
 export const localEnabled = () => setting('local_brain_enabled') !== '0';
 export const localRouting = () => { const r = setting('local_brain_routing'); return ROUTINGS.includes(r) ? r : 'simple'; };
-export const localModel = () => MODELS[setting('local_brain_model')] || MODELS.qwen15;
+export const RESERVE_MB = 700;   // RAM kept for the app + guest browsers + WhatsApp
+export function ramInfo() {
+  const mb = (b) => Math.round(b / 1048576);
+  const over = process.env.MSA_LOCALBRAIN_RAM_MB;   // tests: "total,available" MB
+  if (over) { const [t, a] = over.split(',').map(Number); return { total_mb: t || 0, available_mb: a ?? t ?? 0, swap_used_mb: 0, source: 'override' }; }
+  let total = mb(os.totalmem()), available = mb(os.freemem()), swapUsed = 0, source = 'os';
+  try {   // Linux: MemAvailable is the honest number; cgroup limit wins when smaller (VM/container)
+    const mi = fs.readFileSync('/proc/meminfo', 'utf8');
+    const get = (k) => { const m = mi.match(new RegExp('^' + k + ':\\s+(\\d+) kB', 'm')); return m ? Math.round(Number(m[1]) / 1024) : null; };
+    if (get('MemTotal')) total = get('MemTotal');
+    if (get('MemAvailable') !== null) available = get('MemAvailable');
+    if (get('SwapTotal') !== null && get('SwapFree') !== null) swapUsed = get('SwapTotal') - get('SwapFree');
+    source = 'meminfo';
+    for (const base of ['/sys/fs/cgroup', '/sys/fs/cgroup/memory']) {
+      try {
+        const maxRaw = fs.readFileSync(base + (base.endsWith('memory') ? '/memory.limit_in_bytes' : '/memory.max'), 'utf8').trim();
+        const curRaw = fs.readFileSync(base + (base.endsWith('memory') ? '/memory.usage_in_bytes' : '/memory.current'), 'utf8').trim();
+        const max = Number(maxRaw), cur = Number(curRaw);
+        if (max > 0 && max < 1e15 && mb(max) < total) { total = mb(max); available = Math.min(available, Math.max(0, mb(max - cur))); source = 'cgroup'; }
+      } catch {}
+    }
+  } catch {}
+  return { total_mb: total, available_mb: available, swap_used_mb: swapUsed, source };
+}
+export const recommendedModel = (info = ramInfo()) =>
+  info.total_mb < 2500 ? MODELS.feather : info.total_mb < 4000 ? MODELS.mini : MODELS.qwen15;
+/** RAM guard verdict for a model. Download needs total >= model + reserve;
+ *  running needs available >= 3/4 model + 250 MB headroom right now. */
+export function ramGuard(model, info = ramInfo()) {
+  const needTotal = model.ram_mb + RESERVE_MB;
+  const needAvail = Math.round(model.ram_mb * 0.75) + 250;
+  const fitsTotal = info.total_mb >= needTotal;
+  const fitsNow = info.available_mb >= needAvail;
+  const rec = recommendedModel(info);
+  return { fits_total: fitsTotal, fits_now: fitsNow, need_total_mb: needTotal, need_available_mb: needAvail,
+    total_mb: info.total_mb, available_mb: info.available_mb, swap_used_mb: info.swap_used_mb, reserve_mb: RESERVE_MB,
+    recommended: rec.id,
+    words: fitsTotal
+      ? model.label + ' fits: needs about ' + model.ram_mb + ' MB RAM + ' + RESERVE_MB + ' MB reserve for the app/browsers = ' + needTotal + ' MB; this server has ' + info.total_mb + ' MB total, ' + info.available_mb + ' MB available now.'
+      : model.label + ' does NOT fit this server: it needs about ' + model.ram_mb + ' MB RAM + ' + RESERVE_MB + ' MB reserve for the app/browsers = ' + needTotal + ' MB total, but this server has only ' + info.total_mb + ' MB. It would swap and slow everything down, so the download/run is refused. Choose ' + rec.label + ' instead, or raise the server RAM.' };
+}
+export function localModel() {
+  const chosen = MODELS[setting('local_brain_model')];
+  if (!chosen) return recommendedModel();   // no choice yet: auto by RAM (Feather under 2.5 GB)
+  // A too-big choice that was never downloaded (e.g. old Tiny default on a
+  // 1.6 GB VM) falls back to the recommended model instead of slowing the box.
+  if (!mockUrl() && !ramGuard(chosen).fits_total && !modelReady(chosen)) return recommendedModel();
+  return chosen;
+}
 export const localDir = () => process.env.MSA_LOCALBRAIN_DIR || path.join(cfg.dataDir, 'local-brain');
 const mockUrl = () => process.env.MSA_LOCALBRAIN_URL || '';   // tests: a fake llama-server
 export function localThreads() {
@@ -58,7 +123,7 @@ export function localThreads() {
   if (set > 0) return Math.max(1, Math.min(16, set));
   return Math.max(1, Math.min(4, Math.floor(cores / 2) || 1));   // leave at least half the CPU for everything else
 }
-export const localContext = () => Math.max(1024, Math.min(16384, parseInt(setting('local_brain_context'), 10) || 4096));
+export const localContext = () => Math.max(1024, Math.min(localModel().context_cap || 4096, parseInt(setting('local_brain_context'), 10) || 4096));   // Feather/Mini capped 2048 to save RAM
 export const localMaxTokens = () => Math.max(50, Math.min(1000, parseInt(setting('local_brain_max_tokens'), 10) || 350));
 export const localTimeoutMs = () => Math.max(5, Math.min(180, parseInt(setting('local_brain_timeout_seconds'), 10) || 45)) * 1000;
 export const localConcurrency = () => Math.max(1, Math.min(2, parseInt(setting('local_brain_concurrency'), 10) || 1));
@@ -71,15 +136,21 @@ const serverBin = () => path.join(engineDir(), 'llama-server');
 const modelPath = (m = localModel()) => path.join(localDir(), m.file);
 const plain = (e) => String(e && e.message || e).replace(/\s+/g, ' ').slice(0, 240);
 
+const fileOkCache = new Map();   // hashing a 1-2 GB model on every status/classify would itself slow the server
 function fileOk(p, size, sha) {
   try {
-    if (fs.statSync(p).size !== size) return false;
-    if (process.env.MSA_LOCALBRAIN_SKIP_SHA === '1') return true;
+    const st = fs.statSync(p);
+    if (st.size !== size) return false;
+    const key = p + ':' + st.size + ':' + st.mtimeMs;
+    if (fileOkCache.has(key)) return fileOkCache.get(key);
+    if (process.env.MSA_LOCALBRAIN_SKIP_SHA === '1') { fileOkCache.set(key, true); return true; }
     const h = crypto.createHash('sha256');
     const fd = fs.openSync(p, 'r'); const buf = Buffer.alloc(1 << 20);
     for (;;) { const n = fs.readSync(fd, buf, 0, buf.length, null); if (!n) break; h.update(buf.subarray(0, n)); }
     fs.closeSync(fd);
-    return h.digest('hex') === sha;
+    const ok = h.digest('hex') === sha;
+    fileOkCache.set(key, ok);
+    return ok;
   } catch { return false; }
 }
 const engineReady = () => { try { return fs.existsSync(serverBin()); } catch { return false; } };
@@ -154,12 +225,13 @@ const REWRITE = /\b(translate|rewrite|reword|summari[sz]e|shorten|fix (the )?(sp
  * mode: simple | more | fallback (fallback classifies like 'more' — it only
  * runs when the cloud chain cannot answer).
  */
-export function classifyLocal(text, { mode = 'simple', hasMedia = false } = {}) {
+export function classifyLocal(text, { mode = 'simple', hasMedia = false, tier = null } = {}) {
+  const feather = (tier || localModel().tier) === 'feather';
   const t = String(text || '').trim();
   const cloud = (reason) => ({ route: 'cloud', kind: 'cloud', reason });
   if (!t) return cloud('empty');
   if (hasMedia) return cloud('media attached');
-  const maxLen = mode === 'simple' ? 600 : 1500;
+  const maxLen = feather ? 300 : mode === 'simple' ? 600 : 1500;
   if (t.length > maxLen) return cloud('long (' + t.length + ' chars)');
   if ((t.match(/\?/g) || []).length > 2) return cloud('several questions');
   for (const [re, why] of HARD) {
@@ -174,13 +246,20 @@ export function classifyLocal(text, { mode = 'simple', hasMedia = false } = {}) 
   if (SMALL_TALK.test(t)) return { route: 'local', kind: 'small_talk', reason: 'greeting/small talk' };
   const hits = searchKnowledge(t);
   if (hits.length && HELP_Q.test(t)) return { route: 'local', kind: 'help', reason: 'basic help: ' + hits.map(h => h.id).join(',') };
-  if (REWRITE.test(t)) return { route: 'local', kind: 'rewrite', reason: 'short rewrite/translate/summarize' };
-  if (/^(tell me )?(a )?(joke|story|riddle|poem)\b/i.test(t) && t.length <= 200) return { route: 'local', kind: 'chat', reason: 'short creative chat' };
+  if (REWRITE.test(t)) {
+    if (feather && (t.length > 160 || /summari[sz]e/i.test(t))) return cloud('too much for Feather');
+    return { route: 'local', kind: 'rewrite', reason: 'short rewrite/translate/summarize' };
+  }
+  if (/^(tell me )?(a )?(joke|story|riddle|poem)\b/i.test(t) && t.length <= 200) {
+    if (feather && !/joke/i.test(t)) return cloud('creative writing is too much for Feather');
+    return { route: 'local', kind: 'chat', reason: 'short creative chat' };
+  }
   if (SIMPLE_Q.test(t) || /\?$/.test(t)) {
+    if (feather && t.length > 90) return cloud('question too long for Feather');
     if (mode === 'simple' && t.length > 240) return cloud('question too long for simple mode');
     return { route: 'local', kind: 'question', reason: 'short timeless question' };
   }
-  if (t.length <= 160 && t.split(/\s+/).length <= 25) return { route: 'local', kind: 'chat', reason: 'short chat' };
+  if (t.length <= (feather ? 100 : 160) && t.split(/\s+/).length <= 25) return { route: 'local', kind: 'chat', reason: 'short chat' };
   return cloud('not clearly simple');
 }
 
@@ -215,6 +294,14 @@ function runCmd(cmd, args, ms) {
 
 export function ensureLocalBrain(actor = 'system') {
   if (!localEnabled()) return Promise.resolve(localStatus());
+  if (!mockUrl()) {
+    const g = ramGuard(localModel());
+    if (!g.fits_total) {   // RAM guard: refuse rather than swap/slow everything
+      setSetting('local_brain_error', g.words);
+      audit(actor, 'brain.local_ram_refused', g.words);
+      return Promise.resolve(localStatus());
+    }
+  }
   if (mockUrl() || (engineReady() && modelReady())) return Promise.resolve(localStatus());
   if (job) return job.promise;
   const m = localModel();
@@ -253,6 +340,14 @@ export function ensureLocalBrain(actor = 'system') {
   return job.promise;
 }
 
+export async function removeLocalModel(id, actor = 'admin') {
+  const m = MODELS[id]; if (!m) throw Object.assign(new Error('Unknown local brain model.'), { status: 400 });
+  if (job) throw Object.assign(new Error('The local brain is downloading right now — wait for it to finish, then remove.'), { status: 409 });
+  if (server && server.modelId === m.id) await stopLocalServer();   // switching/removing stops the running one; only one runs at a time
+  fs.rmSync(modelPath(m), { force: true });
+  audit(actor, 'brain.local_model_removed', m.label);
+  return localStatus();
+}
 export async function removeLocalBrain(actor = 'admin') {
   if (job) throw Object.assign(new Error('The local brain is downloading right now — wait for it to finish, then remove.'), { status: 409 });
   await stopLocalServer();
@@ -376,14 +471,17 @@ export function localStatus() {
   else { state = 'not_downloaded'; detail = 'Not downloaded yet. First download: ' + m.label + ' (' + m.download_gb + ') + the llama.cpp engine (25 MB), once only.'; }
   const paused = localPaused();
   return { enabled, routing, model: m.id, model_label: m.label, models: Object.values(MODELS).map(x =>
-      ({ id: x.id, label: x.label, download_gb: x.download_gb, ram: x.ram, downloaded: mockUrl() ? true : modelReady(x) })),
+      ({ id: x.id, label: x.label, download_gb: x.download_gb, ram: x.ram, ram_mb: x.ram_mb, size: x.size, fits: ramGuard(x).fits_total, downloaded: mockUrl() ? true : modelReady(x) })),
     state, detail, progress: job ? job.progress : (state === 'ready' || state === 'running' ? 100 : 0),
+    ram: ramInfo(), ram_guard: ramGuard(m), recommended_model: recommendedModel().id,
+    recommended_label: recommendedModel().label,
     threads: localThreads(), cores: (os.cpus() || []).length || null, context: localContext(),
     max_tokens: localMaxTokens(), timeout_seconds: Math.round(localTimeoutMs() / 1000),
     concurrency: localConcurrency(), exclude_own_keys: excludeOwnKeyUsers(),
     paused, paused_until: pausedUntil(), pause_reason: setting('local_brain_pause_reason') || '',
     stats: localStats(), dir: localDir(),
-    words: !enabled ? 'Local brain is switched off.'
+    words: !ramGuard(m).fits_total && state !== 'running' ? ramGuard(m).words
+      : !enabled ? 'Local brain is switched off.'
       : routing === 'off' ? 'Local brain routing is off — every answer uses the cloud chain.'
       : paused ? 'Local brain paused itself for 30 minutes (' + (setting('local_brain_pause_reason') || 'slow/failing') + ') so nothing slows down — cloud answers meanwhile.'
       : state === 'running' ? 'Local brain running ✓ — ' + m.label + ', free/local, ' + localThreads() + ' thread(s), low priority.'
@@ -393,7 +491,7 @@ export function localStatus() {
       : state === 'failed' ? 'Local brain download failed: ' + detail + ' Press Download to try again.'
       : 'Local brain not downloaded yet (' + m.download_gb + ', once). Press Download — until then every answer uses the cloud chain as today.' };
 }
-export const localReady = () => localEnabled() && localRouting() !== 'off' && !localPaused() && !job && localDownloaded();
+export const localReady = () => localEnabled() && localRouting() !== 'off' && !localPaused() && !job && localDownloaded() && (!!mockUrl() || ramGuard(localModel()).fits_total);
 
 // ---------------- prompt (grounded: knowledge + memory + context) ----------------
 export function buildLocalMessages({ user, text, items = [], memoryNotes = [], knowledge = null, language = '', style = '', name = '' }) {
@@ -435,6 +533,18 @@ export function localAnswerOk(text) {
 export async function answerLocal({ user, text, items = [], memoryNotes = [], language = '', style = '', name = '', kind = 'chat', timeoutMs = null }) {
   const t0 = now();
   const budget = timeoutMs || localTimeoutMs();
+  if (!mockUrl()) {   // runtime RAM guard: pressure -> pause local, stop it to free RAM, escalate to cloud
+    const info = ramInfo(), g = ramGuard(localModel(), info);
+    const running = !!(server && server.ready && server.modelId === localModel().id);
+    if ((!running && !g.fits_now) || info.available_mb < 200 || info.swap_used_mb > 512) {
+      const reason = 'low RAM (' + info.available_mb + ' MB available of ' + info.total_mb + ' MB' + (info.swap_used_mb ? ', swap used ' + info.swap_used_mb + ' MB' : '') + ')';
+      setSetting('local_brain_paused_until', String(now() + 10 * 60000));
+      setSetting('local_brain_pause_reason', reason);
+      audit('system', 'brain.local_ram_paused', reason + ' — local paused 10 minutes and stopped to free RAM; cloud answers meanwhile, auto-resume when RAM is safe.');
+      await stopLocalServer();
+      const e = new Error('local brain paused: ' + reason); e.localWhy = 'ram'; throw e;
+    }
+  }
   const got = await acquire(Math.min(3000, budget / 4));   // busy queue: escalate fast, never block others
   if (!got) { const e = new Error('local brain queue busy'); e.localWhy = 'queue'; recordOutcome(false, now() - t0); throw e; }
   try {
@@ -457,7 +567,16 @@ export async function answerLocal({ user, text, items = [], memoryNotes = [], la
     if (!r.ok) { const e = new Error('local brain engine answered ' + r.status); e.localWhy = 'engine'; throw e; }
     const data = await r.json().catch(() => ({}));
     const raw = data?.choices?.[0]?.message?.content || '';
-    const check = localAnswerOk(raw);
+    let check = localAnswerOk(raw);
+    if (check.ok && kind === 'help') {
+      // Feather measured mangling multi-step help (invented buttons, lost the
+      // jul_ key): if key terms from the knowledge pack are missing, answer
+      // with the exact knowledge text instead of a wrong paraphrase.
+      const hits = searchKnowledge(text);
+      const keyTerms = { juliet: ['jul_', 'connected accounts'], whatsapp: ['connected accounts'], vault: ['secure vault'], guestbrowser: ['browser tab'], signin: ['pin'], simplesender: ['credits'], yiddish: ['yiddish'] };
+      const missing = hits.some(h => (keyTerms[h.id] || []).some(term => !check.text.toLowerCase().includes(term)));
+      if (missing && hits.length) check = { ok: true, text: hits.map(h => h.text.replaceAll('{BASE}', String(cfg.publicUrl || '').replace(/\/$/, ''))).join(' ') };
+    }
     if (!check.ok) { const e = new Error('local brain answer not usable (' + check.why + ')'); e.localWhy = check.why; throw e; }
     const u = data.usage || {};
     const ms = now() - t0;

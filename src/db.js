@@ -334,7 +334,7 @@ export const DEFAULTS = {
   // low priority, concurrency 1; simple/basic only, everything else escalates to the big chain.
   local_brain_enabled: '1',                    // switch (default on; inactive until admin downloads the model)
   local_brain_routing: 'simple',               // simple (default) | more | fallback | off
-  local_brain_model: 'qwen15',                 // qwen15 Tiny 1.5B (default) | qwen3 Better 3B
+  local_brain_model: '',                       // '' = auto by RAM (Feather <2.5GB, Mini <4GB, else Tiny) | feather | mini | qwen15 | qwen3
   local_brain_threads: '0',                    // 0 = auto (half the cores, max 4, leaving CPU for app/browser/WhatsApp)
   local_brain_context: '4096', local_brain_max_tokens: '350', local_brain_timeout_seconds: '60',
   local_brain_concurrency: '1',                // 1-2; a busy local queue escalates instead of blocking other users
